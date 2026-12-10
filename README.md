@@ -12,9 +12,6 @@ Here's jumpers to branches:
 [SGU-1](https://github.com/furmilion/furnace-fur/tree/sgu_new) (from [Furnace](https://github.com/X65/furnace/tree/sgu4furnace), smokku, X65) (post 5b07826)
 
 # SCSP TODO list
-Alright so im pretty sure my ssd is alive and as soon as i can i will check and if so then i could work on the todo.
-
-updates.
 
 - [ ] port pitch to DivPitchTable
 - [x] ~~allow for use of 8-bit samples~~
@@ -24,7 +21,7 @@ updates.
 - [x] ~~implement full 8-bit volume range of scsp~~
 - [x] ~~remove feedback and add a second input slot instead~~
 - [x] ~~fix max total level in instrument editor~~
-- [ ] separate instrument into 2
+- [ ] ~~separate instrument into 2~~
 - [ ] fix max volume in macro editor
 - [x] ~~fix volume macro crash~~
 - [ ] fix pan (how??)
