@@ -48,7 +48,7 @@ struct GpTvShape {
 static GpTvShape gpTvShape(int speed) {
   bool w1=(speed&0xf0)==0;
   bool w2=w1||(speed&0x10)!=0;
-  bool w3=((speed&0x80)==0)||(speed&0x40)==0&&(!w2||(speed&0x20)==0);
+  bool w3=((speed&0x80)==0)||(((speed&0x40)==0)&&(!w2||(speed&0x20)==0));
 
   int type=(w2?1:0)|(w3?8:0);
   if (speed&0x20) type|=2;
@@ -208,6 +208,8 @@ static const GpChainSim* gpChainSim(unsigned char init, const DivInstrumentGPEnv
 
   int level=init<<7;
   size_t pos=0;
+  size_t shPos=(size_t)-1;
+  GpTvShape sh=gpTvShape(0);
   int visits=0;
   const int maxVisits=(int)env.point.size()*(c.looped?2:1)+2;
 
@@ -231,7 +233,11 @@ static const GpChainSim* gpChainSim(unsigned char init, const DivInstrumentGPEnv
       nextSample=i+(int)sampleStep;
     }
     const DivInstrumentGPPoint& pt=env.point[pos];
-    level=gpTvStep(level,pt.level,pt.rate,i);
+    if (pos!=shPos) {
+      sh=gpTvShape(pt.rate);
+      shPos=pos;
+    }
+    level=gpTvStep(level,pt.level,sh,i);
     if (abs(level-(pt.level<<7))<=1) {
       // stage boundary
       if (pos+1<env.point.size()) {
@@ -434,13 +440,13 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     DivInstrumentGPPoint& p=env.point[sel];
 
     ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s",_(\"Level\"));
+    ImGui::Text("%s",_("Level"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     P(CWSliderScalar("##GPlvl",ImGuiDataType_U8,&p.level,&_ZERO,&gpMax255)) rightClickable
 
     ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s",_(\"Rate\"));
+    ImGui::Text("%s",_("Rate"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-64.0f*dpiScale);
     P(CWSliderScalar("##GPrate",ImGuiDataType_U8,&p.rate,&_ZERO,&gpMax255)) rightClickable
@@ -464,7 +470,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
         PARAMETER;
       }
       ImGui::SameLine();
-      ImGui::Text("%s",_(\"Loop\"));
+      ImGui::Text("%s",_("Loop"));
       if (loopOn) {
         int ls=env.loopStart;
         int le=env.loopEnd;
@@ -474,14 +480,14 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
           env.loopStart=(unsigned char)ls;
           PARAMETER;
         }
-        ImGui::SetItemTooltip("%s",_(\"loop start stage\"));
+        ImGui::SetItemTooltip("%s",_("loop start stage"));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(40.0f*dpiScale);
         if (ImGui::SliderInt("##GPle",&le,0,(int)env.point.size()-1)) {
           env.loopEnd=(unsigned char)le;
           PARAMETER;
         }
-        ImGui::SetItemTooltip("%s",_(\"loop end stage (inclusive)\"));
+        ImGui::SetItemTooltip("%s",_("loop end stage (inclusive)"));
       }
     }
   };
@@ -494,23 +500,23 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
 
-      ImGui::TextDisabled("%s",_(\"Volume Envelope\"));
+      ImGui::TextDisabled("%s",_("Volume Envelope"));
       ImGui::AlignTextToFramePadding();
-      ImGui::Text("%s",_(\"Initial\"));
+      ImGui::Text("%s",_("Initial"));
       ImGui::SameLine();
       ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
       P(CWSliderScalar("##GPVolInit",ImGuiDataType_U8,&gp.volInit,&_ZERO,&gpMax255)) rightClickable
       stageList(gp.vol,selVol,"GPVolStages",true);
 
-      ImGui::TextDisabled("%s",_(\"Release (on note-off)\"));
+      ImGui::TextDisabled("%s",_("Release (on note-off)"));
       P(ImGui::Checkbox(_("Fade out on note-off"),&gp.relEnable))
       ImGui::BeginDisabled(!gp.relEnable);
       stageList(gp.rel,selRel,"GPRelStages",true);
       ImGui::EndDisabled();
 
-      ImGui::TextDisabled("%s",_(\"Filter Envelope\"));
+      ImGui::TextDisabled("%s",_("Filter Envelope"));
       ImGui::AlignTextToFramePadding();
-      ImGui::Text("%s",_(\"Initial\"));
+      ImGui::Text("%s",_("Initial"));
       ImGui::SameLine();
       ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
       P(CWSliderScalar("##GPCutInit",ImGuiDataType_U8,&gp.cutInit,&_ZERO,&gpMax255)) rightClickable
@@ -520,10 +526,10 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
       ImGui::TableNextColumn();
       float gw=ImGui::GetContentRegionAvail().x;
 
-      ImGui::TextDisabled("%s",_(\"Volume + Release\"));
+      ImGui::TextDisabled("%s",_("Volume + Release"));
       drawGPEnv(gp.volInit,gp.vol,gp.relEnable?&gp.rel:NULL,ImVec2(gw,120.0f*dpiScale));
 
-      ImGui::TextDisabled("%s",_(\"Filter\"));
+      ImGui::TextDisabled("%s",_("Filter"));
       drawGPEnv(gp.cutInit,gp.cut,NULL,ImVec2(gw,90.0f*dpiScale));
 
       ImGui::EndTable();
