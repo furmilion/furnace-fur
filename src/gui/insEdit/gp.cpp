@@ -299,7 +299,7 @@ void FurnaceGUI::drawGPEnv(unsigned char init, const DivInstrumentGPEnvelope& en
   ImU32 frameColor=ImGui::GetColorU32(ImGuiCol_FrameBg);
 
   ImGui::ItemSize(size,style.FramePadding.y);
-  if (!ImGui::ItemAdd(rect,ImGui::GetID("gpEnv"))) return;
+  if (!ImGui::ItemAdd(rect,ImGui::GetID((const void*)&env))) return;
 
   ImGui::RenderFrame(rect.Min,rect.Max,frameColor,true,style.FrameRounding);
 
@@ -389,6 +389,19 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     if (env.point.empty()) env.point.push_back(DivInstrumentGPPoint(0,0xba));
     if (sel<0 || sel>=(int)env.point.size()) sel=0;
 
+    // per-chain unique ImGui IDs (this editor is instanced three times)
+    char idAdd[80], idDel[80], idUp[80], idDown[80];
+    char idLvl[64], idRate[64], idLoop[64], idLs[64], idLe[64];
+    snprintf(idAdd,sizeof(idAdd),ICON_FA_PLUS "##addGP_%s",id);
+    snprintf(idDel,sizeof(idDel),ICON_FA_MINUS "##delGP_%s",id);
+    snprintf(idUp,sizeof(idUp),ICON_FA_CARET_UP "##upGP_%s",id);
+    snprintf(idDown,sizeof(idDown),ICON_FA_CARET_DOWN "##downGP_%s",id);
+    snprintf(idLvl,sizeof(idLvl),"##GPlvl_%s",id);
+    snprintf(idRate,sizeof(idRate),"##GPrate_%s",id);
+    snprintf(idLoop,sizeof(idLoop),"##GPloop_%s",id);
+    snprintf(idLs,sizeof(idLs),"##GPls_%s",id);
+    snprintf(idLe,sizeof(idLe),"##GPle_%s",id);
+
     float rowH=ImGui::GetFrameHeightWithSpacing();
     ImGui::BeginChild(id,ImVec2(0,rowH*3.5f),true);
     for (int i=0; i<(int)env.point.size(); i++) {
@@ -398,7 +411,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     }
     ImGui::EndChild();
 
-    if (ImGui::SmallButton(ICON_FA_PLUS "##addGP")) {
+    if (ImGui::SmallButton(idAdd)) {
       if (env.point.size()<255) {
         DivInstrumentGPPoint np=env.point[sel];
         env.point.insert(env.point.begin()+sel+1,np);
@@ -408,7 +421,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     }
     ImGui::SetItemTooltip("%s",_("add a stage after the selected one"));
     ImGui::SameLine();
-    if (ImGui::SmallButton(ICON_FA_MINUS "##delGP")) {
+    if (ImGui::SmallButton(idDel)) {
       if (env.point.size()>1) {
         env.point.erase(env.point.begin()+sel);
         if (sel>=(int)env.point.size()) sel=(int)env.point.size()-1;
@@ -417,7 +430,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     }
     ImGui::SetItemTooltip("%s",_("remove the selected stage"));
     ImGui::SameLine();
-    if (ImGui::SmallButton(ICON_FA_CARET_UP "##upGP")) {
+    if (ImGui::SmallButton(idUp)) {
       if (sel>0) {
         DivInstrumentGPPoint tmp=env.point[sel];
         env.point[sel]=env.point[sel-1];
@@ -427,7 +440,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
       }
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton(ICON_FA_CARET_DOWN "##downGP")) {
+    if (ImGui::SmallButton(idDown)) {
       if (sel+1<(int)env.point.size()) {
         DivInstrumentGPPoint tmp=env.point[sel];
         env.point[sel]=env.point[sel+1];
@@ -443,13 +456,13 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     ImGui::Text("%s",_("Level"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-    P(CWSliderScalar("##GPlvl",ImGuiDataType_U8,&p.level,&_ZERO,&gpMax255)) rightClickable
+    P(CWSliderScalar(idLvl,ImGuiDataType_U8,&p.level,&_ZERO,&gpMax255)) rightClickable
 
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Rate"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-64.0f*dpiScale);
-    P(CWSliderScalar("##GPrate",ImGuiDataType_U8,&p.rate,&_ZERO,&gpMax255)) rightClickable
+    P(CWSliderScalar(idRate,ImGuiDataType_U8,&p.rate,&_ZERO,&gpMax255)) rightClickable
     ImGui::SetItemTooltip("%s",_("0 = freeze, 0xBA = instant.\nrate/shape byte of the chip's TV envelope"));
     ImGui::SameLine();
     char cap[32];
@@ -459,7 +472,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
 
     if (allowLoop) {
       bool loopOn=(env.loopEnd!=255);
-      if (ImGui::Checkbox("##GPloop",&loopOn)) {
+      if (ImGui::Checkbox(idLoop,&loopOn)) {
         if (loopOn) {
           env.loopStart=0;
           env.loopEnd=(unsigned char)(env.point.size()-1);
@@ -476,14 +489,14 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
         int le=env.loopEnd;
         ImGui::SameLine();
         ImGui::SetNextItemWidth(40.0f*dpiScale);
-        if (ImGui::SliderInt("##GPls",&ls,0,(int)env.point.size()-1)) {
+        if (ImGui::SliderInt(idLs,&ls,0,(int)env.point.size()-1)) {
           env.loopStart=(unsigned char)ls;
           PARAMETER;
         }
         ImGui::SetItemTooltip("%s",_("loop start stage"));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(40.0f*dpiScale);
-        if (ImGui::SliderInt("##GPle",&le,0,(int)env.point.size()-1)) {
+        if (ImGui::SliderInt(idLe,&le,0,(int)env.point.size()-1)) {
           env.loopEnd=(unsigned char)le;
           PARAMETER;
         }
