@@ -212,6 +212,7 @@ const char* insTypes[DIV_INS_MAX+1][3]={
   {"NEC μPD1771C",ICON_FA_BAR_CHART,ICON_FUR_INS_UPD1771C},
   {"SID3",ICON_FA_KEYBOARD_O,ICON_FUR_INS_SID3},
   {"klattsch",ICON_FA_MICROPHONE,ICON_FUR_INS_KLATTSCH},
+  {"Roland GP",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
   {NULL,ICON_FA_QUESTION,ICON_FA_QUESTION}
 };
 
@@ -1392,6 +1393,7 @@ const int availableSystems[]={
   DIV_SYSTEM_SID3,
   DIV_SYSTEM_MULTIPCM,
   DIV_SYSTEM_KLATTSCH,
+  DIV_SYSTEM_GP,
   0 // don't remove this last one!
 };
 
@@ -1525,6 +1527,7 @@ const int chipsSample[]={
   DIV_SYSTEM_OPL4,
   DIV_SYSTEM_OPL4_DRUMS,
   DIV_SYSTEM_MULTIPCM,
+  DIV_SYSTEM_GP,
   0 // don't remove this last one!
 };
 

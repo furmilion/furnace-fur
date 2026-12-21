@@ -76,6 +76,7 @@
 #include "platform/vb.h"
 #include "platform/k007232.h"
 #include "platform/ga20.h"
+#include "platform/gp.h"
 #include "platform/supervision.h"
 #include "platform/scvtone.h"
 #include "platform/sm8521.h"
@@ -736,6 +737,9 @@ void DivDispatchContainer::init(DivSystem sys, DivEngine* eng, int chanCount, do
       break;
     case DIV_SYSTEM_KLATTSCH:
       dispatch=new DivPlatformKlattsch;
+      break;
+    case DIV_SYSTEM_GP:
+      dispatch=new DivPlatformGP;
       break;
     case DIV_SYSTEM_PCM_DAC:
       dispatch=new DivPlatformPCMDAC;

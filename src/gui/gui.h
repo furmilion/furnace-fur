@@ -3224,6 +3224,8 @@ class FurnaceGUI {
   void insEditSTD(DivInstrument* ins);
   void insEditOPN(DivInstrument* ins);
   void insEditGB(DivInstrument* ins);
+  void drawGPEnv(unsigned char init, unsigned char target, unsigned char rate, bool relEnable, unsigned char relRate, const ImVec2& size);
+  void insEditGP(DivInstrument* ins);
   void insEditC64(DivInstrument* ins);
   void insEditGenericSample(DivInstrument* ins);
   void insEditPCE(DivInstrument* ins);

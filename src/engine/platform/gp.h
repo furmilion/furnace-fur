@@ -1,0 +1,121 @@
+/**
+ * Furnace Tracker - multi-system chiptune tracker
+ * Copyright (C) 2021-2026 tildearrow and contributors
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program; if not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+#ifndef _GP_PLATFORM_H
+#define _GP_PLATFORM_H
+
+#include "../dispatch.h"
+#include "sound/gp/gp.h"
+
+class DivPlatformGP: public DivDispatch {
+  protected:
+    struct Channel: public SharedChannel {
+      int sample;
+      unsigned int audPos;
+      int panL, panR;
+      bool setPos;
+      int macroVolMul;
+      bool oneShot;
+      Channel(bool linear=true):
+        SharedChannel(127,linear),
+        sample(-1),
+        audPos(0),
+        panL(128),
+        panR(128),
+        setPos(false),
+        macroVolMul(64),
+        oneShot(false) {}
+    };
+    Channel chan[28];
+    DivDispatchOscBuffer* oscBuf[28];
+    bool isMuted[28];
+    DivPitchTableManager samplePitchTable;
+
+    // the chip
+    gpLib::GP gp;
+
+    // FCE-DPCM wave ROM image (bank 0)
+    std::vector<unsigned char> romImage;
+    unsigned int* sampleOff;
+    unsigned int* sampleLoopOff;
+    unsigned int* sampleEndOff;
+    bool* sampleLoaded;
+    bool* sampleIsLoop;
+    size_t romLen;
+    DivMemoryComposition memCompo;
+
+    // voice enable mask (registers 0x00-0x03)
+    unsigned int voiceMask;
+    // shadow of per-channel registers we care about
+    unsigned short regPan[28];
+    unsigned short regVol2[28];
+    unsigned char regCtrl[28];
+
+    friend void putDispatchChip(void*,int);
+    friend void putDispatchChan(void*,int,int);
+
+    // host-bus helpers
+    void selectChannel(int ch);
+    void writeRam1(int ch, int slot, unsigned int val);
+    void writeRam2(int ch, int slot, unsigned short val);
+    void commitVoiceMask();
+    void keyOnChip(int ch);
+    void keyOffChip(int ch);
+    void writePitch(int ch);
+    void writeVol(int ch);
+    void writePan(int ch);
+
+  public:
+    void acquire(short** buf, size_t len);
+    int dispatch(DivCommand c);
+    SharedChannel* getChanState(int chan);
+    DivMacroInt* getChanMacroInt(int ch);
+    unsigned short getPan(int chan);
+    DivDispatchOscBuffer* getOscBuffer(int chan);
+    void reset();
+    void forceIns();
+    void tick(bool sysTick=true);
+    void muteChannel(int ch, bool mute);
+    float getPostAmp();
+    int getOutputCount();
+    bool hasSoftPan(int ch);
+    bool keyOffAffectsArp(int ch);
+    bool keyOffAffectsPorta(int ch);
+    bool getLegacyAlwaysSetVolume();
+    void notifyInsChange(int ins);
+    void notifyInsDeletion(void* ins);
+    void notifyPitchTable(int sample=-1);
+    unsigned int getMaxFreq(int ch);
+    int getPortaFloor(int ch);
+    void poke(unsigned int addr, unsigned short val);
+    void poke(std::vector<DivRegWrite>& wlist);
+    const void* getSampleMem(int index = 0);
+    size_t getSampleMemCapacity(int index = 0);
+    size_t getSampleMemUsage(int index = 0);
+    bool isSampleLoaded(int index, int sample);
+    const DivMemoryComposition* getMemCompo(int index);
+    void renderSamples(int chipID);
+    void setFlags(const DivConfig& flags);
+    int init(DivEngine* parent, int channels, int sugRate, const DivConfig& flags);
+    void quit();
+    DivPlatformGP();
+    ~DivPlatformGP();
+};
+
+#endif

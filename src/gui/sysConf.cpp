@@ -3114,6 +3114,30 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
       }
       break;
     }
+    case DIV_SYSTEM_GP: {
+      int clockSel=flags.getInt("clockSel",0);
+
+      ImGui::Text(_("Model:"));
+      ImGui::Indent();
+      if (ImGui::RadioButton(_("SC-55mkII"),clockSel==0)) {
+        clockSel=0;
+        altered=true;
+        mustRender=true;
+      }
+      if (ImGui::RadioButton(_("SC-55mkI (saturating filter)"),clockSel==1)) {
+        clockSel=1;
+        altered=true;
+        mustRender=true;
+      }
+      ImGui::Unindent();
+
+      if (altered) {
+        e->lockSave([&]() {
+          flags.set("clockSel",clockSel);
+        });
+      }
+      break;
+    }
     default: {
       bool sysPal=flags.getInt("clockSel",0);
 

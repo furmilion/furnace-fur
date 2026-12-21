@@ -102,6 +102,7 @@ enum DivInstrumentType: unsigned short {
   DIV_INS_UPD1771C=65,
   DIV_INS_SID3=66,
   DIV_INS_KLATTSCH=67,
+  DIV_INS_GP=68,
   DIV_INS_MAX,
   DIV_INS_NULL
 };
@@ -481,6 +482,31 @@ struct DivInstrumentGB {
     soundLenInfinite(true) {
     memset(hwSeq,0,256*sizeof(HWSeqCommandGB));
   }
+};
+
+struct DivInstrumentGP {
+  // volume envelope (TvVolume1): level ramps from envVolInit to envVolTarget.
+  unsigned char envVolInit, envVolTarget, envVolRate;
+  // filter envelope (TvCutoff): the level doubles as the SVF coefficient.
+  unsigned char envCutInit, envCutTarget, envCutRate;
+  // release: ramp volume to zero on note-off instead of a hard cut.
+  bool relEnable;
+  unsigned char relRate;
+
+  bool operator==(const DivInstrumentGP& other);
+  bool operator!=(const DivInstrumentGP& other) {
+    return !(*this==other);
+  }
+
+  DivInstrumentGP():
+    envVolInit(0),
+    envVolTarget(127),
+    envVolRate(0xba),
+    envCutInit(1),
+    envCutTarget(1),
+    envCutRate(0xba),
+    relEnable(false),
+    relRate(0x40) {}
 };
 
 struct DivInstrumentC64 {
@@ -1073,6 +1099,7 @@ struct DivInstrumentPOD {
   DivInstrumentFM fm;
   DivInstrumentSTD std;
   DivInstrumentGB gb;
+  DivInstrumentGP gp;
   DivInstrumentC64 c64;
   DivInstrumentAmiga amiga;
   DivInstrumentX1_010 x1_010;
@@ -1185,6 +1212,7 @@ struct DivInstrument: DivInstrumentPOD {
   void writeFeatureMA(SafeWriter* w);
   void writeFeature64(SafeWriter* w);
   void writeFeatureGB(SafeWriter* w);
+  void writeFeatureGP(SafeWriter* w);
   void writeFeatureSM(SafeWriter* w);
   void writeFeatureOx(SafeWriter* w, int op);
   void writeFeatureLD(SafeWriter* w);
@@ -1210,6 +1238,7 @@ struct DivInstrument: DivInstrumentPOD {
   void readFeatureMA(SafeReader& reader, short version);
   void readFeature64(SafeReader& reader, bool& volIsCutoff, short version);
   void readFeatureGB(SafeReader& reader, short version);
+  void readFeatureGP(SafeReader& reader, short version);
   void readFeatureSM(SafeReader& reader, short version);
   void readFeatureOx(SafeReader& reader, int op, short version);
   void readFeatureLD(SafeReader& reader, short version);

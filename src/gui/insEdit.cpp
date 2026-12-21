@@ -256,6 +256,9 @@ void FurnaceGUI::drawInsEdit() {
           case DIV_INS_AMIGA:
             insEditGenericSample(ins);
             break;
+          case DIV_INS_GP:
+            insEditGP(ins);
+            break;
           case DIV_INS_PCE:
             insEditPCE(ins);
             break;

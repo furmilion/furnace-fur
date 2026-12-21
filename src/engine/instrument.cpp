@@ -637,6 +637,19 @@ bool DivInstrumentGB::operator==(const DivInstrumentGB& other) {
   );
 }
 
+bool DivInstrumentGP::operator==(const DivInstrumentGP& other) {
+  return (
+    _C(envVolInit) &&
+    _C(envVolTarget) &&
+    _C(envVolRate) &&
+    _C(envCutInit) &&
+    _C(envCutTarget) &&
+    _C(envCutRate) &&
+    _C(relEnable) &&
+    _C(relRate)
+  );
+}
+
 bool DivInstrumentC64::operator==(const DivInstrumentC64& other) {
   return (
     _C(triOn) &&
@@ -1304,6 +1317,21 @@ void DivInstrument::writeFeatureGB(SafeWriter* w) {
   FEATURE_END;
 }
 
+void DivInstrument::writeFeatureGP(SafeWriter* w) {
+  FEATURE_BEGIN("GP");
+
+  w->writeC(gp.envVolInit);
+  w->writeC(gp.envVolTarget);
+  w->writeC(gp.envVolRate);
+  w->writeC(gp.envCutInit);
+  w->writeC(gp.envCutTarget);
+  w->writeC(gp.envCutRate);
+  w->writeC(gp.relEnable?1:0);
+  w->writeC(gp.relRate);
+
+  FEATURE_END;
+}
+
 void DivInstrument::writeFeatureSM(SafeWriter* w) {
   FEATURE_BEGIN("SM");
 
@@ -1777,6 +1805,7 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
   bool featureMA=false;
   bool feature64=false;
   bool featureGB=false;
+  bool featureGP=false;
   bool featureSM=false;
   bool featureOx[4];
   bool featureLD=false;
@@ -1821,6 +1850,11 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
         feature64=true;
         break;
       case DIV_INS_AMIGA:
+        featureSM=true;
+        if (!amiga.useWave) featureSL=true;
+        break;
+      case DIV_INS_GP:
+        featureGP=true;
         featureSM=true;
         if (!amiga.useWave) featureSL=true;
         break;
@@ -2074,6 +2108,9 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
     if (gb!=defaultIns.gb) {
       featureGB=true;
     }
+    if (gp!=defaultIns.gp) {
+      featureGP=true;
+    }
     if (amiga!=defaultIns.amiga) {
       featureSM=true;
       featureNE=true;
@@ -2216,6 +2253,9 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
   }
   if (featureGB) {
     writeFeatureGB(w);
+  }
+  if (featureGP) {
+    writeFeatureGP(w);
   }
   if (featureSM) {
     writeFeatureSM(w);
@@ -2659,6 +2699,21 @@ void DivInstrument::readFeatureGB(SafeReader& reader, short version) {
     gb.hwSeq[i].cmd=reader.readC();
     gb.hwSeq[i].data=reader.readS();
   }
+
+  READ_FEAT_END;
+}
+
+void DivInstrument::readFeatureGP(SafeReader& reader, short version) {
+  READ_FEAT_BEGIN;
+
+  gp.envVolInit=reader.readC();
+  gp.envVolTarget=reader.readC();
+  gp.envVolRate=reader.readC();
+  gp.envCutInit=reader.readC();
+  gp.envCutTarget=reader.readC();
+  gp.envCutRate=reader.readC();
+  gp.relEnable=(reader.readC()&1);
+  gp.relRate=reader.readC();
 
   READ_FEAT_END;
 }
@@ -3448,6 +3503,8 @@ DivDataErrors DivInstrument::readInsDataNew(SafeReader& reader, short version, b
       readFeature64(reader,volIsCutoff,version);
     } else if (memcmp(featCode,"GB",2)==0) { // Game Boy
       readFeatureGB(reader,version);
+    } else if (memcmp(featCode,"GP",2)==0) { // Roland GP
+      readFeatureGP(reader,version);
     } else if (memcmp(featCode,"SM",2)==0) { // sample
       readFeatureSM(reader,version);
     } else if (memcmp(featCode,"O1",2)==0) { // op1 macros
