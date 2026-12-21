@@ -638,16 +638,23 @@ bool DivInstrumentGB::operator==(const DivInstrumentGB& other) {
 }
 
 bool DivInstrumentGP::operator==(const DivInstrumentGP& other) {
-  return (
-    _C(envVolInit) &&
-    _C(envVolTarget) &&
-    _C(envVolRate) &&
-    _C(envCutInit) &&
-    _C(envCutTarget) &&
-    _C(envCutRate) &&
-    _C(relEnable) &&
-    _C(relRate)
-  );
+  if (!( _C(volInit) && _C(relEnable) && _C(cutInit) )) return false;
+  if (vol.point.size()!=other.vol.point.size()) return false;
+  if (rel.point.size()!=other.rel.point.size()) return false;
+  if (cut.point.size()!=other.cut.point.size()) return false;
+  if (vol.loopStart!=other.vol.loopStart || vol.loopEnd!=other.vol.loopEnd) return false;
+  if (rel.loopStart!=other.rel.loopStart || rel.loopEnd!=other.rel.loopEnd) return false;
+  if (cut.loopStart!=other.cut.loopStart || cut.loopEnd!=other.cut.loopEnd) return false;
+  for (size_t i=0; i<vol.point.size(); i++) {
+    if (vol.point[i].level!=other.vol.point[i].level || vol.point[i].rate!=other.vol.point[i].rate) return false;
+  }
+  for (size_t i=0; i<rel.point.size(); i++) {
+    if (rel.point[i].level!=other.rel.point[i].level || rel.point[i].rate!=other.rel.point[i].rate) return false;
+  }
+  for (size_t i=0; i<cut.point.size(); i++) {
+    if (cut.point[i].level!=other.cut.point[i].level || cut.point[i].rate!=other.cut.point[i].rate) return false;
+  }
+  return true;
 }
 
 bool DivInstrumentC64::operator==(const DivInstrumentC64& other) {
@@ -1320,14 +1327,26 @@ void DivInstrument::writeFeatureGB(SafeWriter* w) {
 void DivInstrument::writeFeatureGP(SafeWriter* w) {
   FEATURE_BEGIN("GP");
 
-  w->writeC(gp.envVolInit);
-  w->writeC(gp.envVolTarget);
-  w->writeC(gp.envVolRate);
-  w->writeC(gp.envCutInit);
-  w->writeC(gp.envCutTarget);
-  w->writeC(gp.envCutRate);
+  auto writeChain=[w](DivInstrumentGPEnvelope& env) {
+    int count=(int)env.point.size();
+    if (count>255) count=255;
+    if (count<1) count=1;
+    w->writeC(env.loopStart);
+    w->writeC(env.loopEnd);
+    w->writeC((unsigned char)count);
+    for (int i=0; i<count; i++) {
+      w->writeC(env.point[i].level);
+      w->writeC(env.point[i].rate);
+    }
+  };
+
+  w->writeC(2); // version
+  w->writeC(gp.volInit);
+  writeChain(gp.vol);
   w->writeC(gp.relEnable?1:0);
-  w->writeC(gp.relRate);
+  writeChain(gp.rel);
+  w->writeC(gp.cutInit);
+  writeChain(gp.cut);
 
   FEATURE_END;
 }
@@ -2706,14 +2725,62 @@ void DivInstrument::readFeatureGB(SafeReader& reader, short version) {
 void DivInstrument::readFeatureGP(SafeReader& reader, short version) {
   READ_FEAT_BEGIN;
 
-  gp.envVolInit=reader.readC();
-  gp.envVolTarget=reader.readC();
-  gp.envVolRate=reader.readC();
-  gp.envCutInit=reader.readC();
-  gp.envCutTarget=reader.readC();
-  gp.envCutRate=reader.readC();
-  gp.relEnable=(reader.readC()&1);
-  gp.relRate=reader.readC();
+  if (featLen==8) {
+    // legacy layout: init/target/rate + cut init/target/rate + release
+    unsigned char volInit=reader.readC();
+    unsigned char volTarget=reader.readC();
+    unsigned char volRate=reader.readC();
+    unsigned char cutInit=reader.readC();
+    unsigned char cutTarget=reader.readC();
+    unsigned char cutRate=reader.readC();
+    bool relEnable=(reader.readC()&1);
+    unsigned char relRate=reader.readC();
+    gp.volInit=volInit;
+    gp.vol.point.clear();
+    gp.vol.point.push_back(DivInstrumentGPPoint(volTarget,volRate));
+    gp.cutInit=cutInit;
+    gp.cut.point.clear();
+    gp.cut.point.push_back(DivInstrumentGPPoint(cutTarget,cutRate));
+    gp.relEnable=relEnable;
+    gp.rel.point.clear();
+    gp.rel.point.push_back(DivInstrumentGPPoint(0,relRate));
+  } else {
+    reader.readC(); // version (2)
+    gp.volInit=reader.readC();
+    gp.vol.loopStart=reader.readC();
+    gp.vol.loopEnd=reader.readC();
+    int volCount=reader.readC()&0xff;
+    gp.vol.point.clear();
+    for (int i=0; i<volCount; i++) {
+      unsigned char l=reader.readC();
+      unsigned char r=reader.readC();
+      gp.vol.point.push_back(DivInstrumentGPPoint(l,r));
+    }
+    gp.relEnable=(reader.readC()&1);
+    gp.rel.loopStart=reader.readC();
+    gp.rel.loopEnd=reader.readC();
+    int relCount=reader.readC()&0xff;
+    gp.rel.point.clear();
+    for (int i=0; i<relCount; i++) {
+      unsigned char l=reader.readC();
+      unsigned char r=reader.readC();
+      gp.rel.point.push_back(DivInstrumentGPPoint(l,r));
+    }
+    gp.cutInit=reader.readC();
+    gp.cut.loopStart=reader.readC();
+    gp.cut.loopEnd=reader.readC();
+    int cutCount=reader.readC()&0xff;
+    gp.cut.point.clear();
+    for (int i=0; i<cutCount; i++) {
+      unsigned char l=reader.readC();
+      unsigned char r=reader.readC();
+      gp.cut.point.push_back(DivInstrumentGPPoint(l,r));
+    }
+    // never allow empty chains
+    if (gp.vol.point.empty()) gp.vol.point.push_back(DivInstrumentGPPoint(127,0xba));
+    if (gp.rel.point.empty()) gp.rel.point.push_back(DivInstrumentGPPoint(0,0x40));
+    if (gp.cut.point.empty()) gp.cut.point.push_back(DivInstrumentGPPoint(1,0xba));
+  }
 
   READ_FEAT_END;
 }

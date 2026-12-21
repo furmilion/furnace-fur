@@ -152,13 +152,28 @@ void DivPlatformGP::keyOnChip(int ch) {
   writeRam2(ch,GP_R2_CTRL,(77<<8)|2);
 
   // TV envelopes from the instrument (DivInstrumentGP).
-  // Vol1 carries the volume envelope, Vol2 the tracker volume.
+  // Vol1 carries the volume envelope (multi-stage), Vol2 the tracker volume.
   DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
-  writeRam2(ch,GP_R2_VOL1LEVEL,(unsigned short)(ins->gp.envVolInit<<7));
-  writeRam2(ch,GP_R2_VOL1,(unsigned short)((ins->gp.envVolTarget<<8)|ins->gp.envVolRate));
-  // the cutoff level doubles as the filter coefficient
-  writeRam2(ch,GP_R2_CUTOFFLEVEL,(unsigned short)(ins->gp.envCutInit<<7));
-  writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((ins->gp.envCutTarget<<8)|ins->gp.envCutRate));
+  chan[ch].envPos=0;
+  chan[ch].relPos=0;
+  chan[ch].cutPos=0;
+  chan[ch].inRelease=false;
+  writeRam2(ch,GP_R2_VOL1LEVEL,(unsigned short)(ins->gp.volInit<<7));
+  writeRam2(ch,GP_R2_CUTOFFLEVEL,(unsigned short)(ins->gp.cutInit<<7));
+  if (!ins->gp.vol.point.empty()) {
+    const DivInstrumentGPPoint& p=ins->gp.vol.point[0];
+    chan[ch].envTargetLevel=p.level<<7;
+    writeRam2(ch,GP_R2_VOL1,(unsigned short)((p.level<<8)|p.rate));
+  } else {
+    chan[ch].envTargetLevel=-1;
+  }
+  if (!ins->gp.cut.point.empty()) {
+    const DivInstrumentGPPoint& p=ins->gp.cut.point[0];
+    chan[ch].cutTargetLevel=p.level<<7;
+    writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((p.level<<8)|p.rate));
+  } else {
+    chan[ch].cutTargetLevel=-1;
+  }
   writeVol(ch);
   writePitch(ch);
   writePan(ch);
@@ -169,13 +184,79 @@ void DivPlatformGP::keyOnChip(int ch) {
 
 void DivPlatformGP::keyOffChip(int ch) {
   DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
-  if (ins->gp.relEnable) {
-    // release: ramp the volume envelope to zero; keep the voice keyed on
-    writeRam2(ch,GP_R2_VOL1,(unsigned short)(ins->gp.relRate&0xff));
+  if (ins->gp.relEnable && !ins->gp.rel.point.empty()) {
+    // release: run the release stage chain; keep the voice keyed on so the
+    // DPCM keeps advancing under the fade
+    chan[ch].inRelease=true;
+    chan[ch].relPos=0;
+    const DivInstrumentGPPoint& p=ins->gp.rel.point[0];
+    chan[ch].envTargetLevel=p.level<<7;
+    writeRam2(ch,GP_R2_VOL1,(unsigned short)((p.level<<8)|p.rate));
     return;
   }
   voiceMask&=~(1<<ch);
   commitVoiceMask();
+}
+
+// advance the volume (or release) stage chain once its current target is hit
+void DivPlatformGP::advanceVolChain(int ch) {
+  DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
+  DivInstrumentGPEnvelope& env=chan[ch].inRelease?ins->gp.rel:ins->gp.vol;
+  unsigned char& pos=chan[ch].inRelease?chan[ch].relPos:chan[ch].envPos;
+  if (env.point.empty()) {
+    chan[ch].envTargetLevel=-1;
+    return;
+  }
+  if (pos+1<env.point.size()) {
+    pos++;
+  } else if (env.loopEnd!=255 && env.loopEnd<env.point.size() && env.loopStart<=env.loopEnd && env.loopStart<env.point.size()) {
+    pos=env.loopStart;
+  } else {
+    // chain finished: hold at the last target
+    chan[ch].envTargetLevel=-1;
+    return;
+  }
+  const DivInstrumentGPPoint& p=env.point[pos];
+  chan[ch].envTargetLevel=p.level<<7;
+  writeRam2(ch,GP_R2_VOL1,(unsigned short)((p.level<<8)|p.rate));
+}
+
+// advance the filter stage chain
+void DivPlatformGP::advanceCutChain(int ch) {
+  DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
+  DivInstrumentGPEnvelope& env=ins->gp.cut;
+  if (env.point.empty()) {
+    chan[ch].cutTargetLevel=-1;
+    return;
+  }
+  if (chan[ch].cutPos+1<env.point.size()) {
+    chan[ch].cutPos++;
+  } else if (env.loopEnd!=255 && env.loopEnd<env.point.size() && env.loopStart<=env.loopEnd && env.loopStart<env.point.size()) {
+    chan[ch].cutPos=env.loopStart;
+  } else {
+    chan[ch].cutTargetLevel=-1;
+    return;
+  }
+  const DivInstrumentGPPoint& p=env.point[chan[ch].cutPos];
+  chan[ch].cutTargetLevel=p.level<<7;
+  writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((p.level<<8)|p.rate));
+}
+
+// per-output-frame envelope sequencer: the TV levels move at chip rate, so
+// stage completion is detected here (once per rendered frame) rather than at
+// the 60Hz tracker tick rate
+void DivPlatformGP::stepEnvelopes() {
+  const gpLib::GP::Regs& r=gp.regs();
+  for (int i=0; i<28; i++) {
+    if (chan[i].envTargetLevel>=0) {
+      int level=r.ram2[i][GP_R2_VOL1LEVEL]&0x7fff;
+      if (abs(level-chan[i].envTargetLevel)<=1) advanceVolChain(i);
+    }
+    if (chan[i].cutTargetLevel>=0) {
+      int level=r.ram2[i][GP_R2_CUTOFFLEVEL]&0x7fff;
+      if (abs(level-chan[i].cutTargetLevel)<=1) advanceCutChain(i);
+    }
+  }
 }
 
 void DivPlatformGP::writePitch(int ch) {
@@ -188,7 +269,8 @@ void DivPlatformGP::writeVol(int ch) {
   // Vol2 carries the tracker volume: coarse coefficient = outVol/64, max ~2.0.
   // Vol1 is left to the instrument's volume envelope.
   int target=chan[ch].outVol;
-  if (target>127) target=127;
+  if (target>255) target=255;
+  if (target<0) target=0;
   regVol2[ch]=((unsigned short)target<<8)|GP_ENV_RATE_INSTANT;
   writeRam2(ch,GP_R2_VOL2,regVol2[ch]);
 }
@@ -209,6 +291,8 @@ void DivPlatformGP::acquire(short** buf, size_t len) {
 
   for (size_t h=0; h<len; h++) {
     gpLib::GP::SampleFrame f=gp.renderFrame();
+    // multi-stage envelopes advance at chip rate
+    stepEnvelopes();
 
     // pre-envelope voice signal for the oscilloscopes
     const gpLib::GP::Regs& r=gp.regs();
@@ -237,7 +321,7 @@ void DivPlatformGP::tick(bool sysTick) {
     chan[i].std.next();
 
     if (chan[i].std.vol.had) {
-      chan[i].outVol=VOL_SCALE_LOG((chan[i].vol&0x7f),(0x7f*chan[i].std.vol.val)/chan[i].macroVolMul,0x7f);
+      chan[i].outVol=VOL_SCALE_LOG((chan[i].vol&0xff),(0xff*chan[i].std.vol.val)/chan[i].macroVolMul,0xff);
       writeVol(i);
     }
 
@@ -298,7 +382,7 @@ int DivPlatformGP::dispatch(DivCommand c) {
   switch (c.cmd) {
     case DIV_CMD_NOTE_ON: {
       DivInstrument* ins=parent->getIns(chan[c.chan].ins,DIV_INS_AMIGA);
-      chan[c.chan].macroVolMul=(ins->type==DIV_INS_AMIGA || ins->type==DIV_INS_GP)?64:127;
+      chan[c.chan].macroVolMul=(ins->type==DIV_INS_AMIGA)?64:255;
       if (c.value!=DIV_NOTE_NULL) {
         chan[c.chan].sample=ins->amiga.getSample(c.value);
         chan[c.chan].pitchTable=samplePitchTable.get(chan[c.chan].sample);
@@ -405,7 +489,7 @@ int DivPlatformGP::dispatch(DivCommand c) {
       chan[c.chan].std.restart(c.value);
       break;
     case DIV_CMD_GET_VOLMAX:
-      return 127;
+      return 255;
       break;
     case DIV_CMD_PRE_PORTA:
       if (chan[c.chan].active && c.value2) {

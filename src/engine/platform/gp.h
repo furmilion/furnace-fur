@@ -32,6 +32,10 @@ class DivPlatformGP: public DivDispatch {
       bool setPos;
       int macroVolMul;
       bool oneShot;
+      // multi-stage TV envelope sequencer state
+      unsigned char envPos, relPos, cutPos;
+      int envTargetLevel, cutTargetLevel; // current stage target (<<7); -1 = chain done
+      bool inRelease;
       Channel(bool linear=true):
         SharedChannel(127,linear),
         sample(-1),
@@ -39,8 +43,14 @@ class DivPlatformGP: public DivDispatch {
         panL(128),
         panR(128),
         setPos(false),
-        macroVolMul(64),
-        oneShot(false) {}
+        macroVolMul(255),
+        oneShot(false),
+        envPos(0),
+        relPos(0),
+        cutPos(0),
+        envTargetLevel(-1),
+        cutTargetLevel(-1),
+        inRelease(false) {}
     };
     Channel chan[28];
     DivDispatchOscBuffer* oscBuf[28];
@@ -80,6 +90,9 @@ class DivPlatformGP: public DivDispatch {
     void writePitch(int ch);
     void writeVol(int ch);
     void writePan(int ch);
+    void advanceVolChain(int ch);
+    void advanceCutChain(int ch);
+    void stepEnvelopes();
 
   public:
     void acquire(short** buf, size_t len);

@@ -484,14 +484,38 @@ struct DivInstrumentGB {
   }
 };
 
+struct DivInstrumentGPPoint {
+  // one TV stage: the level ramps to (level<<7) at the given rate/shape byte.
+  unsigned char level, rate;
+
+  DivInstrumentGPPoint():
+    level(0),
+    rate(0xba) {}
+  DivInstrumentGPPoint(unsigned char l, unsigned char r):
+    level(l),
+    rate(r) {}
+};
+
+struct DivInstrumentGPEnvelope {
+  std::vector<DivInstrumentGPPoint> point;
+  // loop region (inclusive); 255 = no loop (hold at the last stage).
+  unsigned char loopStart, loopEnd;
+
+  DivInstrumentGPEnvelope():
+    loopStart(255),
+    loopEnd(255) {}
+};
+
 struct DivInstrumentGP {
-  // volume envelope (TvVolume1): level ramps from envVolInit to envVolTarget.
-  unsigned char envVolInit, envVolTarget, envVolRate;
-  // filter envelope (TvCutoff): the level doubles as the SVF coefficient.
-  unsigned char envCutInit, envCutTarget, envCutRate;
-  // release: ramp volume to zero on note-off instead of a hard cut.
+  // volume level at key-on; the volume envelope then walks its stages.
+  unsigned char volInit;
+  DivInstrumentGPEnvelope vol;
+  // release: run this stage chain on note-off instead of a hard cut.
   bool relEnable;
-  unsigned char relRate;
+  DivInstrumentGPEnvelope rel;
+  // filter level at key-on (doubles as the SVF coefficient).
+  unsigned char cutInit;
+  DivInstrumentGPEnvelope cut;
 
   bool operator==(const DivInstrumentGP& other);
   bool operator!=(const DivInstrumentGP& other) {
@@ -499,14 +523,14 @@ struct DivInstrumentGP {
   }
 
   DivInstrumentGP():
-    envVolInit(0),
-    envVolTarget(127),
-    envVolRate(0xba),
-    envCutInit(1),
-    envCutTarget(1),
-    envCutRate(0xba),
+    volInit(0),
     relEnable(false),
-    relRate(0x40) {}
+    cutInit(1) {
+    // defaults reproduce the fixed v0 mix: snap to 127, filter wide open
+    vol.point.push_back(DivInstrumentGPPoint(127,0xba));
+    rel.point.push_back(DivInstrumentGPPoint(0,0x40));
+    cut.point.push_back(DivInstrumentGPPoint(1,0xba));
+  }
 };
 
 struct DivInstrumentC64 {
