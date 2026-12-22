@@ -175,6 +175,32 @@ static void gpFormatMs(char* buf, size_t bufSize, float ms) {
   }
 }
 
+// approximate TVF cutoff for a filter level: natural frequency of the chip's
+// state-variable filter, fc = fs*asin(g/2)/pi with g = level/128 and
+// fs = 24MHz/725 = 33103.45 Hz. Measured against the shipped filter math in
+// test/gp/filter_freq.cpp (impulse ring matches within 0.2% up to level
+// ~200; above that the discrete integrators run near Nyquist and the value
+// is nominal). The resonance peak sits here at Damping 0 and drifts a little
+// as damping grows.
+static double gpCutHz(unsigned char level) {
+  static const double fs=33103.44827586207; // 24e6/725
+  double g=level/256.0; // g/2 of the SVF coefficient
+  if (g>1.0) g=1.0;
+  return fs*asin(g)/3.14159265358979323846;
+}
+
+static void gpFmtHz(char* buf, size_t bufSize, double hz) {
+  if (hz<0.5) {
+    snprintf(buf,bufSize,"%s","closed");
+  } else if (hz<1000.0) {
+    snprintf(buf,bufSize,"\xe2\x89\x88 %.0f Hz",hz);
+  } else if (hz<10000.0) {
+    snprintf(buf,bufSize,"\xe2\x89\x88 %.2f kHz",hz/1000.0);
+  } else {
+    snprintf(buf,bufSize,"\xe2\x89\x88 %.1f kHz",hz/1000.0);
+  }
+}
+
 // Speed calibration.  The proportional branch (0xB0..0xFF) is a clean
 // 5 x 16 grid: the high nibble picks the clock tap (write period: B = every
 // frame, C = every 4, D = every 16, E = every 64, F = every 128 frames) and
@@ -387,7 +413,7 @@ static void addDashedLine(ImDrawList* dl, const ImVec2& p1, const ImVec2& p2, co
 
 } // namespace
 
-void FurnaceGUI::drawGPEnv(unsigned char init, const DivInstrumentGPEnvelope& env, const DivInstrumentGPEnvelope* rel, const ImVec2& size) {
+void FurnaceGUI::drawGPEnv(unsigned char init, const DivInstrumentGPEnvelope& env, const DivInstrumentGPEnvelope* rel, const ImVec2& size, bool freqAxis) {
   ImDrawList* dl=ImGui::GetWindowDrawList();
   ImGuiWindow* window=ImGui::GetCurrentWindow();
 
@@ -477,6 +503,19 @@ void FurnaceGUI::drawGPEnv(unsigned char init, const DivInstrumentGPEnvelope& en
     ImVec2 ts=ImGui::CalcTextSize(cap);
     dl->AddText(ImVec2(rect.Max.x-ts.x-6*dpiScale,rect.Min.y+4*dpiScale),guide,cap);
   }
+  // cutoff-frequency axis along the right edge (filter graphs)
+  if (freqAxis) {
+    const unsigned char marks[3]={64,128,192};
+    for (unsigned char lv: marks) {
+      char hz[32];
+      gpFmtHz(hz,sizeof(hz),gpCutHz(lv));
+      ImVec2 ts=ImGui::CalcTextSize(hz);
+      float y=yOf((float)lv);
+      if (y-ts.y*0.5f<rect.Min.y+2.0f*dpiScale) y=rect.Min.y+2.0f*dpiScale+ts.y*0.5f;
+      if (y+ts.y*0.5f>rect.Max.y-2.0f*dpiScale) y=rect.Max.y-2.0f*dpiScale-ts.y*0.5f;
+      dl->AddText(ImVec2(rect.Max.x-ts.x-6*dpiScale,y-ts.y*0.5f),guide,hz);
+    }
+  }
 }
 
 void FurnaceGUI::insEditGP(DivInstrument* ins) {
@@ -487,8 +526,9 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
 
   DivInstrumentGP& gp=ins->gp;
 
-  // shared stage-list editor
-  auto stageList=[&](DivInstrumentGPEnvelope& env, int& sel, const char* id, bool allowLoop, unsigned char from0) {
+  // shared stage-list editor (isCut: the level row of the filter chain also
+  // shows the approximate cutoff frequency for the level)
+  auto stageList=[&](DivInstrumentGPEnvelope& env, int& sel, const char* id, bool allowLoop, unsigned char from0, bool isCut=false) {
     char idShape[64];
     if (env.point.empty()) env.point.push_back(DivInstrumentGPPoint(0,0xba));
     if (sel<0 || sel>=(int)env.point.size()) sel=0;
@@ -566,8 +606,18 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Level"));
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-    P(CWSliderScalar(idLvl,ImGuiDataType_U8,&p.level,&_ZERO,&gpMax255)) rightClickable
+    if (isCut) {
+      char hz[32];
+      gpFmtHz(hz,sizeof(hz),gpCutHz(p.level));
+      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-76.0f*dpiScale);
+      P(CWSliderScalar(idLvl,ImGuiDataType_U8,&p.level,&_ZERO,&gpMax255)) rightClickable
+      ImGui::SetItemTooltip("%s",_("target level of this stage; the caption shows its approximate cutoff frequency"));
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s",hz);
+    } else {
+      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+      P(CWSliderScalar(idLvl,ImGuiDataType_U8,&p.level,&_ZERO,&gpMax255)) rightClickable
+    }
 
     // shape: checked = exponential (proportional branch 0xB0..0xFF), off =
     // linear (constant-speed branch 0x00..0xAF).  It picks the speed range.
@@ -670,58 +720,69 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
   };
 
   if (ImGui::BeginTabItem("Roland GP")) {
-    if (ImGui::BeginTable("GPParams",2)) {
-      ImGui::TableSetupColumn("c0",ImGuiTableColumnFlags_WidthStretch,0.55f);
-      ImGui::TableSetupColumn("c1",ImGuiTableColumnFlags_WidthStretch,0.45f);
+    // envelopes in their own sub-tabs (the editors do not get in each
+    // other's way); the graph sits at the top of each page, full width
+    if (ImGui::BeginTabBar("GPEnvTabs")) {
+      if (ImGui::BeginTabItem(_("Volume"))) {
+        drawGPEnv(gp.volInit,gp.vol,gp.relEnable?&gp.rel:NULL,ImVec2(ImGui::GetContentRegionAvail().x,140.0f*dpiScale));
+        ImGui::Spacing();
 
-      ImGui::TableNextRow();
-      ImGui::TableNextColumn();
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s",_("Initial"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        P(CWSliderScalar("##GPVolInit",ImGuiDataType_U8,&gp.volInit,&_ZERO,&gpMax255)) rightClickable
+        ImGui::SetItemTooltip("%s",_("the volume envelope starts from this level (0-255; 255 is full volume)"));
 
-      ImGui::TextDisabled("%s",_("Volume Envelope"));
-      ImGui::AlignTextToFramePadding();
-      ImGui::Text("%s",_("Initial"));
-      ImGui::SameLine();
-      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-      P(CWSliderScalar("##GPVolInit",ImGuiDataType_U8,&gp.volInit,&_ZERO,&gpMax255)) rightClickable
-      stageList(gp.vol,selVol,"GPVolStages",true,gp.volInit);
+        stageList(gp.vol,selVol,"GPVolStages",true,gp.volInit);
 
-      ImGui::TextDisabled("%s",_("Release (on note-off)"));
-      P(ImGui::Checkbox(_("Fade out on note-off"),&gp.relEnable))
-      ImGui::BeginDisabled(!gp.relEnable);
-      stageList(gp.rel,selRel,"GPRelStages",true,(unsigned char)(gpChainSim(gp.volInit,gp.vol)->level[GP_ENV_SIM_POINTS-1]+0.5f));
-      ImGui::EndDisabled();
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s",_("Release (on note-off)"));
+        P(ImGui::Checkbox(_("Fade out on note-off"),&gp.relEnable))
+        ImGui::BeginDisabled(!gp.relEnable);
+        stageList(gp.rel,selRel,"GPRelStages",true,(unsigned char)(gpChainSim(gp.volInit,gp.vol)->level[GP_ENV_SIM_POINTS-1]+0.5f));
+        ImGui::EndDisabled();
 
-      ImGui::TextDisabled("%s",_("Filter Envelope"));
-      ImGui::AlignTextToFramePadding();
-      ImGui::Text("%s",_("Initial"));
-      ImGui::SameLine();
-      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-      P(CWSliderScalar("##GPCutInit",ImGuiDataType_U8,&gp.cutInit,&_ZERO,&gpMax255)) rightClickable
-      ImGui::SetItemTooltip("%s",_("filter coefficient level: 1 = wide open;\nhigh values (128-255) self-oscillate"));
-      stageList(gp.cut,selCut,"GPCutStages",true,gp.cutInit);
+        ImGui::EndTabItem();
+      }
+      if (ImGui::BeginTabItem(_("Filter"))) {
+        drawGPEnv(gp.cutInit,gp.cut,NULL,ImVec2(ImGui::GetContentRegionAvail().x,140.0f*dpiScale),true);
+        ImGui::Spacing();
 
-      ImGui::AlignTextToFramePadding();
-      ImGui::Text("%s",_("Damping"));
-      ImGui::SameLine();
-      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-72.0f*dpiScale);
-      P(CWSliderScalar("##GPCutDamp",ImGuiDataType_U8,&gp.cutDamp,&_ZERO,&gpMax127)) rightClickable
-      ImGui::SetItemTooltip("%s",_("TVF feedback (resonance):\n0 = none, 77 = critical (q 1.2),\n127 = q ~2 (self-oscillating with high cutoff)"));
-      ImGui::SameLine();
-      ImGui::TextDisabled("q %.2f",gp.cutDamp/64.0f);
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s",_("Initial"));
+        ImGui::SameLine();
+        {
+          char hz[32];
+          gpFmtHz(hz,sizeof(hz),gpCutHz(gp.cutInit));
+          ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-76.0f*dpiScale);
+          P(CWSliderScalar("##GPCutInit",ImGuiDataType_U8,&gp.cutInit,&_ZERO,&gpMax255)) rightClickable
+          ImGui::SetItemTooltip("%s",_("cutoff level (0-255): the envelope sweeps through these levels\nthe caption shows the approximate cutoff frequency (measured from the chip's filter math)\nwith Damping 0 the filter self-oscillates at this frequency"));
+          ImGui::SameLine();
+          ImGui::TextDisabled("%s",hz);
+        }
 
-      P(ImGui::Checkbox(_("Highpass tap (v3)"),&gp.cutHighpass))
-      ImGui::SetItemTooltip("%s",_("off = lowpass output\non = highpass output"));
+        stageList(gp.cut,selCut,"GPCutStages",true,gp.cutInit,true);
 
-      ImGui::TableNextColumn();
-      float gw=ImGui::GetContentRegionAvail().x;
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s",_("Damping"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-72.0f*dpiScale);
+        P(CWSliderScalar("##GPCutDamp",ImGuiDataType_U8,&gp.cutDamp,&_ZERO,&gpMax127)) rightClickable
+        ImGui::SameLine();
+        if (gp.cutDamp==0) {
+          ImGui::TextDisabled("%s","self-osc");
+        } else {
+          ImGui::TextDisabled("Q %.2f",64.0f/(float)gp.cutDamp);
+        }
+        ImGui::SetItemTooltip("%s",_("TVF damping feedback (1/Q):\n0 = none - the filter self-oscillates at the cutoff frequency\n32 = Q 2 (strong resonance), 64 = Q 1, 77 = light\n127 = Q 0.5 (heavy damping); high cutoff + high damping is unstable"));
 
-      ImGui::TextDisabled("%s",_("Volume + Release"));
-      drawGPEnv(gp.volInit,gp.vol,gp.relEnable?&gp.rel:NULL,ImVec2(gw,120.0f*dpiScale));
+        P(ImGui::Checkbox(_("Highpass tap (v3)"),&gp.cutHighpass))
+        ImGui::SetItemTooltip("%s",_("off = lowpass output\non = highpass output"));
 
-      ImGui::TextDisabled("%s",_("Filter"));
-      drawGPEnv(gp.cutInit,gp.cut,NULL,ImVec2(gw,90.0f*dpiScale));
-
-      ImGui::EndTable();
+        ImGui::EndTabItem();
+      }
+      ImGui::EndTabBar();
     }
 
     ImGui::EndTabItem();

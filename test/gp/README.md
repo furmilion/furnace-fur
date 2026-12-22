@@ -61,3 +61,32 @@ The linear branch (0x00..0xAF) is the constant-speed counterpoint: bits 0-3
 select a rung of a fixed increment ladder, bits 4-7 the shape/clock taps, and
 the ramp snaps onto the target at the end.  Its speed slider is the raw byte
 0..175 (already monotonic slow..fast).
+
+## filter range (filter_freq)
+
+`filter_freq.cpp` measures the TVF (state-variable filter) with the exact
+chip math (`svf.inc` / `svf_helpers.inc` extracted from
+`src/engine/platform/sound/gp/` by `extract_svf.py`):
+
+    cd test/gp
+    python3 extract_svf.py
+    g++ -O2 -std=c++14 -o filter_freq filter_freq.cpp && ./filter_freq
+
+Results (fs = 24MHz/725 = 33103.45 Hz, impulse ring vs analytic poles):
+
+- cutoff level 0..255 -> g = level/128, natural frequency
+  `fc = fs*asin(g/2)/pi`: level 1 = 41 Hz, 64 = 2.66 kHz, 128 = 5.52 kHz,
+  255 = 15.88 kHz (nominal near Nyquist). The measured ring frequency
+  matches the formula within 0.2% for levels 1..200 on both silicon
+  variants (saturating "SC-55mkI" and plain "SC-55mkII"); above that the
+  discrete integrators run near Nyquist and zero-crossing readings are
+  unreliable.
+- Damping is the SVF feedback 1/Q: 0 rings forever (self-oscillation at
+  fc), 32 = Q 2 (rings), 64 = Q 1 (marginal), 77+ = no ring (heavily
+  damped, smooth rolloff). The resonance peak follows the pole angle
+  `cos(theta) = (2-g^2-g*q)/(2*sqrt(1-g*q))`, `q = damp/64` (within ~5%
+  where it rings).
+- high g*q (high cutoff + high damping) is unstable - the states blow up.
+
+The editor shows `fc` next to the cutoff sliders ("approx X kHz") and labels
+the Damping slider with Q = 64/damp.

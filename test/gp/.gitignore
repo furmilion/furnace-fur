@@ -1,4 +1,7 @@
 speed.inc
+svf.inc
+svf_helpers.inc
 test_speed
 env_shape
+filter_freq
 *.csv
