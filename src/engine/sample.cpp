@@ -1699,25 +1699,30 @@ void DivSample::render(unsigned int formatMask) {
     brrEncode(data16,dataBRR,sampleCount,loop?loopStart:-1,brrEmphasis,brrNoFilter);
   }
   if (NOT_IN_FORMAT(DIV_SAMPLE_DEPTH_FCE_DPCM)) { // FCE-DPCM (Roland GP)
-    bool fceLooped=isLoopable();
-    unsigned int fceCount=fceLooped?(unsigned int)loopEnd:((samples+15)&~15u);
-    if (fceCount<1) fceCount=1;
-    if (!initInternal(DIV_SAMPLE_DEPTH_FCE_DPCM,fceCount)) return;
-    std::vector<int> fceTargets(fceCount);
-    for (unsigned int j=0; j<fceCount; j++) {
-      unsigned int src=j<samples?j:(samples>0?samples-1:0);
-      fceTargets[j]=((int)data16[src])*4;
+    if (data16==NULL || samples<1) {
+      // nothing to encode (e.g. a freshly created sample)
+      if (!initInternal(DIV_SAMPLE_DEPTH_FCE_DPCM,0)) return;
+    } else {
+      bool fceLooped=isLoopable();
+      unsigned int fceCount=fceLooped?(unsigned int)loopEnd:((samples+15)&~15u);
+      if (fceCount<1) fceCount=1;
+      if (!initInternal(DIV_SAMPLE_DEPTH_FCE_DPCM,fceCount)) return;
+      std::vector<int> fceTargets(fceCount);
+      for (unsigned int j=0; j<fceCount; j++) {
+        unsigned int src=j<samples?j:(samples>0?samples-1:0);
+        fceTargets[j]=((int)data16[src])*4;
+      }
+      std::vector<unsigned char> fceDeltas, fceNibbles;
+      fceEncode(fceTargets.data(),fceCount,fceLooped,fceLooped?(unsigned int)loopStart:0,fceDeltas,fceNibbles);
+      unsigned int fceBlocks=(fceCount+15)>>4;
+      lengthFCE=4+fceCount+fceBlocks;
+      dataFCE[0]=fceCount&0xff;
+      dataFCE[1]=(fceCount>>8)&0xff;
+      dataFCE[2]=(fceCount>>16)&0xff;
+      dataFCE[3]=(fceCount>>24)&0xff;
+      memcpy(dataFCE+4,fceDeltas.data(),fceCount);
+      memcpy(dataFCE+4+fceCount,fceNibbles.data(),fceBlocks);
     }
-    std::vector<unsigned char> fceDeltas, fceNibbles;
-    fceEncode(fceTargets.data(),fceCount,fceLooped,fceLooped?(unsigned int)loopStart:0,fceDeltas,fceNibbles);
-    unsigned int fceBlocks=(fceCount+15)>>4;
-    lengthFCE=4+fceCount+fceBlocks;
-    dataFCE[0]=fceCount&0xff;
-    dataFCE[1]=(fceCount>>8)&0xff;
-    dataFCE[2]=(fceCount>>16)&0xff;
-    dataFCE[3]=(fceCount>>24)&0xff;
-    memcpy(dataFCE+4,fceDeltas.data(),fceCount);
-    memcpy(dataFCE+4+fceCount,fceNibbles.data(),fceBlocks);
   }
   if (NOT_IN_FORMAT(DIV_SAMPLE_DEPTH_VOX)) { // VOX
     if (!initInternal(DIV_SAMPLE_DEPTH_VOX,samples)) return;

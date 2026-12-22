@@ -725,6 +725,12 @@ void DivPlatformGP::renderSamples(int chipID) {
     unsigned int guard=looped?0:16;
     unsigned int total=deltaCount+guard;
 
+    if (total>FCE_BANK_DATA) {
+      // larger than any bank's data area - it can never be placed
+      logW("GP: sample %d does not fit in one wave ROM bank, skipping!",i);
+      sampleOff[i]=0;
+      continue;
+    }
     if (bankPos+total>FCE_BANK_DATA) {
       bank++;
       bankPos=0;
