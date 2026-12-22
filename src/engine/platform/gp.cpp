@@ -146,14 +146,15 @@ void DivPlatformGP::keyOnChip(int ch) {
   writeRam2(ch,GP_R2_ADDRCTL,(unsigned short)(ch&31));
   writeRam2(ch,GP_R2_PHASE,0);
   writeRam2(ch,GP_R2_SENDS,0);
-  // Control: bits14:8 = TVF damping (77 -> q=1.2, critically damped),
-  // bit1 = 1 -> v3 tap (wide-open passthrough-ish highpass; the lowpass tap
-  // with its coefficient g would cut everything above ~100Hz at g=1/64)
-  writeRam2(ch,GP_R2_CTRL,(77<<8)|2);
 
   // TV envelopes from the instrument (DivInstrumentGP).
   // Vol1 carries the volume envelope (multi-stage), Vol2 the tracker volume.
   DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
+
+  // Control: bits14:8 = TVF damping (77 -> q=1.2, critically damped),
+  // bit1 = tap: 1 -> highpass (v3), 0 -> lowpass
+  writeRam2(ch,GP_R2_CTRL,(unsigned short)((ins->gp.cutDamp<<8)|(ins->gp.cutHighpass?2:0)));
+
   chan[ch].envPos=0;
   chan[ch].relPos=0;
   chan[ch].cutPos=0;

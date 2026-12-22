@@ -378,6 +378,7 @@ void FurnaceGUI::drawGPEnv(unsigned char init, const DivInstrumentGPEnvelope& en
 }
 
 void FurnaceGUI::insEditGP(DivInstrument* ins) {
+  static const unsigned char gpMax127=127;
   static const unsigned char gpMax255=255;
 
   static int selVol=0, selRel=0, selCut=0;
@@ -535,6 +536,18 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
       P(CWSliderScalar("##GPCutInit",ImGuiDataType_U8,&gp.cutInit,&_ZERO,&gpMax255)) rightClickable
       ImGui::SetItemTooltip("%s",_("filter coefficient level: 1 = wide open;\nhigh values (128-255) self-oscillate"));
       stageList(gp.cut,selCut,"GPCutStages",true);
+
+      ImGui::AlignTextToFramePadding();
+      ImGui::Text("%s",_("Damping"));
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-72.0f*dpiScale);
+      P(CWSliderScalar("##GPCutDamp",ImGuiDataType_U8,&gp.cutDamp,&_ZERO,&gpMax127)) rightClickable
+      ImGui::SetItemTooltip("%s",_("TVF feedback (resonance):\n0 = none, 77 = critical (q 1.2),\n127 = q ~2 (self-oscillating with high cutoff)"));
+      ImGui::SameLine();
+      ImGui::TextDisabled("q %.2f",gp.cutDamp/64.0f);
+
+      P(ImGui::Checkbox(_("Highpass tap (v3)"),&gp.cutHighpass))
+      ImGui::SetItemTooltip("%s",_("off = lowpass output\non = highpass output"));
 
       ImGui::TableNextColumn();
       float gw=ImGui::GetContentRegionAvail().x;

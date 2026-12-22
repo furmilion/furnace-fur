@@ -516,6 +516,11 @@ struct DivInstrumentGP {
   // filter level at key-on (doubles as the SVF coefficient).
   unsigned char cutInit;
   DivInstrumentGPEnvelope cut;
+  // TVF damping (Control bits 14:8): 0 = no resonance, 77 ≈ critical (q 1.2),
+  // 127 = q ~2 (self-oscillation with g near 2).
+  unsigned char cutDamp;
+  // TVF output tap: false = lowpass, true = highpass (v3).
+  bool cutHighpass;
 
   bool operator==(const DivInstrumentGP& other);
   bool operator!=(const DivInstrumentGP& other) {
@@ -525,7 +530,9 @@ struct DivInstrumentGP {
   DivInstrumentGP():
     volInit(0),
     relEnable(false),
-    cutInit(1) {
+    cutInit(1),
+    cutDamp(77),
+    cutHighpass(true) {
     // defaults reproduce the fixed v0 mix: snap to 127, filter wide open
     vol.point.push_back(DivInstrumentGPPoint(127,0xba));
     rel.point.push_back(DivInstrumentGPPoint(0,0x40));
