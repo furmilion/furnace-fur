@@ -505,6 +505,11 @@ namespace gpLib
 			const bool silent = !key && m_regs.nfs && slot < DspChannelFirst;
 			const uint32_t sample3 = silent ? silentVoice(slot) : renderVoice(slot, key);
 
+			// local patch: keep the final voice sample for the oscilloscope
+			// (mirrors the mix contribution - an inactive voice's pan reads
+			// as zero below, so the tap goes flat with it).
+			m_regs.voiceOut[slot] = active ? sample3 : 0;
+
 			// The effect returns are folded into the mix at fixed time slots.
 			const uint32_t slot2 = (slot == regSlots - 1) ? 31 : slot + 1;
 			int returnIndex = -1;

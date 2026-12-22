@@ -359,11 +359,17 @@ void DivPlatformGP::acquire(short** buf, size_t len) {
     // multi-stage envelopes advance at chip rate
     stepEnvelopes();
 
-    // pre-envelope voice signal for the oscilloscopes
+    // oscilloscope: the final voice output (after the filter and both
+    // volume stages), scaled like a centred voice in the mixed output;
+    // muted channels show a flat line
     const gpLib::GP::Regs& r=gp.regs();
     for (int i=0; i<28; i++) {
-      int v=(int)(r.ram1[i][5]<<12)>>12; // sign-extend 20-bit
-      v<<=2;
+      if (isMuted[i]) {
+        oscBuf[i]->putSample(h,0);
+        continue;
+      }
+      int v=(int)(r.voiceOut[i]<<12)>>12; // sign-extend 20-bit
+      v>>=2; // sample3/4 ~= the voice's share of the output scale (pan 127)
       CLAMP_VAR(v,-32768,32767);
       oscBuf[i]->putSample(h,v);
     }

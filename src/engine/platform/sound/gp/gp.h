@@ -73,6 +73,12 @@ namespace gpLib
 			int accum_l;
 			int accum_r;
 			int rcsum[2];
+
+			// local patch (not in upstream gpLib): the final per-voice
+			// output - after the filter and both volume stages, before pan
+			// and sends - for the oscilloscope; 0 when the voice does not
+			// reach the mix (key off / key-on iteration).
+			uint32_t voiceOut[32];
 		};
 
 		explicit GP(GpConfig _config = GpConfig{});
