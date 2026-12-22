@@ -75,23 +75,6 @@ static int gpSettleBand(unsigned char rate) {
   return (shift>4)?((1<<(shift-4))-1):1;
 }
 
-// The rate byte packs the ramp shape and a speed field. gpLib's `exponential`
-// flag is set on the constant-speed (visually linear) branch and clear on the
-// proportional (exponential-looking) one. The shape checkbox re-encodes the
-// byte on the canonical ladders 0x10..0xA0 (linear) and 0xB1..0xBA
-// (exponential), keeping the speed field - the two branches read it from
-// different bits.
-static int gpRateField(unsigned char rate) {
-  GpTvShape s=gpTvShape(rate);
-  return s.exponential?((10-s.shiftShaped)&15):((10-s.shiftLinear)&15);
-}
-
-static unsigned char gpRateShape(unsigned char rate, bool linear) {
-  int f=gpRateField(rate);
-  if (f<1) f=1;
-  if (f>10) f=10;
-  return (unsigned char)(linear?(f<<4):(0xB0|f));
-}
 
 static inline int gpSar(int v, int s) {
   return v>>s;
@@ -190,6 +173,82 @@ static void gpFormatMs(char* buf, size_t bufSize, float ms) {
   } else {
     snprintf(buf,bufSize,"%.1f min",ms/60000.0f);
   }
+}
+
+// Speed calibration.  Both shape branches are ladders of discrete speed steps
+// (the byte's low nibble selects a multiplier on the proportional branch, a
+// rung on the constant-speed one) but the bytes run in odd, non-monotonic
+// patterns per clock tap - e.g. 0xB0..0xBA and 0xBB..0xCA are each "slow ->
+// instant" (the chip's shift field wraps around n=11..15).  So the GUI measures
+// every byte's real settle time once (reference ramp 0 -> 255, the same
+// simulation as the stage captions) and works with ranks instead: the speed
+// slider exposes a 0..175 (constant-speed/linear) or 0..79 (proportional/
+// exponential) index into a table sorted slowest -> fastest, and the file keeps
+// the raw byte.  Toggling the shape re-encodes the slider position by matching
+// settle times across the two ranges.
+static int gpSpeedAll[256];          // settle iters of each byte (ref ramp); big = freeze/over-cap
+static unsigned char gpExpSort[80];  // 0xB0..0xFF sorted slowest -> fastest
+static unsigned char gpExpRank[80];
+static bool gpSpeedBuilt=false;
+
+static void gpBuildSpeedTables() {
+  if (gpSpeedBuilt) return;
+  gpSpeedBuilt=true;
+  for (int i=0;i<256;i++) {
+    int it=gpRampIters(0,255,(unsigned char)i);
+    gpSpeedAll[i]=(it<0)?0x3fffffff:it;
+  }
+  // sort the 80 proportional bytes by measured speed, slowest first
+  int order[80];
+  for (int i=0;i<80;i++) order[i]=0xb0+i;
+  for (int i=1;i<80;i++) {
+    int v=order[i],j=i-1;
+    while (j>=0 && (gpSpeedAll[order[j]]<gpSpeedAll[v] ||
+                    (gpSpeedAll[order[j]]==gpSpeedAll[v] && order[j]<v))) {
+      order[j+1]=order[j];
+      j--;
+    }
+    order[j+1]=v;
+  }
+  for (int i=0;i<80;i++) {
+    gpExpSort[i]=(unsigned char)order[i];
+    gpExpRank[order[i]-0xb0]=(unsigned char)i;
+  }
+}
+
+// slider position for a raw byte (0..175 linear, 0..79 exponential)
+static int gpSpeedDisp(unsigned char rate) {
+  gpBuildSpeedTables();
+  return (rate>=0xb0)?gpExpRank[rate-0xb0]:rate;
+}
+
+// raw byte for a slider position
+static unsigned char gpSpeedByte(int disp, bool exp) {
+  gpBuildSpeedTables();
+  if (disp<0) disp=0;
+  if (exp) {
+    if (disp>79) disp=79;
+    return gpExpSort[disp];
+  }
+  if (disp>175) disp=175;
+  return (unsigned char)disp;
+}
+
+// shape toggle: nearest byte in the other branch by log settle time
+static unsigned char gpSpeedMatch(unsigned char rate, bool toExp) {
+  gpBuildSpeedTables();
+  double want=log((double)gpSpeedAll[rate]+1.0);
+  double bestD=1e300;
+  unsigned char best=toExp?0xba:0xaf;
+  for (int i=0;i<256;i++) {
+    if ((i>=0xb0)!=toExp) continue;
+    double d=fabs(log((double)gpSpeedAll[i]+1.0)-want);
+    if (d<bestD) {
+      bestD=d;
+      best=(unsigned char)i;
+    }
+  }
+  return best;
 }
 
 // --- multi-stage chain simulation -------------------------------------------
@@ -458,13 +517,13 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     snprintf(idLoop,sizeof(idLoop),"##GPloop_%s",id);
     snprintf(idLs,sizeof(idLs),"##GPls_%s",id);
     snprintf(idLe,sizeof(idLe),"##GPle_%s",id);
-    snprintf(idShape,sizeof(idShape),"##GPshape_%s",id);
+    snprintf(idShape,sizeof(idShape),"Exponential##GPshape_%s",id);
 
     float rowH=ImGui::GetFrameHeightWithSpacing();
     ImGui::BeginChild(id,ImVec2(0,rowH*3.5f),true);
     for (int i=0; i<(int)env.point.size(); i++) {
       char lab[64];
-      snprintf(lab,sizeof(lab),"%d: lvl %3d rate %02X###%s%d",i+1,env.point[i].level,env.point[i].rate,id,i);
+      snprintf(lab,sizeof(lab),"%d: lvl %3d spd %3d###%s%d",i+1,env.point[i].level,gpSpeedDisp(env.point[i].rate),id,i);
       if (ImGui::Selectable(lab,sel==i)) sel=i;
     }
     ImGui::EndChild();
@@ -516,28 +575,42 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     P(CWSliderScalar(idLvl,ImGuiDataType_U8,&p.level,&_ZERO,&gpMax255)) rightClickable
 
+    // shape: checked = exponential (proportional branch 0xB0..0xFF), off =
+    // linear (constant-speed branch 0x00..0xAF).  It picks the speed range.
+    const bool gpExpNow=(p.rate>=0xb0);
     ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s",_("Rate"));
+    ImGui::Text("%s",_("Shape"));
+    ImGui::SameLine();
+    bool gpExp=gpExpNow;
+    P(ImGui::Checkbox(idShape,&gpExp))
+    if (gpExp!=gpExpNow) {
+      p.rate=gpSpeedMatch(p.rate,gpExp);
+      PARAMETER;
+    }
+    ImGui::SetItemTooltip("%s",_("on: exponential curve (fast start, slow settle)\noff: linear ramp (constant speed)"));
+
+    // speed: slider position only - 0 = slowest, max = fastest (instant).
+    // 0..175 on the linear branch (the byte itself), 0..79 on the exponential
+    // one (rank in the sorted speed table); the file keeps the raw byte.
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%s",_("Speed"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-64.0f*dpiScale);
-    P(CWSliderScalar(idRate,ImGuiDataType_U8,&p.rate,&_ZERO,&gpMax255)) rightClickable
-    ImGui::SetItemTooltip("%s",_("0 = freeze, 0xBA = instant.\nrate/shape byte of the chip's TV envelope"));
+    int spd=gpSpeedDisp(p.rate);
+    int spdMax=gpExpNow?79:175;
+    if (CWSliderScalar(idRate,ImGuiDataType_S32,&spd,&_ZERO,&spdMax)) {
+      p.rate=gpSpeedByte(spd,gpExpNow);
+      PARAMETER;
+    }
+    rightClickable
+    char tip[128];
+    snprintf(tip,sizeof(tip),_("0 = slowest, max = fastest (instant).\ninternal rate byte: %02X"),p.rate);
+    ImGui::SetItemTooltip("%s",tip);
     ImGui::SameLine();
     char cap[32];
     unsigned char from=(sel>0)?env.point[sel-1].level:from0;
     gpFormatMs(cap,sizeof(cap),gpRampMs(from,p.level,p.rate));
     ImGui::TextDisabled("%s",cap);
-
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s",_("Shape"));
-    ImGui::SameLine();
-    bool gpLinear=(gpTvShape(p.rate).exponential!=0);
-    P(ImGui::Checkbox(idShape,&gpLinear))
-    if (gpLinear!=(gpTvShape(p.rate).exponential!=0)) {
-      p.rate=gpRateShape(p.rate,gpLinear);
-      PARAMETER;
-    }
-    ImGui::SetItemTooltip("%s",_("on: constant-speed ramp, straight line with a snap at the end\noff: exponential curve (fast start, slow settle)"));
 
     if (allowLoop) {
       bool loopOn=(env.loopEnd!=255);
