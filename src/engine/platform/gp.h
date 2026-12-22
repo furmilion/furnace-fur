@@ -37,6 +37,11 @@ class DivPlatformGP: public DivDispatch {
       int envTargetLevel, cutTargetLevel; // current stage target (<<7); -1 = chain done
       int envSettleBand, cutSettleBand; // how close the ramp can get (level units)
       bool inRelease;
+      // set at key-on: the chip's key-on iteration runs inactive and zeroes
+      // the TV volume levels / clobbers the cutoff level (gpLib renderVoice /
+      // voicePass), so the instrument's initial levels are re-asserted once
+      // that iteration has passed (see stepEnvelopes)
+      bool envInitPending;
       Channel(bool linear=true):
         SharedChannel(127,linear),
         sample(-1),
@@ -53,7 +58,8 @@ class DivPlatformGP: public DivDispatch {
         cutTargetLevel(-1),
         envSettleBand(1),
         cutSettleBand(1),
-        inRelease(false) {}
+        inRelease(false),
+        envInitPending(false) {}
     };
     Channel chan[28];
     DivDispatchOscBuffer* oscBuf[28];

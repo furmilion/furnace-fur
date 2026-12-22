@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+# Builds GP test songs from demos/amiga/The Amigamen.fur (zlib-compressed).
+#
+#   python3 mkkeyon.py smoke    -> smoke.fur   (system 0x81 -> 0xEA only)
+#   python3 mkkeyon.py 255      -> keyon255.fur (GP envelope feature injected:
+#                                  volInit 255 / vol(255,instant),
+#                                  cutInit 255 / cut(255,0xF5 slow), no release)
+#   python3 mkkeyon.py 0        -> keyon0.fur   (same but cutInit 0)
+#
+# keyon255 vs keyon0 exercises the key-on initial cutoff: the filter must
+# start at cutInit (255 = wide open -> loud, 0 = closed -> silent). Before
+# the stepEnvelopes restore fix the chip's key-on iteration dropped the cut
+# level to ~0 and both renders came out silent.
+#
+# The .fur layout here: 32B header, chunk walk (4B id + u32 size), each
+# instrument its own INS2 chunk (payload: u16 fmtVer, u16 type, feature
+# chunks "XX" + u16 len + payload, then "EN"). The INF2 tail carries the
+# element pointer lists: [u32 type][u32 count][count x u32 offsets];
+# instrument offsets (type 4) point at the INS2 chunk ids. New INS2 chunks
+# are appended at EOF and the pointers are rewritten in place - nothing
+# else moves.
+import struct, zlib, sys, os
+
+SRC=os.path.join(os.path.dirname(__file__),'..','..','demos','amiga','The Amigamen.fur')
+OUT=os.path.dirname(__file__)
+
+# GP feature (full v3 layout): version, volInit, vol chain, relEnable, rel
+# chain, cutInit, cut chain, cutDamp, cutHighpass (0 = lowpass tap - the
+# struct default is highpass, so the fixture must set it explicitly).
+def gpFeature(cutInit):
+  def chain(level,rate):
+    return bytes([255,255,1,level,rate]) # loopStart, loopEnd, count, point
+  payload=(bytes([3,255])+chain(255,0xba)+
+           bytes([0])+chain(0,0x40)+
+           bytes([cutInit])+chain(255,0xfb)+
+           bytes([77,0]))
+  return b'GP'+struct.pack('<H',len(payload))+payload
+
+def rebuildIns(payload,gpChunk):
+  # payload: u16 fmtVer, u16 type, features... up to "EN"
+  pos=4
+  while pos+2<=len(payload):
+    tag=payload[pos:pos+2]; pos+=2
+    if tag==b'EN':
+      break
+    if pos+2>len(payload): raise ValueError('truncated feature')
+    ln=struct.unpack_from('<H',payload,pos)[0]; pos+=2+ln
+  else:
+    raise ValueError('no EN terminator')
+  enPos=pos-2
+  return payload[:enPos]+gpChunk+b'EN'
+
+def main():
+  mode=sys.argv[1] if len(sys.argv)>1 else 'smoke'
+  data=bytearray(zlib.decompress(open(SRC,'rb').read()))
+
+  # INF2 system table after the strings/numbers: u16 chans, u16 systemLen,
+  # u16 sysID, u16 systemChans. The only in-place edit is the sysID byte
+  # 0x81 -> 0xEA (Roland GP).
+  pat=struct.pack('<HHH',4,1,0x81)
+  idx=data.find(pat)
+  if idx<0 or data.find(pat,idx+1)>=0:
+    raise ValueError('system id marker not found (or ambiguous)')
+  data[idx+4]=0xea
+
+  # chunk walk
+  chunks=[]
+  pos=struct.unpack_from('<I',data,20)[0]
+  while pos+8<=len(data):
+    cid=bytes(data[pos:pos+4]); size=struct.unpack_from('<I',data,pos+4)[0]
+    chunks.append((cid,pos,size))
+    pos+=8+size
+  insChunks=[c for c in chunks if c[0]==b'INS2']
+
+  if mode!='smoke':
+    gpChunk=gpFeature(int(mode))
+    # rebuild every instrument, append at EOF
+    newOffsets=[]
+    for cid,pos,size in insChunks:
+      payload=bytes(data[pos+8:pos+8+size])
+      newPayload=rebuildIns(payload,gpChunk)
+      newOffsets.append(len(data))
+      data+=b'INS2'+struct.pack('<I',len(newPayload))+newPayload
+    # rewrite the instrument pointer list in the INF2 tail:
+    # [u8 element type][u32 count][count x u32 offsets] (type 4 = instruments)
+    inf2pos=[c for c in chunks if c[0]==b'INF2'][0][1]
+    inf2end=inf2pos+8+struct.unpack_from('<I',data,inf2pos+4)[0]
+    pidx=data.find(struct.pack('<BI',4,len(insChunks)),inf2pos,inf2end)
+    if pidx<0:
+      raise ValueError('instrument pointer list not found')
+    old=[struct.unpack_from('<I',data,pidx+5+i*4)[0] for i in range(len(insChunks))]
+    if old!=[c[1] for c in insChunks]:
+      raise ValueError('instrument pointer list mismatch: %r'%old)
+    for i,off in enumerate(newOffsets):
+      struct.pack_into('<I',data,pidx+5+i*4,off)
+
+  out=os.path.join(OUT,{'smoke':'smoke.fur'}.get(mode,f'keyon{mode}.fur'))
+  open(out,'wb').write(data)
+  print('wrote',out,len(data),'bytes')
+
+if __name__=='__main__':
+  main()

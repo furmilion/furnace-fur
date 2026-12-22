@@ -90,3 +90,31 @@ Results (fs = 24MHz/725 = 33103.45 Hz, impulse ring vs analytic poles):
 
 The editor shows `fc` next to the cutoff sliders ("approx X kHz") and labels
 the Damping slider with Q = 64/damp.
+
+## key-on initial levels (keyon_init + mkkeyon)
+
+The chip's key-on iteration runs as an INACTIVE voice pass: gpLib zeroes the
+TV volume level registers at the end of it and calcTv's inactive cutoff step
+rewrites the cutoff level register from the control word alone (the level
+term is dropped when `active` is 0), so any initial level written before
+key-on is lost - the filter ramp always started from ~0. `keyon_init.cpp`
+(extract_tv.py pulls calcTv + the TvShape table verbatim) documents the
+quirk and validates the platform's fix: stepEnvelopes re-asserts
+`volInit<<7` / `cutInit<<7` right after the key-on iteration (detected via
+the AddrControl key latch), before the ramps begin.
+
+    cd test/gp
+    python3 extract_svf.py && python3 extract_tv.py
+    g++ -O2 -std=c++14 -o keyon_init keyon_init.cpp && ./keyon_init
+
+`mkkeyon.py` builds end-to-end fixtures from demos/amiga/The Amigamen.fur
+(system 0x81 -> 0xEA plus a GP envelope feature per instrument):
+
+    python3 mkkeyon.py smoke   # baseline: zcr 499 / rms 4201.1 @ t2.0-2.5s
+    python3 mkkeyon.py 255     # cutInit 255 -> open from the first sample
+    python3 mkkeyon.py 0       # cutInit 0   -> silent
+
+keyon255 renders loud/bright from t=0 while keyon0 is silent (rms ratio
+~120x in the first 300 ms with the fix; without it both come out silent).
+Note: the DivInstrumentGP default for cutHighpass is true ("filter wide
+open" v0 mix), so fixtures must set the tap explicitly.

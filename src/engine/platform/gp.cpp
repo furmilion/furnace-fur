@@ -197,6 +197,12 @@ void DivPlatformGP::keyOnChip(int ch) {
   chan[ch].inRelease=false;
   writeRam2(ch,GP_R2_VOL1LEVEL,(unsigned short)(ins->gp.volInit<<7));
   writeRam2(ch,GP_R2_CUTOFFLEVEL,(unsigned short)(ins->gp.cutInit<<7));
+  // The chip's key-on iteration is an inactive pass: it zeroes the TV
+  // volume levels and its cutoff envelope step rewrites the cutoff level
+  // register (see gpLib voicePass/calcTv), so the initial levels written
+  // above would be lost. stepEnvelopes re-asserts them once that iteration
+  // has run (it is detected via the AddrControl key latch).
+  chan[ch].envInitPending=true;
   if (!ins->gp.vol.point.empty()) {
     const DivInstrumentGPPoint& p=ins->gp.vol.point[0];
     chan[ch].envTargetLevel=p.level<<7;
@@ -234,6 +240,8 @@ void DivPlatformGP::keyOffChip(int ch) {
     writeRam2(ch,GP_R2_VOL1,(unsigned short)((p.level<<8)|p.rate));
     return;
   }
+  // voice goes silent: no key-on iteration left to wait for
+  chan[ch].envInitPending=false;
   voiceMask&=~(1<<ch);
   commitVoiceMask();
 }
@@ -290,6 +298,21 @@ void DivPlatformGP::advanceCutChain(int ch) {
 void DivPlatformGP::stepEnvelopes() {
   const gpLib::GP::Regs& r=gp.regs();
   for (int i=0; i<28; i++) {
+    if (chan[i].envInitPending) {
+      // re-assert the instrument's initial levels: the chip's key-on
+      // iteration (an inactive pass) zeroes the TV volume levels and
+      // rewrites the cutoff level register, so the values written at
+      // key-on are lost. The AddrControl key latch tells us when that
+      // iteration has actually run; until then the writes are idempotent.
+      DivInstrument* ins=parent->getIns(chan[i].ins,DIV_INS_GP);
+      writeRam2(i,GP_R2_VOL1LEVEL,(unsigned short)(ins->gp.volInit<<7));
+      writeRam2(i,GP_R2_CUTOFFLEVEL,(unsigned short)(ins->gp.cutInit<<7));
+      if (r.ram2[i][GP_R2_ADDRCTL]&0x20) {
+        // key-on iteration passed: the ramps start from the levels above
+        chan[i].envInitPending=false;
+      }
+      continue; // no settle detection until the ramps really start
+    }
     if (chan[i].envTargetLevel>=0) {
       int level=r.ram2[i][GP_R2_VOL1LEVEL]&0x7fff;
       if (abs(level-chan[i].envTargetLevel)<=chan[i].envSettleBand) advanceVolChain(i);

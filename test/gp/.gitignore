@@ -1,7 +1,11 @@
 speed.inc
 svf.inc
 svf_helpers.inc
+tv.inc
 test_speed
 env_shape
 filter_freq
+keyon_init
+smoke.fur
+keyon*.fur
 *.csv
