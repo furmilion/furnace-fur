@@ -321,7 +321,13 @@ void DivPlatformGP::tick(bool sysTick) {
     chan[i].std.next();
 
     if (chan[i].std.vol.had) {
-      chan[i].outVol=VOL_SCALE_LOG((chan[i].vol&0xff),(0xff*chan[i].std.vol.val)/chan[i].macroVolMul,0xff);
+      // multiplicative macro: macroVolMul = full scale (matches the GUI range)
+      int mul=chan[i].macroVolMul;
+      if (mul<1) mul=1;
+      int mv=chan[i].std.vol.val;
+      if (mv>mul) mv=mul;
+      if (mv<0) mv=0;
+      chan[i].outVol=((chan[i].vol&0xff)*mv)/mul;
       writeVol(i);
     }
 
@@ -345,11 +351,18 @@ void DivPlatformGP::tick(bool sysTick) {
     }
 
     if (chan[i].std.panL.had) {
-      chan[i].panL=chan[i].std.panL.val&0xff;
+      // pan macros are 0..127 (per-side gain); the pan registers are 0..255
+      int pv=(255*(chan[i].std.panL.val&255))/127;
+      if (pv>255) pv=255;
+      if (pv<0) pv=0;
+      chan[i].panL=pv;
       writePan(i);
     }
     if (chan[i].std.panR.had) {
-      chan[i].panR=chan[i].std.panR.val&0xff;
+      int pv=(255*(chan[i].std.panR.val&255))/127;
+      if (pv>255) pv=255;
+      if (pv<0) pv=0;
+      chan[i].panR=pv;
       writePan(i);
     }
   }

@@ -19,7 +19,7 @@
 
 #include "insEditCommon.h"
 
-void FurnaceGUI::insEditGenericSample(DivInstrument* ins) {
+void FurnaceGUI::insEditGenericSample(DivInstrument* ins, int volMacroMax) {
   std::vector<FurnaceGUIMacroDesc> macroList;
 
   insTabSample(ins);
@@ -30,7 +30,7 @@ void FurnaceGUI::insEditGenericSample(DivInstrument* ins) {
 
   if (ImGui::BeginTabItem(_("Macros"))) {
     // macros go here...
-    macroList.push_back(FurnaceGUIMacroDesc(_("Volume"),&ins->std.volMacro,0,64,160,uiColors[GUI_COLOR_MACRO_VOLUME]));
+    macroList.push_back(FurnaceGUIMacroDesc(_("Volume"),&ins->std.volMacro,0,volMacroMax,160,uiColors[GUI_COLOR_MACRO_VOLUME]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Arpeggio"),&ins->std.arpMacro,-120,120,160,uiColors[GUI_COLOR_MACRO_PITCH],true,NULL,macroHoverNote,false,NULL,true,ins->std.arpMacro.val));
     macroList.push_back(FurnaceGUIMacroDesc(_("Waveform"),&ins->std.waveMacro,0,MACRO_WAVE_COUNT,160,uiColors[GUI_COLOR_MACRO_WAVE],false,NULL,NULL,false,NULL));
     if (ins->std.panLMacro.mode) {
