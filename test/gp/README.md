@@ -140,3 +140,20 @@ right at 255/128 ~ 2.0:
 Before the fix the macros were scaled 0..127 -> 0..255 (`(255*v)/127`),
 which put both ears at full gain for these values (R/L ~ 2 or ~1); with the
 full-byte scale the ratio comes out 3.9-4.0.
+
+## fxsim.py — симулятор DSP-эффектов (реерб/хорус)
+
+Точная Python-копия `effectsSection` + `chorusLfo` из
+`src/engine/platform/sound/gp/gp_effects.cpp` (20-битные addclip20/multi,
+упаковка ERAM, базы-задержки). Запуск: `python3 fxsim.py` → печатает огибующие
+импульсного отклика для 9 углов параметров (time x damp) — все должны
+затухать (DECAY-OK) — и проверяет хорус.
+
+Ключевые выводы для прошивки эффектов:
+- все внутренние умножения — `c/64` (единица = 64, байты-коэффициенты int8,
+  усиление 0..2);
+- устойчивость реверба: `hi/64 + mix*(lo_d/64)/(1-f0/64)/(1-hi/64) < ~0.85`,
+  поэтому: comb hi = 16..48, mix = 0.5 (env target 64), lo_d = 1, f0 = 0..24;
+- раскладка ERAM в `program()`: петли комбов 1628/1600 (49мс), cd 1620/1640,
+  тапы 350..1450 слов, хорус-ход 1200±depth вокруг линии r2b[9];
+- чтение базы R видит ближайшую базу-запись строго ниже (задержка R-W).
