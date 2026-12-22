@@ -422,15 +422,20 @@ void DivPlatformGP::tick(bool sysTick) {
     }
 
     if (chan[i].std.panL.had) {
-      // pan macros are 0..127 (per-side gain); the pan registers are 0..255
-      int pv=(255*(chan[i].std.panL.val&255))/127;
+      // per-ear volume macros are 0..255 (the pan registers are a full byte
+      // per ear); legacy Amiga-type instruments use 0..127
+      int mul=chan[i].macroPanMul;
+      if (mul<1) mul=1;
+      int pv=(255*(chan[i].std.panL.val&255))/mul;
       if (pv>255) pv=255;
       if (pv<0) pv=0;
       chan[i].panL=pv;
       writePan(i);
     }
     if (chan[i].std.panR.had) {
-      int pv=(255*(chan[i].std.panR.val&255))/127;
+      int mul=chan[i].macroPanMul;
+      if (mul<1) mul=1;
+      int pv=(255*(chan[i].std.panR.val&255))/mul;
       if (pv>255) pv=255;
       if (pv<0) pv=0;
       chan[i].panR=pv;
@@ -467,6 +472,7 @@ int DivPlatformGP::dispatch(DivCommand c) {
     case DIV_CMD_NOTE_ON: {
       DivInstrument* ins=parent->getIns(chan[c.chan].ins,DIV_INS_AMIGA);
       chan[c.chan].macroVolMul=(ins->type==DIV_INS_AMIGA)?64:255;
+      chan[c.chan].macroPanMul=(ins->type==DIV_INS_AMIGA)?127:255;
       if (c.value!=DIV_NOTE_NULL) {
         chan[c.chan].sample=ins->amiga.getSample(c.value);
         chan[c.chan].pitchTable=samplePitchTable.get(chan[c.chan].sample);

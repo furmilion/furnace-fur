@@ -31,6 +31,9 @@ class DivPlatformGP: public DivDispatch {
       int panL, panR;
       bool setPos;
       int macroVolMul;
+      // pan macros run at 0..255 (the pan registers are a full byte per ear);
+      // legacy Amiga-type instruments use 0..127
+      int macroPanMul;
       bool oneShot;
       // multi-stage TV envelope sequencer state
       unsigned char envPos, relPos, cutPos;
@@ -50,6 +53,7 @@ class DivPlatformGP: public DivDispatch {
         panR(128),
         setPos(false),
         macroVolMul(255),
+        macroPanMul(255),
         oneShot(false),
         envPos(0),
         relPos(0),

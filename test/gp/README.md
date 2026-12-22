@@ -118,3 +118,25 @@ keyon255 renders loud/bright from t=0 while keyon0 is silent (rms ratio
 ~120x in the first 300 ms with the fix; without it both come out silent).
 Note: the DivInstrumentGP default for cutHighpass is true ("filter wide
 open" v0 mix), so fixtures must set the tap explicitly.
+
+## pan macros, full byte (chkpan + mkkeyon pan)
+
+The GP ear-volume registers are a full byte each (RAM2 Pan: [15:8] left,
+[7:0] right), so the instrument editor's "Panning (left/right)" macros run
+at 0..255 like the engine's channel pan (unity at 128, i.e. the register's
+gain byte = value>>1). Legacy Amiga-type instruments keep the 0..127 macro
+scale (platform macroPanMul, mirroring macroVolMul/c140's macroPanMul).
+
+`mkkeyon.py pan` builds panLR.fur: instruments of GP type with a macro
+feature (panL macro [64], panR macro [255]) at a quiet volume so the
+per-ear gains cannot clip. The left ear runs at gain 64/128 = 0.5 and the
+right at 255/128 ~ 2.0:
+
+    python3 mkkeyon.py pan
+    ./build/furnace -console -nostatus -nocontrols -audio pipe \
+      -output panLR.wav -outformat s16 -loops 1 test/gp/panLR.fur
+    python3 test/gp/chkpan.py panLR.wav 1.0 3.0   # expect R/L ~ 4
+
+Before the fix the macros were scaled 0..127 -> 0..255 (`(255*v)/127`),
+which put both ears at full gain for these values (R/L ~ 2 or ~1); with the
+full-byte scale the ratio comes out 3.9-4.0.

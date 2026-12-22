@@ -6,6 +6,13 @@
 #                                  volInit 255 / vol(255,instant),
 #                                  cutInit 255 / cut(255,0xF5 slow), no release)
 #   python3 mkkeyon.py 0        -> keyon0.fur   (same but cutInit 0)
+#   python3 mkkeyon.py pan      -> panLR.fur    (GP feature volInit 32 plus a
+#                                  macro feature: panL macro [64], panR macro
+#                                  [255], instruments of GP type. The pan
+#                                  macros are 0..255 per ear (the pan
+#                                  registers are a full byte), so the left
+#                                  ear runs at gain 64/128=0.5 and the right
+#                                  at 255/128~2.0: expect rms(R)/rms(L) ~4.)
 #
 # keyon255 vs keyon0 exercises the key-on initial cutoff: the filter must
 # start at cutInit (255 = wide open -> loud, 0 = closed -> silent). Before
@@ -27,17 +34,28 @@ OUT=os.path.dirname(__file__)
 # GP feature (full v3 layout): version, volInit, vol chain, relEnable, rel
 # chain, cutInit, cut chain, cutDamp, cutHighpass (0 = lowpass tap - the
 # struct default is highpass, so the fixture must set it explicitly).
-def gpFeature(cutInit):
+def gpFeature(cutInit,volInit=255,volLevel=255):
   def chain(level,rate):
     return bytes([255,255,1,level,rate]) # loopStart, loopEnd, count, point
-  payload=(bytes([3,255])+chain(255,0xba)+
+  payload=(bytes([3,volInit])+chain(volLevel,0xba)+
            bytes([0])+chain(0,0x40)+
            bytes([cutInit])+chain(255,0xfb)+
            bytes([77,0]))
   return b'GP'+struct.pack('<H',len(payload))+payload
 
-def rebuildIns(payload,gpChunk):
+# macro feature: u16 headerLen=8, then macros and a 0xFF terminator.
+# macro = [type][len][loop][rel][mode][open|wordSize][delay][speed] + values.
+# type 12 = pan left, 13 = pan right; wordSize 0 = u8 unsigned.
+def maFeature(panL,panR):
+  def mac(t,val):
+    return bytes([t,1,255,255,0,0,0,1,val&255])
+  payload=struct.pack('<H',8)+mac(12,panL)+mac(13,panR)+b'\xff'
+  return b'MA'+struct.pack('<H',len(payload))+payload
+
+def rebuildIns(payload,gpChunk,insType=None):
   # payload: u16 fmtVer, u16 type, features... up to "EN"
+  if insType is not None:
+    payload=payload[:2]+struct.pack('<H',insType)+payload[4:]
   pos=4
   while pos+2<=len(payload):
     tag=payload[pos:pos+2]; pos+=2
@@ -73,12 +91,19 @@ def main():
   insChunks=[c for c in chunks if c[0]==b'INS2']
 
   if mode!='smoke':
-    gpChunk=gpFeature(int(mode))
+    insType=None
+    if mode=='pan':
+      # quiet (no clipping) so the per-ear gains show up in the RMS ratio;
+      # instruments are GP type so the pan macros run at their 0..255 scale
+      gpChunk=gpFeature(255,volInit=32,volLevel=32)+maFeature(64,255)
+      insType=68 # DIV_INS_GP
+    else:
+      gpChunk=gpFeature(int(mode))
     # rebuild every instrument, append at EOF
     newOffsets=[]
     for cid,pos,size in insChunks:
       payload=bytes(data[pos+8:pos+8+size])
-      newPayload=rebuildIns(payload,gpChunk)
+      newPayload=rebuildIns(payload,gpChunk,insType)
       newOffsets.append(len(data))
       data+=b'INS2'+struct.pack('<I',len(newPayload))+newPayload
     # rewrite the instrument pointer list in the INF2 tail:
@@ -94,7 +119,7 @@ def main():
     for i,off in enumerate(newOffsets):
       struct.pack_into('<I',data,pidx+5+i*4,off)
 
-  out=os.path.join(OUT,{'smoke':'smoke.fur'}.get(mode,f'keyon{mode}.fur'))
+  out=os.path.join(OUT,{'smoke':'smoke.fur','pan':'panLR.fur'}.get(mode,f'keyon{mode}.fur'))
   open(out,'wb').write(data)
   print('wrote',out,len(data),'bytes')
 

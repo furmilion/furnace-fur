@@ -8,4 +8,5 @@ filter_freq
 keyon_init
 smoke.fur
 keyon*.fur
+panLR.fur
 *.csv

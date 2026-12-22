@@ -19,7 +19,7 @@
 
 #include "insEditCommon.h"
 
-void FurnaceGUI::insEditGenericSample(DivInstrument* ins, int volMacroMax) {
+void FurnaceGUI::insEditGenericSample(DivInstrument* ins, int volMacroMax, int panMacroMax) {
   std::vector<FurnaceGUIMacroDesc> macroList;
 
   insTabSample(ins);
@@ -37,8 +37,8 @@ void FurnaceGUI::insEditGenericSample(DivInstrument* ins, int volMacroMax) {
       macroList.push_back(FurnaceGUIMacroDesc(_("Panning"),&ins->std.panLMacro,-16,16,63,uiColors[GUI_COLOR_MACRO_OTHER],false,macroQSoundMode));
       macroList.push_back(FurnaceGUIMacroDesc(_("Surround"),&ins->std.panRMacro,0,1,32,uiColors[GUI_COLOR_MACRO_OTHER],false,NULL,NULL,true));
     } else {
-      macroList.push_back(FurnaceGUIMacroDesc(_("Panning (left)"),&ins->std.panLMacro,0,127,158,uiColors[GUI_COLOR_MACRO_OTHER],false,macroQSoundMode));
-      macroList.push_back(FurnaceGUIMacroDesc(_("Panning (right)"),&ins->std.panRMacro,0,127,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Panning (left)"),&ins->std.panLMacro,0,panMacroMax,158,uiColors[GUI_COLOR_MACRO_OTHER],false,macroQSoundMode));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Panning (right)"),&ins->std.panRMacro,0,panMacroMax,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     }
     macroList.push_back(FurnaceGUIMacroDesc(_("Pitch"),&ins->std.pitchMacro,-2048,2047,160,uiColors[GUI_COLOR_MACRO_PITCH],true,macroRelativeMode));
     macroList.push_back(FurnaceGUIMacroDesc(_("Phase Reset"),&ins->std.phaseResetMacro,0,1,32,uiColors[GUI_COLOR_MACRO_OTHER],false,NULL,NULL,true));

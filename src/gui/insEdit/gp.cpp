@@ -789,5 +789,5 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
   }
 
   // sample map + macros
-  insEditGenericSample(ins,255);
+  insEditGenericSample(ins,255,255);
 }
