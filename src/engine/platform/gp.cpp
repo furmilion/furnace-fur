@@ -637,7 +637,7 @@ const void* DivPlatformGP::getSampleMem(int index) {
 }
 
 size_t DivPlatformGP::getSampleMemCapacity(int index) {
-  return (index==0)?FCE_BANK_DATA*16:0;
+  return (index==0)?0x1000000:0;
 }
 
 size_t DivPlatformGP::getSampleMemUsage(int index) {
@@ -674,6 +674,12 @@ void DivPlatformGP::renderSamples(int chipID) {
 
   memCompo=DivMemoryComposition();
   memCompo.name="Wave ROM";
+
+  // full 16MiB address space: each 1MiB bank opens with a 32KiB
+  // delta-scalar table, then the delta streams
+  for (int b=0; b<16; b++) {
+    memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED,"Scalars",0,(size_t)b*FCE_BANK_SIZE,(size_t)b*FCE_BANK_SIZE+0x8000));
+  }
 
   size_t memUsed=0;
   unsigned int bank=0;
@@ -790,14 +796,14 @@ void DivPlatformGP::renderSamples(int chipID) {
     sampleLoaded[i]=true;
     (void)pingpong;
 
-    memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE,"Sample",i,memUsed,memUsed+total));
+    memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE,"Sample",i,(size_t)(bankBase+dataAddr),(size_t)(bankBase+dataAddr+total)));
     memUsed+=total;
     bankPos+=total;
   }
 
   romLen=memUsed;
-  memCompo.used=memUsed;
-  memCompo.capacity=(size_t)FCE_BANK_DATA*16;
+  memCompo.used=memUsed+16*0x8000;
+  memCompo.capacity=0x1000000;
 
   // install the ROM in the chip
   gp.setWaveRom(0,romImage);
