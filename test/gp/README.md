@@ -1,0 +1,59 @@
+# Roland GP envelope tools
+
+Tests and analysis tools for the GP TV-envelope editor (`src/gui/insEdit/gp.cpp`).
+All of them compile the shipped editor math verbatim: `extract_speed.py` cuts the
+envelope simulation + speed-calibration block out of the editor source into
+`speed.inc`, so the tests can never drift from the real code.
+
+## Files
+
+| file | purpose |
+| --- | --- |
+| `extract_speed.py` | extracts the sim/speed block from the editor into `speed.inc` |
+| `test_speed.cpp` | unit test for the speed-slider remap: sorted slow->fast exponential table, dynamic limits (0..175 linear / 0..79 exponential), shape-toggle settle-time matching |
+| `env_shape.cpp` | curve-shape analyzer: settle times, t10/t50/t90/t99, `shape90`, hardware grid decode |
+| `chart.py` | renders `chart_curves.png` / `chart_grid.png` from the analyzer output (pure python, no matplotlib) |
+| `chart_grid.png` | the byte grid: clock x shift, with settle times |
+| `chart_curves.png` | normalized curves + the shape90 "type" diagram |
+
+## Build & run
+
+```sh
+cd test/gp
+python3 extract_speed.py
+g++ -O2 -std=c++14 -o test_speed test_speed.cpp && ./test_speed
+g++ -O2 -std=c++14 -o env_shape env_shape.cpp && ./env_shape
+python3 chart.py
+```
+
+## The rate-byte grid (exponential branch 0xB0..0xFF)
+
+The 80 "exponential" rates are a complete **16 x 5 grid**, not a list of
+unrelated speeds:
+
+* **high nibble = clock tap = write period**: `B` = every frame, `C` = every 4,
+  `D` = every 16, `E` = every 64, `F` = every 128 frames.
+* **low nibble `n` = shift field `(10-n) mod 16`** - the exponential time
+  constant (error keeps `2^-shift` of itself per write). `n0..n10` form the
+  fast ladder (shift 10..0, `n10` = instant), `n11..n15` the slow wrap
+  (shift 15..11). This wrap is why raw byte ranges look like a zebra.
+* settle time = `f(shift) x writePeriod`; across letters at equal `n` the
+  ratios are exactly **1 : 4 : 16 : 64 : 128**.
+
+Curve shape (`shape90 = t50/t90`, 0.301 = pure exponential, 0.556 = pure
+linear): every rung is a true exponential (~0.30), on slow rungs slightly more
+tailed (0.27..0.30) because the envelope dither dominates the last sub-units.
+Two visible quirks:
+
+* fast rungs `n09/n10` are quantized jumps (15 / 1 writes), not curves;
+* slow rungs stall `(1<<(shift-4))-1` sub-units (1/128 level units) short of
+  the target - e.g. a release to 0 at rate `0xFB` stops ~16 units above zero.
+
+So the useful grouping is by **shift** (time constant + stall band) within a
+**clock** (staircase texture), and equal durations traded across the two axes
+are not the same sound: e.g. `0xD0` (3.36 s, 16-frame steps) vs `0xBB`
+(3.28 s, 1-frame steps).
+
+The linear branch (0x00..0xAF) is the constant-speed counterpoint: bits 0-3
+select a rung of a fixed increment ladder, bits 4-7 the shape/clock taps, and
+the ramp snaps onto the target at the end.
