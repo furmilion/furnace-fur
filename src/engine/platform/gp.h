@@ -35,6 +35,7 @@ class DivPlatformGP: public DivDispatch {
       // multi-stage TV envelope sequencer state
       unsigned char envPos, relPos, cutPos;
       int envTargetLevel, cutTargetLevel; // current stage target (<<7); -1 = chain done
+      int envSettleBand, cutSettleBand; // how close the ramp can get (level units)
       bool inRelease;
       Channel(bool linear=true):
         SharedChannel(127,linear),
@@ -50,6 +51,8 @@ class DivPlatformGP: public DivDispatch {
         cutPos(0),
         envTargetLevel(-1),
         cutTargetLevel(-1),
+        envSettleBand(1),
+        cutSettleBand(1),
         inRelease(false) {}
     };
     Channel chan[28];

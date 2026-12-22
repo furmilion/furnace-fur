@@ -138,6 +138,20 @@ void DivPlatformGP::commitVoiceMask() {
   gp.read8(0x00);
 }
 
+// How close to its target a TV ramp can get: the level only moves when the
+// scaled error plus the envelope-clock dither reaches the next level unit, so
+// a slow proportional rate stalls a little short of the target (the chip's
+// calcTv does exactly this). The stage chain advances within this band; the
+// instrument editor uses the same rule so its timing matches playback.
+static int gpSettleBand(unsigned char rate) {
+  bool w1=(rate&0xf0)==0;
+  bool w2=w1||(rate&0x10)!=0;
+  bool w3=((rate&0x80)==0)||(((rate&0x40)==0)&&(!w2||(rate&0x20)==0));
+  if (w3) return 1; // constant-speed branch snaps onto the target
+  int shift=(10-(rate&15))&15;
+  return (shift>4)?((1<<(shift-4))-1):1;
+}
+
 void DivPlatformGP::keyOnChip(int ch) {
   const Channel& c=chan[ch];
   if (c.sample<0 || c.sample>=parent->song.sampleLen || !sampleLoaded[c.sample]) {
@@ -186,6 +200,7 @@ void DivPlatformGP::keyOnChip(int ch) {
   if (!ins->gp.vol.point.empty()) {
     const DivInstrumentGPPoint& p=ins->gp.vol.point[0];
     chan[ch].envTargetLevel=p.level<<7;
+    chan[ch].envSettleBand=gpSettleBand(p.rate);
     writeRam2(ch,GP_R2_VOL1,(unsigned short)((p.level<<8)|p.rate));
   } else {
     chan[ch].envTargetLevel=-1;
@@ -193,6 +208,7 @@ void DivPlatformGP::keyOnChip(int ch) {
   if (!ins->gp.cut.point.empty()) {
     const DivInstrumentGPPoint& p=ins->gp.cut.point[0];
     chan[ch].cutTargetLevel=p.level<<7;
+    chan[ch].cutSettleBand=gpSettleBand(p.rate);
     writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((p.level<<8)|p.rate));
   } else {
     chan[ch].cutTargetLevel=-1;
@@ -214,6 +230,7 @@ void DivPlatformGP::keyOffChip(int ch) {
     chan[ch].relPos=0;
     const DivInstrumentGPPoint& p=ins->gp.rel.point[0];
     chan[ch].envTargetLevel=p.level<<7;
+    chan[ch].envSettleBand=gpSettleBand(p.rate);
     writeRam2(ch,GP_R2_VOL1,(unsigned short)((p.level<<8)|p.rate));
     return;
   }
@@ -241,6 +258,7 @@ void DivPlatformGP::advanceVolChain(int ch) {
   }
   const DivInstrumentGPPoint& p=env.point[pos];
   chan[ch].envTargetLevel=p.level<<7;
+  chan[ch].envSettleBand=gpSettleBand(p.rate);
   writeRam2(ch,GP_R2_VOL1,(unsigned short)((p.level<<8)|p.rate));
 }
 
@@ -262,6 +280,7 @@ void DivPlatformGP::advanceCutChain(int ch) {
   }
   const DivInstrumentGPPoint& p=env.point[chan[ch].cutPos];
   chan[ch].cutTargetLevel=p.level<<7;
+  chan[ch].cutSettleBand=gpSettleBand(p.rate);
   writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((p.level<<8)|p.rate));
 }
 
@@ -273,11 +292,11 @@ void DivPlatformGP::stepEnvelopes() {
   for (int i=0; i<28; i++) {
     if (chan[i].envTargetLevel>=0) {
       int level=r.ram2[i][GP_R2_VOL1LEVEL]&0x7fff;
-      if (abs(level-chan[i].envTargetLevel)<=1) advanceVolChain(i);
+      if (abs(level-chan[i].envTargetLevel)<=chan[i].envSettleBand) advanceVolChain(i);
     }
     if (chan[i].cutTargetLevel>=0) {
       int level=r.ram2[i][GP_R2_CUTOFFLEVEL]&0x7fff;
-      if (abs(level-chan[i].cutTargetLevel)<=1) advanceCutChain(i);
+      if (abs(level-chan[i].cutTargetLevel)<=chan[i].cutSettleBand) advanceCutChain(i);
     }
   }
 }

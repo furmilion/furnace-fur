@@ -36,7 +36,7 @@
 // ---------------------------------------------------------------------------
 
 #define GP_ENV_SIM_POINTS 256
-#define GP_ENV_MAX_ITER (33103*10)
+#define GP_ENV_MAX_ITER (33103*600)
 #define GP_ENV_RATE_INSTANT 0xba
 
 namespace {
@@ -61,6 +61,36 @@ static GpTvShape gpTvShape(int speed) {
   s.shiftShaped=(10-(((speed>>4)&14)|(w2?1:0)))&15;
   s.preshift=((speed&15)<<9)|(w1?0:0x2000);
   return s;
+}
+
+// How close to its target a ramp can get (see gpSettleBand in platform/gp.cpp):
+// slow proportional rates stall slightly short of the target because the level
+// only moves when the scaled error plus the dither reaches the next unit.
+static int gpSettleBand(unsigned char rate) {
+  bool w1=(rate&0xf0)==0;
+  bool w2=w1||(rate&0x10)!=0;
+  bool w3=((rate&0x80)==0)||(((rate&0x40)==0)&&(!w2||(rate&0x20)==0));
+  if (w3) return 1; // constant-speed branch snaps onto the target
+  int shift=(10-(rate&15))&15;
+  return (shift>4)?((1<<(shift-4))-1):1;
+}
+
+// The rate byte packs the ramp shape and a speed field. gpLib's `exponential`
+// flag is set on the constant-speed (visually linear) branch and clear on the
+// proportional (exponential-looking) one. The shape checkbox re-encodes the
+// byte on the canonical ladders 0x10..0xA0 (linear) and 0xB1..0xBA
+// (exponential), keeping the speed field - the two branches read it from
+// different bits.
+static int gpRateField(unsigned char rate) {
+  GpTvShape s=gpTvShape(rate);
+  return s.exponential?((10-s.shiftShaped)&15):((10-s.shiftLinear)&15);
+}
+
+static unsigned char gpRateShape(unsigned char rate, bool linear) {
+  int f=gpRateField(rate);
+  if (f<1) f=1;
+  if (f>10) f=10;
+  return (unsigned char)(linear?(f<<4):(0xB0|f));
 }
 
 static inline int gpSar(int v, int s) {
@@ -119,19 +149,22 @@ static int gpRampIters(unsigned char init, unsigned char target, unsigned char r
   c.key=key;
 
   const GpTvShape sh=gpTvShape(rate);
+  const int band=gpSettleBand(rate);
   int level=init<<7;
   const int targetLevel=target<<7;
   int settle=0;
   for (int i=0; i<GP_ENV_MAX_ITER; i++) {
     level=gpTvStep(level,target,sh,i);
-    if (abs(level-targetLevel)<=1) {
+    if (abs(level-targetLevel)<=band) {
       settle=i+1;
       break;
     }
+    if (level==init<<7 && i>=(1<<16)) {
+      settle=-1; // the level never moved: frozen
+      break;
+    }
   }
-  if (settle==0) {
-    settle=(abs(level-(init<<7))<=1)?-1:-2;
-  }
+  if (settle==0) settle=-2;
   c.settleIter=settle;
   return settle;
 }
@@ -145,15 +178,17 @@ static float gpRampMs(unsigned char from, unsigned char to, unsigned char rate) 
 
 static void gpFormatMs(char* buf, size_t bufSize, float ms) {
   if (ms<-1.5f) {
-    snprintf(buf,bufSize,">10 s");
+    snprintf(buf,bufSize,">10 min");
   } else if (ms<0.0f) {
     snprintf(buf,bufSize,"%s","freeze");
   } else if (ms<0.1f) {
     snprintf(buf,bufSize,"%s","instant");
   } else if (ms<1000.0f) {
     snprintf(buf,bufSize,"%.1f ms",ms);
-  } else {
+  } else if (ms<100000.0f) {
     snprintf(buf,bufSize,"%.2f s",ms/1000.0f);
+  } else {
+    snprintf(buf,bufSize,"%.1f min",ms/60000.0f);
   }
 }
 
@@ -229,16 +264,18 @@ static const GpChainSim* gpChainSim(unsigned char init, const DivInstrumentGPEnv
   float sampleStep=1.0f;
   int i=0;
   bool done=false;
+  int lastLevel=init<<7;
+  int lastMove=0;
 
   while (i<GP_ENV_MAX_ITER && sampleIdx<GP_ENV_SIM_POINTS && !done) {
     if (i>=nextSample) {
       c.x[sampleIdx]=i/33103.4f;
       c.level[sampleIdx++]=level/128.0f;
       if (sampleIdx<64) {
-        sampleStep=0.05f*33103.4f/64.0f;  // fine grid over the first 50 ms
+        sampleStep=0.05f*33103.4f/64.0f;   // fine grid over the first 50 ms
       } else {
         float t=i/33103.4f;
-        sampleStep=t*926.0f;              // geometric out to the 10 s horizon
+        sampleStep=t*1620.0f;              // geometric out to the 10 min horizon
       }
       if (sampleStep<1.0f) sampleStep=1.0f;
       nextSample=i+(int)sampleStep;
@@ -249,7 +286,14 @@ static const GpChainSim* gpChainSim(unsigned char init, const DivInstrumentGPEnv
       shPos=pos;
     }
     level=gpTvStep(level,pt.level,sh,i);
-    if (abs(level-(pt.level<<7))<=1) {
+    if (level!=lastLevel) {
+      lastLevel=level;
+      lastMove=i;
+    } else if (i-lastMove>=(1<<16)) {
+      done=true; // frozen rate: the chain will never advance
+      break;
+    }
+    if (abs(level-(pt.level<<7))<=gpSettleBand(pt.rate)) {
       // stage boundary
       if (pos+1<env.point.size()) {
         pos++;
@@ -398,6 +442,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
 
   // shared stage-list editor
   auto stageList=[&](DivInstrumentGPEnvelope& env, int& sel, const char* id, bool allowLoop, unsigned char from0) {
+    char idShape[64];
     if (env.point.empty()) env.point.push_back(DivInstrumentGPPoint(0,0xba));
     if (sel<0 || sel>=(int)env.point.size()) sel=0;
 
@@ -413,6 +458,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     snprintf(idLoop,sizeof(idLoop),"##GPloop_%s",id);
     snprintf(idLs,sizeof(idLs),"##GPls_%s",id);
     snprintf(idLe,sizeof(idLe),"##GPle_%s",id);
+    snprintf(idShape,sizeof(idShape),"##GPshape_%s",id);
 
     float rowH=ImGui::GetFrameHeightWithSpacing();
     ImGui::BeginChild(id,ImVec2(0,rowH*3.5f),true);
@@ -481,6 +527,17 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     unsigned char from=(sel>0)?env.point[sel-1].level:from0;
     gpFormatMs(cap,sizeof(cap),gpRampMs(from,p.level,p.rate));
     ImGui::TextDisabled("%s",cap);
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%s",_("Shape"));
+    ImGui::SameLine();
+    bool gpLinear=(gpTvShape(p.rate).exponential!=0);
+    P(ImGui::Checkbox(idShape,&gpLinear))
+    if (gpLinear!=(gpTvShape(p.rate).exponential!=0)) {
+      p.rate=gpRateShape(p.rate,gpLinear);
+      PARAMETER;
+    }
+    ImGui::SetItemTooltip("%s",_("on: constant-speed ramp, straight line with a snap at the end\noff: exponential curve (fast start, slow settle)"));
 
     if (allowLoop) {
       bool loopOn=(env.loopEnd!=255);
