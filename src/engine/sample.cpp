@@ -1419,16 +1419,16 @@ static void fceEncode(const int* targets, unsigned int count, bool looped,
 
   // 5. close the loop sum exactly via the scale-1 closure block
   if (looped && haveClosure && count>loopStart) {
-    long sum=0;
+    int64_t sum=0;
     for (unsigned int i=loopStart; i<count; i++) {
-      sum+=(long)scale[i>>4]*(signed char)deltas[i];
+      sum+=(int64_t)scale[i>>4]*(signed char)deltas[i];
     }
     unsigned int cbase=closureBase;
     if (cbase<loopStart) cbase=loopStart; // partial-block fallback
     for (unsigned int i=cbase; i<count && i<cbase+16 && sum!=0; i++) {
       if (i<loopStart) continue;
       signed char q=(signed char)deltas[i];
-      long step=scale[i>>4]; // = 1 on the closure block
+      int64_t step=scale[i>>4]; // = 1 on the closure block
       if (sum>0 && q>-127) { q--; sum-=step; }
       else if (sum<0 && q<127) { q++; sum+=step; }
       deltas[i]=(unsigned char)(q&0xff);
@@ -1462,7 +1462,10 @@ static void fceDecode(const unsigned char* fce, unsigned int fceLen,
       if (accum>524287) accum=524287;
       if (accum<-524288) accum=-524288;
     }
-    out[i]=(short)(accum>>2);
+    int v=accum>>2;
+    if (v>32767) v=32767;
+    if (v<-32768) v=-32768;
+    out[i]=(short)v;
   }
 }
 
@@ -1706,14 +1709,28 @@ void DivSample::render(unsigned int formatMask) {
       bool fceLooped=isLoopable();
       unsigned int fceCount=fceLooped?(unsigned int)loopEnd:((samples+15)&~15u);
       if (fceCount<1) fceCount=1;
+      // A whole-sample loop (loopStart 0) has no intro to key on through, and
+      // the delta at loop start would have to serve both as key-on step and as
+      // the wrap step from the end of the loop - which silently shifts the
+      // first loop pass by the last sample value. Prepend one sample holding
+      // the seam predecessor (the last loop sample) as a one-sample intro and
+      // start the loop at 1 instead; the renderSamples side mirrors this.
+      bool fcePad=fceLooped && loopStart==0;
+      if (fcePad) fceCount++;
       if (!initInternal(DIV_SAMPLE_DEPTH_FCE_DPCM,fceCount)) return;
       std::vector<int> fceTargets(fceCount);
-      for (unsigned int j=0; j<fceCount; j++) {
+      unsigned int fceOff=fcePad?1:0;
+      if (fcePad) {
+        unsigned int src=(loopEnd>0)?(unsigned int)loopEnd-1:0;
+        if (src>=samples) src=samples>0?samples-1:0;
+        fceTargets[0]=((int)data16[src])*4;
+      }
+      for (unsigned int j=0; j<fceCount-fceOff; j++) {
         unsigned int src=j<samples?j:(samples>0?samples-1:0);
-        fceTargets[j]=((int)data16[src])*4;
+        fceTargets[j+fceOff]=((int)data16[src])*4;
       }
       std::vector<unsigned char> fceDeltas, fceNibbles;
-      fceEncode(fceTargets.data(),fceCount,fceLooped,fceLooped?(unsigned int)loopStart:0,fceDeltas,fceNibbles);
+      fceEncode(fceTargets.data(),fceCount,fceLooped,fcePad?1:(fceLooped?(unsigned int)loopStart:0),fceDeltas,fceNibbles);
       unsigned int fceBlocks=(fceCount+15)>>4;
       lengthFCE=4+fceCount+fceBlocks;
       dataFCE[0]=fceCount&0xff;

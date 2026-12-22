@@ -694,6 +694,7 @@ void DivPlatformGP::renderSamples(int chipID) {
 
     if (s->samples<1) {
       sampleOff[i]=0;
+      sampleLoaded[i]=true;
       continue;
     }
 
@@ -781,10 +782,14 @@ void DivPlatformGP::renderSamples(int chipID) {
     // AddrControl bits 11:8)
     unsigned int absBase=bankBase+streamAddr;
     if (looped) {
+      // whole-sample loops carry a one-sample seam-predecessor intro in the
+      // stream (see DivSample::render) - the loop proper starts at 1 then
+      unsigned int ls=(unsigned int)s->loopStart;
+      if (ls==0 && deltaCount>1) ls=1;
       if (!reverse) {
         sampleOff[i]=absBase;
         sampleEndOff[i]=absBase+deltaCount-1;
-        sampleLoopOff[i]=absBase+(unsigned int)s->loopStart;
+        sampleLoopOff[i]=absBase+ls;
       } else {
         // walk down from the top of the loop, restart there after hitting
         // the loop start
