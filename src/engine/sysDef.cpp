@@ -2851,7 +2851,7 @@ void DivEngine::registerSystems() {
 
   sysDefs[DIV_SYSTEM_GP]=new DivSysDef(
     _("Roland GP"), NULL, 0xea, 0, 28, 1, 28,
-    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT), 0, 0,
+    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_FCE_DPCM), 0, 0,
     _("the Toshiba TC24SC201AF tone generator at the heart of the Roland SC-55 family.\n28 channels of DPCM sample playback with a filter and a reverb/chorus section."),
     DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_GP,DIV_INS_AMIGA>)
   );

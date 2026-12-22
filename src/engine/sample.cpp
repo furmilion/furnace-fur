@@ -301,6 +301,9 @@ int DivSample::getSampleOffset(int offset, int length, DivSampleDepth depth) {
       case DIV_SAMPLE_DEPTH_4BIT:
         off=(offset+1)/2;
         break;
+      case DIV_SAMPLE_DEPTH_FCE_DPCM:
+        off=4+offset;
+        break;
       default:
         break;
     }
@@ -373,6 +376,10 @@ int DivSample::getSampleOffset(int offset, int length, DivSampleDepth depth) {
         off=offset*2;
         len=length*2;
         break;
+      case DIV_SAMPLE_DEPTH_FCE_DPCM:
+        off=4+offset;
+        len=4+length;
+        break;
       default:
         break;
     }
@@ -438,6 +445,9 @@ int DivSample::getEndPosition(DivSampleDepth depth) {
       break;
     case DIV_SAMPLE_DEPTH_16BIT:
       off=length16;
+      break;
+    case DIV_SAMPLE_DEPTH_FCE_DPCM:
+      off=lengthFCE;
       break;
     default:
       break;
@@ -613,6 +623,18 @@ bool DivSample::initInternal(DivSampleDepth d, int count) {
       dataBRR=new unsigned char[lengthBRR+9];
       memset(dataBRR,0,lengthBRR+9);
       break;
+    case DIV_SAMPLE_DEPTH_FCE_DPCM: { // FCE-DPCM (Roland GP)
+      if (dataFCE!=NULL) delete[] dataFCE;
+      unsigned int blocks=(count+15)/16;
+      lengthFCE=4+count+blocks;
+      dataFCE=new unsigned char[lengthFCE+32];
+      memset(dataFCE,0,lengthFCE+32);
+      dataFCE[0]=count&0xff;
+      dataFCE[1]=(count>>8)&0xff;
+      dataFCE[2]=(count>>16)&0xff;
+      dataFCE[3]=(count>>24)&0xff;
+      break;
+    }
     case DIV_SAMPLE_DEPTH_VOX: // VOX
       if (dataVOX!=NULL) delete[] dataVOX;
       lengthVOX=(count+1)/2;
@@ -889,6 +911,9 @@ void DivSample::convert(DivSampleDepth newDepth, unsigned int formatMask) {
       break;
     case DIV_SAMPLE_DEPTH_BRR: // BRR
       setSampleCount(16*(lengthBRR/9));
+      break;
+    case DIV_SAMPLE_DEPTH_FCE_DPCM: // FCE-DPCM
+      setSampleCount(lengthFCE>=4?((unsigned int)dataFCE[0]|((unsigned int)dataFCE[1]<<8)|((unsigned int)dataFCE[2]<<16)|((unsigned int)dataFCE[3]<<24)):samples);
       break;
     case DIV_SAMPLE_DEPTH_VOX: // VOX
       setSampleCount((samples+1)&(~1));
@@ -1271,6 +1296,176 @@ signed char adpcmKTable[16]={
   0, 1, 2, 4, 8, 16, 32, 64, -128, -64, -32, -16, -8, -4, -2, -1
 };
 
+// ---------------------------------------------------------------------------
+// FCE-DPCM codec (Roland GP wave ROM format, stored form)
+//
+// Stored layout in DivSample::dataFCE:
+//   u32 deltaCount (little-endian) - one 8-bit signed DPCM delta per sample
+//   s8  deltas[deltaCount]
+//   u8  exponents[(deltaCount+15)/16] - one 4-bit scale per 16-delta block
+//
+// Quantization scale per block (exponent nibble n):
+//   n = 0..10 -> 2^(n+1), n = 15 -> 1
+// Looped streams use CIRCULAR deltas: the wrap step (from the last loop
+// position back to loopStart) lives AT loopStart, so the loop sum is exactly
+// zero and the hardware can jump there forever. This matches the chip's
+// "jump lands exactly on AddrLoop" behavior.
+// ---------------------------------------------------------------------------
+
+static inline int fceScaleToNibble(int scale) {
+  if (scale<=1) return 15;
+  int n=0;
+  while (scale>2 && n<10) {
+    scale>>=1;
+    n++;
+  }
+  return n;
+}
+
+static inline int fceNibbleToScale(int nib) {
+  if (nib==15) return 1;
+  if (nib>10) nib=10;
+  return 1<<(nib+1);
+}
+
+// `targets` = desired accumulator values (one per stored position).
+// Quantization is error-feedback (bounded tracking error) with per-16-sample
+// block scales; the loop sum of the encoded stream is closed exactly using a
+// fine-granularity block (scale 1) inside the loop.
+static void fceEncode(const int* targets, unsigned int count, bool looped,
+                      unsigned int loopStart,
+                      std::vector<unsigned char>& deltas,
+                      std::vector<unsigned char>& nibbles) {
+  if (count==0) {
+    deltas.clear();
+    nibbles.clear();
+    return;
+  }
+  unsigned int blocks=(count+15)>>4;
+  deltas.assign(count,0);
+  nibbles.assign(blocks,0);
+
+  // 1. ideal deltas
+  std::vector<int> ideal(count,0);
+  if (looped && loopStart<count) {
+    ideal[0]=targets[0]; // key-on start (accum 0 -> targets[0])
+    for (unsigned int i=1; i<count; i++) ideal[i]=targets[i]-targets[i-1];
+    // wrap step: plays at loopStart on every loop iteration
+    ideal[loopStart]=targets[loopStart]-targets[count-1];
+    if (loopStart==0) ideal[0]=targets[0]-targets[count-1];
+  } else {
+    ideal[0]=targets[0]; // key-on start (accum 0 -> targets[0])
+    for (unsigned int i=1; i<count; i++) ideal[i]=targets[i]-targets[i-1];
+  }
+
+  // 2. per-block scales from ideal delta magnitudes
+  std::vector<int> scale(blocks,1);
+  std::vector<int> blockMax(blocks,0);
+  for (unsigned int b=0; b<blocks; b++) {
+    unsigned int base=b*16;
+    unsigned int n=MIN(16u,count-base);
+    int m=1;
+    for (unsigned int k=0; k<n; k++) {
+      int d=ideal[base+k];
+      if (d<0) d=-d;
+      if (d>m) m=d;
+    }
+    blockMax[b]=m;
+    int s=1;
+    while (s<2048 && m>127*s) s<<=1;
+    scale[b]=s;
+  }
+
+  // 3. looped: guarantee one scale-1 block fully inside the loop region so
+  // the loop sum can be closed with unit granularity (its deltas are usually
+  // tiny anyway - quiet/flat regions quantize losslessly at scale 1).
+  unsigned int closureBase=0;
+  bool haveClosure=false;
+  if (looped && loopStart<count) {
+    int best=-1;
+    unsigned int lb=(loopStart+15)/16;      // first block fully inside loop
+    unsigned int le=(count-1)/16;           // last block (always inside)
+    for (unsigned int b=lb; b<=le; b++) {
+      if (best<0 || blockMax[b]<blockMax[best]) best=(int)b;
+    }
+    if (best<0) {
+      // tiny loop: fall back to the (partial) loopStart block
+      best=(int)(loopStart/16);
+    }
+    scale[best]=1;
+    closureBase=(unsigned int)best*16;
+    haveClosure=true;
+    // re-check: scale-1 may clamp large deltas in that block; that only
+    // distorts the quietest block of the loop - acceptable.
+  }
+
+  // 4. error-feedback quantization
+  {
+    int e=0;
+    for (unsigned int i=0; i<count; i++) {
+      unsigned int b=i>>4;
+      if (looped && i==loopStart && loopStart>0) e=0; // fresh state at loop entry
+      int s=scale[b];
+      int x=ideal[i]+e;
+      int q;
+      if (x>=0) q=(x+s/2)/s;
+      else q=-((-x+s/2)/s);
+      if (q>127) q=127;
+      if (q<-127) q=-127;
+      deltas[i]=(unsigned char)(q&0xff);
+      e=x-q*s;
+    }
+  }
+
+  // 5. close the loop sum exactly via the scale-1 closure block
+  if (looped && haveClosure && count>loopStart) {
+    long sum=0;
+    for (unsigned int i=loopStart; i<count; i++) {
+      sum+=(long)scale[i>>4]*(signed char)deltas[i];
+    }
+    unsigned int cbase=closureBase;
+    if (cbase<loopStart) cbase=loopStart; // partial-block fallback
+    for (unsigned int i=cbase; i<count && i<cbase+16 && sum!=0; i++) {
+      if (i<loopStart) continue;
+      signed char q=(signed char)deltas[i];
+      long step=scale[i>>4]; // = 1 on the closure block
+      if (sum>0 && q>-127) { q--; sum-=step; }
+      else if (sum<0 && q<127) { q++; sum+=step; }
+      deltas[i]=(unsigned char)(q&0xff);
+    }
+  }
+
+  // 6. nibble table
+  for (unsigned int b=0; b<blocks; b++) {
+    nibbles[b]=(unsigned char)fceScaleToNibble(scale[b]);
+  }
+}
+
+// Decode a stored FCE-DPCM stream to 16-bit PCM (accumulator/4).
+static void fceDecode(const unsigned char* fce, unsigned int fceLen,
+                      short* out, unsigned int count) {
+  unsigned int n=0;
+  if (fceLen>=4) {
+    n=(unsigned int)fce[0]|((unsigned int)fce[1]<<8)|((unsigned int)fce[2]<<16)|((unsigned int)fce[3]<<24);
+    if (4+n+((n+15)/16)>fceLen) {
+      n=0;
+      if (fceLen>4) n=(fceLen-4)*16/17;
+    }
+  }
+  const signed char* deltas=(const signed char*)(fce+4);
+  const unsigned char* nibbles=fce+4+n;
+  int accum=0;
+  for (unsigned int i=0; i<count; i++) {
+    if (i<n) {
+      int scale=fceNibbleToScale(nibbles[i>>4]&15);
+      accum+=((int)deltas[i])*scale;
+      if (accum>524287) accum=524287;
+      if (accum<-524288) accum=-524288;
+    }
+    out[i]=(short)(accum>>2);
+  }
+}
+
 void DivSample::render(unsigned int formatMask) {
   // step 1: convert to 16-bit if needed
   if (depth!=DIV_SAMPLE_DEPTH_16BIT) {
@@ -1365,6 +1560,9 @@ void DivSample::render(unsigned int formatMask) {
         }
         break;
       }
+      case DIV_SAMPLE_DEPTH_FCE_DPCM: // FCE-DPCM (Roland GP)
+        fceDecode(dataFCE,lengthFCE,data16,samples);
+        break;
       default:
         return;
     }
@@ -1500,6 +1698,27 @@ void DivSample::render(unsigned int formatMask) {
     if (!initInternal(DIV_SAMPLE_DEPTH_BRR,sampleCount)) return;
     brrEncode(data16,dataBRR,sampleCount,loop?loopStart:-1,brrEmphasis,brrNoFilter);
   }
+  if (NOT_IN_FORMAT(DIV_SAMPLE_DEPTH_FCE_DPCM)) { // FCE-DPCM (Roland GP)
+    bool fceLooped=isLoopable();
+    unsigned int fceCount=fceLooped?(unsigned int)loopEnd:((samples+15)&~15u);
+    if (fceCount<1) fceCount=1;
+    if (!initInternal(DIV_SAMPLE_DEPTH_FCE_DPCM,fceCount)) return;
+    std::vector<int> fceTargets(fceCount);
+    for (unsigned int j=0; j<fceCount; j++) {
+      unsigned int src=j<samples?j:(samples>0?samples-1:0);
+      fceTargets[j]=((int)data16[src])*4;
+    }
+    std::vector<unsigned char> fceDeltas, fceNibbles;
+    fceEncode(fceTargets.data(),fceCount,fceLooped,fceLooped?(unsigned int)loopStart:0,fceDeltas,fceNibbles);
+    unsigned int fceBlocks=(fceCount+15)>>4;
+    lengthFCE=4+fceCount+fceBlocks;
+    dataFCE[0]=fceCount&0xff;
+    dataFCE[1]=(fceCount>>8)&0xff;
+    dataFCE[2]=(fceCount>>16)&0xff;
+    dataFCE[3]=(fceCount>>24)&0xff;
+    memcpy(dataFCE+4,fceDeltas.data(),fceCount);
+    memcpy(dataFCE+4+fceCount,fceNibbles.data(),fceBlocks);
+  }
   if (NOT_IN_FORMAT(DIV_SAMPLE_DEPTH_VOX)) { // VOX
     if (!initInternal(DIV_SAMPLE_DEPTH_VOX,samples)) return;
     oki_encode(data16,dataVOX,samples);
@@ -1617,6 +1836,8 @@ void* DivSample::getCurBuf() {
       return data4;
     case DIV_SAMPLE_DEPTH_16BIT:
       return data16;
+    case DIV_SAMPLE_DEPTH_FCE_DPCM:
+      return dataFCE;
     default:
       return NULL;
   }
@@ -1657,6 +1878,8 @@ unsigned int DivSample::getCurBufLen() {
       return length4;
     case DIV_SAMPLE_DEPTH_16BIT:
       return length16;
+    case DIV_SAMPLE_DEPTH_FCE_DPCM:
+      return lengthFCE;
     default:
       return 0;
   }
@@ -1770,4 +1993,5 @@ DivSample::~DivSample() {
   if (dataIMA) delete[] dataIMA;
   if (data12) delete[] data12;
   if (data4) delete[] data4;
+  if (dataFCE) delete[] dataFCE;
 }

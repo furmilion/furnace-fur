@@ -19,15 +19,18 @@
 
 /* Roland GP (Toshiba TC24SC201AF) tone generator platform.
  *
- * FCE-DPCM v0 - the wave ROM layout the chip expects (bank 0, 512 KiB):
+ * FCE-DPCM - the wave ROM layout the chip expects (24-bit address space:
+ * a 20-bit play pointer plus a 4-bit bank register per voice = 16 banks of
+ * 1 MiB). Each bank holds a 32 KiB delta-scalar table at its start and the
+ * delta streams after it:
  *
  *   [0x00000, 0x00400)  reserved
  *   [0x00400, 0x08000)  block exponent table
- *   [0x08000, 0x80000)  DPCM delta streams
+ *   [0x08000, 0x100000) DPCM delta streams
  *
  * Sample data is 8-bit signed DPCM deltas. Every 16 consecutive deltas form
  * a block which shares one 4-bit exponent nibble; the nibble for the block
- * starting at ROM address A lives in byte (A >> 5) of the same ROM
+ * starting at ROM address A lives in byte (A >> 5) of the same bank
  * (low nibble if bit 4 of A is clear, high nibble otherwise) - that fetch
  * pattern is hardwired into the chip's address decoder, which is what forces
  * the table/data split above.
@@ -37,7 +40,8 @@
  *   n = 15    -> 1
  * The decoded accumulator value is the running sum of (delta * scale).
  *
- * Address registers (all start addresses are ROM byte addresses):
+ * Address registers (all start addresses are ROM byte addresses in the
+ * 20-bit bank window):
  *   AddrCurrent = start + pos
  *   AddrEnd    = last byte played (inclusive)
  *   AddrLoop   = loop restart address; when the pointer hits AddrEnd it
@@ -45,6 +49,15 @@
  *                set to AddrEnd so the voice parks on a zero delta.
  * Loop regions must accumulate to exactly 0 over [loopStart, loopEnd) or the
  * accumulator drifts on every pass; the encoder enforces this.
+ *
+ * Reverse (AddrControl b7) and ping-pong (b6) playback:
+ *   the hardware walks the address backwards and simply ADDS the deltas it
+ *   finds there (verified against Nuked-SC55). To retrace the waveform the
+ *   ROM stream for a reverse-played sample is stored with every delta
+ *   sign-inverted, which is exactly how reverse samples are laid out in the
+ *   original ROMs. Ping-pong bounces at AddrEnd/AddrLoop via the direction
+ *   latch (Phase b15) without jumping, so its return leg plays the same
+ *   deltas walking back.
  */
 
 #include "gp.h"
@@ -53,11 +66,12 @@
 #include <string.h>
 #include <math.h>
 
-// FCE-DPCM layout
-#define FCE_ROM_SIZE 0x80000
+// FCE-DPCM layout: 16 banks of 1 MiB = 16 MiB wave ROM space
+#define FCE_ROM_SIZE 0x1000000
+#define FCE_BANK_SIZE 0x100000
+#define FCE_BANK_DATA (FCE_BANK_SIZE-0x8000)
 #define FCE_EXP_BASE 0x400
 #define FCE_DATA_BASE 0x8000
-#define FCE_DATA_SIZE (FCE_ROM_SIZE-FCE_DATA_BASE)
 
 // clocks per voice iteration: (28 voices + 1 spare slot) * 25 clocks
 #define GP_CLOCKS_PER_ITER 725
@@ -135,15 +149,23 @@ void DivPlatformGP::keyOnChip(int ch) {
   unsigned int end=sampleEndOff[c.sample];
   unsigned int loop=sampleLoopOff[c.sample];
 
-  writeRam1(ch,GP_R1_END,end);
-  writeRam1(ch,GP_R1_LOOP,loop);
+  writeRam1(ch,GP_R1_END,end&0xfffff);
+  writeRam1(ch,GP_R1_LOOP,loop&0xfffff);
   if (c.setPos) {
-    writeRam1(ch,GP_R1_CUR,start+c.audPos);
+    writeRam1(ch,GP_R1_CUR,(start+c.audPos)&0xfffff);
   } else {
-    writeRam1(ch,GP_R1_CUR,start);
+    writeRam1(ch,GP_R1_CUR,start&0xfffff);
   }
-  // pitch source = own channel, bank 0
-  writeRam2(ch,GP_R2_ADDRCTL,(unsigned short)(ch&31));
+  // pitch source = own channel; bits 11:8 = wave ROM bank of the sample;
+  // b6 = ping-pong (alt loop), b7 = reverse playback
+  DivSample* smp=(c.sample>=0 && c.sample<parent->song.sampleLen)?parent->song.sample[c.sample]:NULL;
+  unsigned int bank=(start>>20)&15;
+  unsigned short addrCtl=(unsigned short)((ch&31)|(bank<<8));
+  if (smp!=NULL) {
+    if (smp->loopMode==DIV_SAMPLE_LOOP_PINGPONG) addrCtl|=0x40;
+    if (smp->loopMode==DIV_SAMPLE_LOOP_BACKWARD) addrCtl|=0x80;
+  }
+  writeRam2(ch,GP_R2_ADDRCTL,addrCtl);
   writeRam2(ch,GP_R2_PHASE,0);
   writeRam2(ch,GP_R2_SENDS,0);
 
@@ -615,7 +637,7 @@ const void* DivPlatformGP::getSampleMem(int index) {
 }
 
 size_t DivPlatformGP::getSampleMemCapacity(int index) {
-  return (index==0)?FCE_DATA_SIZE:0;
+  return (index==0)?FCE_BANK_DATA*16:0;
 }
 
 size_t DivPlatformGP::getSampleMemUsage(int index) {
@@ -633,139 +655,14 @@ const DivMemoryComposition* DivPlatformGP::getMemCompo(int index) {
 }
 
 // ---------------------------------------------------------------------------
-// FCE-DPCM encoder
+// Wave ROM placement (FCE-DPCM)
+//
+// The stored per-sample stream (DivSample dataFCE) is unpacked straight into
+// the ROM; samples in any other depth are converted by DivSample::render.
+// Reverse-played samples are placed with every delta sign-inverted (see the
+// header comment). Samples pack into the 992 KiB data area of bank 0 first,
+// then bank 1, and so on up to bank 15.
 // ---------------------------------------------------------------------------
-
-// quantized scale candidates: 1, 2, 4 ... 2048 (exponent nibbles 15, 0..10)
-static inline int fceScaleToNibble(int scale) {
-  if (scale<=1) return 15;
-  int n=0;
-  while (scale>2 && n<10) {
-    scale>>=1;
-    n++;
-  }
-  return n;
-}
-
-static inline int fceNibbleToScale(int nib) {
-  return (nib==15)?1:(2<<(nib&15));
-}
-
-// encode `count` source samples (16-bit) into DPCM deltas.
-// `targets` = desired accumulator values (one per stored position).
-// Looped streams use CIRCULAR deltas: the wrap step (targets[loopStart] -
-// targets[count-1]) lives at position loopStart, so the ideal loop sum is
-// exactly zero. Quantization is error-feedback (bounded tracking error) with
-// per-16-sample-block scales; the loop sum of the encoded stream is then
-// closed exactly using a fine-granularity block (scale 1) inside the loop.
-static void fceEncode(const int* targets, unsigned int count, bool looped,
-                      unsigned int loopStart,
-                      std::vector<unsigned char>& deltas,
-                      std::vector<unsigned char>& nibbles) {
-  if (count==0) {
-    deltas.clear();
-    nibbles.clear();
-    return;
-  }
-  unsigned int blocks=(count+15)>>4;
-  deltas.assign(count,0);
-  nibbles.assign(blocks,0);
-
-  // 1. ideal deltas
-  std::vector<int> ideal(count,0);
-  if (looped && loopStart<count) {
-    ideal[0]=targets[0]; // key-on start (accum 0 -> targets[0])
-    for (unsigned int i=1; i<count; i++) ideal[i]=targets[i]-targets[i-1];
-    // wrap step: plays at loopStart on every loop iteration
-    ideal[loopStart]=targets[loopStart]-targets[count-1];
-    if (loopStart==0) ideal[0]=targets[0]-targets[count-1];
-  } else {
-    ideal[0]=targets[0];
-    for (unsigned int i=1; i<count; i++) ideal[i]=targets[i]-targets[i-1];
-  }
-
-  // 2. per-block scales from ideal delta magnitudes
-  std::vector<int> scale(blocks,1);
-  std::vector<int> blockMax(blocks,0);
-  for (unsigned int b=0; b<blocks; b++) {
-    unsigned int base=b*16;
-    unsigned int n=MIN(16u,count-base);
-    int m=1;
-    for (unsigned int k=0; k<n; k++) {
-      int d=ideal[base+k];
-      if (d<0) d=-d;
-      if (d>m) m=d;
-    }
-    blockMax[b]=m;
-    int s=1;
-    while (s<2048 && m>127*s) s<<=1;
-    scale[b]=s;
-  }
-
-  // 3. looped: guarantee one scale-1 block fully inside the loop region so
-  // the loop sum can be closed with unit granularity (its deltas are usually
-  // tiny anyway - quiet/flat regions quantize losslessly at scale 1).
-  unsigned int closureBase=0;
-  bool haveClosure=false;
-  if (looped && loopStart<count) {
-    int best=-1;
-    unsigned int lb=(loopStart+15)/16;      // first block fully inside loop
-    unsigned int le=(count-1)/16;           // last block (always inside)
-    for (unsigned int b=lb; b<=le; b++) {
-      if (best<0 || blockMax[b]<blockMax[best]) best=(int)b;
-    }
-    if (best<0) {
-      // tiny loop: fall back to the (partial) loopStart block
-      best=(int)(loopStart/16);
-    }
-    scale[best]=1;
-    closureBase=(unsigned int)best*16;
-    haveClosure=true;
-    // re-check: scale-1 may clamp large deltas in that block; that only
-    // distorts the quietest block of the loop - acceptable.
-  }
-
-  // 4. error-feedback quantization
-  {
-    int e=0;
-    for (unsigned int i=0; i<count; i++) {
-      unsigned int b=i>>4;
-      if (looped && i==loopStart && loopStart>0) e=0; // fresh state at loop entry
-      int s=scale[b];
-      int x=ideal[i]+e;
-      int q;
-      if (x>=0) q=(x+s/2)/s;
-      else q=-((-x+s/2)/s);
-      if (q>127) q=127;
-      if (q<-127) q=-127;
-      deltas[i]=(unsigned char)(q&0xff);
-      e=x-q*s;
-    }
-  }
-
-  // 5. close the loop sum exactly via the scale-1 closure block
-  if (looped && haveClosure && count>loopStart) {
-    long sum=0;
-    for (unsigned int i=loopStart; i<count; i++) {
-      sum+=(long)scale[i>>4]*(signed char)deltas[i];
-    }
-    unsigned int cbase=closureBase;
-    if (cbase<loopStart) cbase=loopStart; // partial-block fallback
-    for (unsigned int i=cbase; i<count && i<cbase+16 && sum!=0; i++) {
-      if (i<loopStart) continue;
-      signed char q=(signed char)deltas[i];
-      long step=scale[i>>4]; // = 1 on the closure block
-      if (sum>0 && q>-127) { q--; sum-=step; }
-      else if (sum<0 && q<127) { q++; sum+=step; }
-      deltas[i]=(unsigned char)(q&0xff);
-    }
-  }
-
-  // 6. nibble table
-  for (unsigned int b=0; b<blocks; b++) {
-    nibbles[b]=(unsigned char)fceScaleToNibble(scale[b]);
-  }
-}
 
 void DivPlatformGP::renderSamples(int chipID) {
   romImage.assign(FCE_ROM_SIZE,0);
@@ -778,8 +675,9 @@ void DivPlatformGP::renderSamples(int chipID) {
   memCompo=DivMemoryComposition();
   memCompo.name="Wave ROM";
 
-  size_t memPos=0;
-  std::vector<int> targets;
+  size_t memUsed=0;
+  unsigned int bank=0;
+  size_t bankPos=0;
 
   for (int i=0; i<parent->song.sampleLen; i++) {
     DivSample* s=parent->song.sample[i];
@@ -788,86 +686,118 @@ void DivPlatformGP::renderSamples(int chipID) {
       continue;
     }
 
-    unsigned int count=s->samples;
-    if (count<1) {
+    if (s->samples<1) {
       sampleOff[i]=0;
       continue;
     }
 
-    // accumulator targets: full scale -> +/-131072 (20-bit datapath, half
-    // scale so two volume stages x2 each reach +/-2^19 = DAC full scale)
-    targets.resize(count);
-    if (s->depth==DIV_SAMPLE_DEPTH_16BIT) {
-      const short* src=(const short*)s->getCurBuf();
-      for (unsigned int j=0; j<count; j++) {
-        targets[j]=((int)src[j])*4;
-      }
-    } else if (s->depth==DIV_SAMPLE_DEPTH_8BIT) {
-      const signed char* src=(const signed char*)s->getCurBuf();
-      for (unsigned int j=0; j<count; j++) {
-        targets[j]=((int)src[j])<<10;
-      }
-    } else {
-      logW("GP: unsupported sample depth %d for sample %d, skipping",(int)s->depth,i);
+    // ensure an FCE-DPCM stream exists (encoded from PCM for other depths)
+    if (s->depth!=DIV_SAMPLE_DEPTH_FCE_DPCM) {
+      s->render(1U<<DIV_SAMPLE_DEPTH_FCE_DPCM);
+    }
+    if (s->dataFCE==NULL || s->lengthFCE<8) {
+      logW("GP: no FCE-DPCM data for sample %d, skipping",i);
       sampleOff[i]=0;
       continue;
     }
 
-    bool looped=s->loop && s->loopStart>=0 && s->loopEnd>s->loopStart && (unsigned int)s->loopEnd<=count;
-    unsigned int loopStart=looped?(unsigned int)s->loopStart:0;
-
-    // looped: the stored stream is [0,loopEnd) - positions past loopEnd never
-    // play (AddrEnd = loopEnd-1). one-shot: pad to 16 then add a 16-position
-    // zero-delta guard block to park on (AddrEnd = AddrLoop = last guard pos).
-    unsigned int encCount;
-    if (looped) {
-      encCount=(unsigned int)s->loopEnd;
-    } else {
-      encCount=(count+15)&~15u;
-      encCount+=16;
+    unsigned int deltaCount=(unsigned int)s->dataFCE[0]|((unsigned int)s->dataFCE[1]<<8)|((unsigned int)s->dataFCE[2]<<16)|((unsigned int)s->dataFCE[3]<<24);
+    if (deltaCount<1 || 4+deltaCount+((deltaCount+15)/16)>s->lengthFCE) {
+      logW("GP: bad FCE-DPCM stream for sample %d, skipping",i);
+      sampleOff[i]=0;
+      continue;
     }
+    const signed char* deltas=(const signed char*)(s->dataFCE+4);
+    const unsigned char* nibbles=s->dataFCE+4+deltaCount;
 
-    if (memPos+encCount>FCE_DATA_SIZE) {
+    bool looped=s->loop && s->loopStart>=0 && s->loopEnd>s->loopStart && (unsigned int)s->loopEnd<=s->samples;
+    bool reverse=(s->loopMode==DIV_SAMPLE_LOOP_BACKWARD);
+    bool pingpong=(s->loopMode==DIV_SAMPLE_LOOP_PINGPONG);
+
+    // one-shot: park on a 16-position zero-delta guard block - after the
+    // data when played forward, before it when played in reverse.
+    unsigned int guard=looped?0:16;
+    unsigned int total=deltaCount+guard;
+
+    if (bankPos+total>FCE_BANK_DATA) {
+      bank++;
+      bankPos=0;
+    }
+    if (bank>=16) {
       logW("out of GP wave ROM for sample %d!",i);
       break;
     }
 
-    std::vector<unsigned char> deltas, nibbles;
-    std::vector<int> targetsPadded(targets);
-    // tail padding holds the final level (zero deltas)
-    targetsPadded.resize(encCount,count>0?targets[count-1]:0);
-    fceEncode(targetsPadded.data(),encCount,looped,loopStart,deltas,nibbles);
+    unsigned int bankBase=bank*FCE_BANK_SIZE;
+    unsigned int dataAddr=(unsigned int)(FCE_DATA_BASE+bankPos);
+    unsigned int streamAddr=dataAddr+(reverse&&!looped?16:0);
 
-    unsigned int addr=FCE_DATA_BASE+memPos;
-    for (unsigned int j=0; j<encCount; j++) {
-      romImage[addr+j]=deltas[j];
+    // deltas; reverse playback walks the address backwards and adds, so the
+    // stream is stored sign-inverted to retrace the waveform
+    for (unsigned int j=0; j<deltaCount; j++) {
+      int d=(int)deltas[j];
+      romImage[bankBase+streamAddr+j]=(unsigned char)((reverse?-d:d)&0xff);
     }
-    // exponent nibbles: byte (A>>5), nibble (A>>4)&1
-    for (unsigned int b=0; b<nibbles.size(); b++) {
-      unsigned int blockAddr=addr+(b<<4);
+    // exponent nibbles: block b's nibble lives at byte (blockAddr>>5) of the
+    // same bank, high nibble when bit 4 of the block address is set
+    unsigned int blocks=(deltaCount+15)/16;
+    for (unsigned int b=0; b<blocks; b++) {
+      unsigned int blockAddr=streamAddr+(b<<4);
       unsigned int nibAddr=blockAddr>>5;
       if (nibAddr>=FCE_EXP_BASE && nibAddr<FCE_DATA_BASE) {
         if (blockAddr&0x10) {
-          romImage[nibAddr]=(romImage[nibAddr]&0x0f)|((nibbles[b]&15)<<4);
+          romImage[bankBase+nibAddr]=(romImage[bankBase+nibAddr]&0x0f)|((nibbles[b]&15)<<4);
         } else {
-          romImage[nibAddr]=(romImage[nibAddr]&0xf0)|(nibbles[b]&15);
+          romImage[bankBase+nibAddr]=(romImage[bankBase+nibAddr]&0xf0)|(nibbles[b]&15);
+        }
+      }
+    }
+    // guard block: zero deltas with a scale-1 exponent (15)
+    if (!looped) {
+      unsigned int gAddr=reverse?dataAddr:(streamAddr+deltaCount);
+      unsigned int gNib=gAddr>>5;
+      if (gNib>=FCE_EXP_BASE && gNib<FCE_DATA_BASE) {
+        if (gAddr&0x10) {
+          romImage[bankBase+gNib]=(romImage[bankBase+gNib]&0x0f)|(15<<4);
+        } else {
+          romImage[bankBase+gNib]=(romImage[bankBase+gNib]&0xf0)|15;
         }
       }
     }
 
-    sampleOff[i]=addr;
-    sampleEndOff[i]=addr+encCount-1;
-    sampleLoopOff[i]=looped?(addr+loopStart):sampleEndOff[i];
+    // addresses (20-bit, within the bank window; the bank is carried in
+    // AddrControl bits 11:8)
+    unsigned int absBase=bankBase+streamAddr;
+    if (looped) {
+      if (!reverse) {
+        sampleOff[i]=absBase;
+        sampleEndOff[i]=absBase+deltaCount-1;
+        sampleLoopOff[i]=absBase+(unsigned int)s->loopStart;
+      } else {
+        // walk down from the top of the loop, restart there after hitting
+        // the loop start
+        sampleOff[i]=absBase+deltaCount-1;
+        sampleEndOff[i]=absBase+(unsigned int)s->loopStart;
+        sampleLoopOff[i]=absBase+deltaCount-1;
+      }
+    } else {
+      unsigned int park=reverse?(bankBase+dataAddr):(absBase+deltaCount+15);
+      sampleOff[i]=reverse?(absBase+deltaCount-1):absBase;
+      sampleEndOff[i]=park;
+      sampleLoopOff[i]=park;
+    }
     sampleIsLoop[i]=looped;
     sampleLoaded[i]=true;
+    (void)pingpong;
 
-    memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE,"Sample",i,memPos,memPos+encCount));
-    memPos+=encCount;
+    memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE,"Sample",i,memUsed,memUsed+total));
+    memUsed+=total;
+    bankPos+=total;
   }
 
-  romLen=memPos;
-  memCompo.used=memPos;
-  memCompo.capacity=FCE_DATA_SIZE;
+  romLen=memUsed;
+  memCompo.used=memUsed;
+  memCompo.capacity=(size_t)FCE_BANK_DATA*16;
 
   // install the ROM in the chip
   gp.setWaveRom(0,romImage);
