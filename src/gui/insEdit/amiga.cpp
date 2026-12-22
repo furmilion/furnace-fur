@@ -42,6 +42,10 @@ void FurnaceGUI::insEditGenericSample(DivInstrument* ins, int volMacroMax, int p
     }
     macroList.push_back(FurnaceGUIMacroDesc(_("Pitch"),&ins->std.pitchMacro,-2048,2047,160,uiColors[GUI_COLOR_MACRO_PITCH],true,macroRelativeMode));
     macroList.push_back(FurnaceGUIMacroDesc(_("Phase Reset"),&ins->std.phaseResetMacro,0,1,32,uiColors[GUI_COLOR_MACRO_OTHER],false,NULL,NULL,true));
+    if (ins->type==DIV_INS_GP) {
+      macroList.push_back(FurnaceGUIMacroDesc(_("Send A (reverb)"),&ins->std.ex4Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Send B (chorus)"),&ins->std.ex5Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    }
 
     drawMacros(macroList,macroEditStateMacros,ins);
     ImGui::EndTabItem();

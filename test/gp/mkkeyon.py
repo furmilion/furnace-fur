@@ -31,16 +31,17 @@ import struct, zlib, sys, os
 SRC=os.path.join(os.path.dirname(__file__),'..','..','demos','amiga','The Amigamen.fur')
 OUT=os.path.dirname(__file__)
 
-# GP feature (full v3 layout): version, volInit, vol chain, relEnable, rel
+# GP feature (full v4 layout): version, volInit, vol chain, relEnable, rel
 # chain, cutInit, cut chain, cutDamp, cutHighpass (0 = lowpass tap - the
-# struct default is highpass, so the fixture must set it explicitly).
-def gpFeature(cutInit,volInit=255,volLevel=255):
+# struct default is highpass, so the fixture must set it explicitly),
+# sendA, sendB (v4: DSP effect sends 0..255, unity 128).
+def gpFeature(cutInit,volInit=255,volLevel=255,sendA=0,sendB=0):
   def chain(level,rate):
     return bytes([255,255,1,level,rate]) # loopStart, loopEnd, count, point
-  payload=(bytes([3,volInit])+chain(volLevel,0xba)+
+  payload=(bytes([4,volInit])+chain(volLevel,0xba)+
            bytes([0])+chain(0,0x40)+
            bytes([cutInit])+chain(255,0xfb)+
-           bytes([77,0]))
+           bytes([77,0,sendA,sendB]))
   return b'GP'+struct.pack('<H',len(payload))+payload
 
 # macro feature: u16 headerLen=8, then macros and a 0xFF terminator.
@@ -96,6 +97,11 @@ def main():
       # quiet (no clipping) so the per-ear gains show up in the RMS ratio;
       # instruments are GP type so the pan macros run at their 0..255 scale
       gpChunk=gpFeature(255,volInit=32,volLevel=32)+maFeature(64,255)
+      insType=68 # DIV_INS_GP
+    elif mode=='fx':
+      # quiet voice + unity DSP sends: the reverb/chorus section must
+      # process it without blowing up (chkfx.py checks bounded + different)
+      gpChunk=gpFeature(255,volInit=32,volLevel=32,sendA=128,sendB=128)
       insType=68 # DIV_INS_GP
     else:
       gpChunk=gpFeature(int(mode))

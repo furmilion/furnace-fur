@@ -29,6 +29,8 @@ class DivPlatformGP: public DivDispatch {
       int sample;
       unsigned int audPos;
       int panL, panR;
+      // DSP effect sends (0..255, unity 128): bus A = reverb, bus B = chorus
+      int sendA, sendB;
       bool setPos;
       int macroVolMul;
       // pan macros run at 0..255 (the pan registers are a full byte per ear);
@@ -51,6 +53,8 @@ class DivPlatformGP: public DivDispatch {
         audPos(0),
         panL(128),
         panR(128),
+        sendA(0),
+        sendB(0),
         setPos(false),
         macroVolMul(255),
         macroPanMul(255),
@@ -103,6 +107,10 @@ class DivPlatformGP: public DivDispatch {
     void writePitch(int ch);
     void writeVol(int ch);
     void writePan(int ch);
+    void writeSends(int ch);
+    // global effect program (reverb/chorus) written from chip flags
+    void writeEffectProgram();
+    int fxTime, fxDamp, fxReverb, fxChorusRate, fxChorusDepth, fxChorusLevel;
     void advanceVolChain(int ch);
     void advanceCutChain(int ch);
     void stepEnvelopes();

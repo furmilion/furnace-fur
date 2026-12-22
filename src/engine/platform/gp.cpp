@@ -349,6 +349,88 @@ void DivPlatformGP::writePan(int ch) {
   writeRam2(ch,GP_R2_PAN,pan);
 }
 
+void DivPlatformGP::writeSends(int ch) {
+  unsigned short sends=0;
+  if (!isMuted[ch]) {
+    sends=(((unsigned short)(chan[ch].sendA>>1))<<8)|((unsigned short)(chan[ch].sendB>>1));
+  }
+  writeRam2(ch,GP_R2_SENDS,sends);
+}
+
+// The DSP effect program: ERAM delay layout + coefficients for the
+// reverb/chorus section. Values are validated in test/gp/fxsim.py (an exact
+// Python mirror of the effects microprogram) — all internal multiplies are
+// c/64 (unity 64) and the reverb feedbacks must satisfy:
+//   hi/64 + mix*(lo_d/64)/(1-f0/64)/(1-hi/64) < ~0.85
+// so the comb feedback maps to 16..48, the damping pole to 0..24 and the
+// effects-envelope mix gain is fixed at 0.5 (target 64).
+void DivPlatformGP::writeEffectProgram() {
+  const int time=CLAMP(fxTime,0,255);
+  const int damp=CLAMP(fxDamp,0,127);
+  const int rev=CLAMP(fxReverb,0,255);
+  const int cRate=CLAMP(fxChorusRate,0,65535);
+  const int cDepth=CLAMP(fxChorusDepth,0,255)*5; // words (0..1275 = 0..38ms)
+  const int cLevel=CLAMP(fxChorusLevel,0,255);
+
+  // ERAM delay layout (FxA=28): diffuser returns, comb8 lines and taps
+  writeRam2(28,0,0);      // v3_1 (diffuser 1 return)
+  writeRam2(28,1,512);    // v3_2   d1=512 (15.5ms)
+  writeRam2(28,2,896);    // v3_3   d2=384 (11.6ms)
+  writeRam2(28,3,1216);   // v3_4   d3=320 (9.7ms)
+  writeRam2(28,4,1472);   // comb8 out   d4=256 (7.7ms)
+  writeRam2(28,5,3100);   // comb8 state loop=1628 (49ms)
+  writeRam2(28,8,7000);   // cd10 state  input from comb9 state +1400
+  writeRam2(28,9,8620);   // cd10 out    loop=1620 (49ms)
+  writeRam2(28,6,3450);   // comb8 state tap +350
+  writeRam2(28,7,3700);   // comb8 state tap +600
+  writeRam2(28,10,2400);  // comb8 out tap +928
+  writeRam2(28,11,2700);  // comb8 out tap +1228
+  // ERAM delay layout (FxB=29): comb9 lines, cd11 lines, chorus input
+  writeRam2(29,0,4000);   // comb9 out   (dampA reads state8 +900)
+  writeRam2(29,1,5600);   // comb9 state loop=1600 (48ms)
+  writeRam2(29,4,9600);   // cd11 state  input from cd10 out +980
+  writeRam2(29,5,11240);  // cd11 out    loop=1640 (50ms)
+  writeRam2(29,9,12000);  // chorus input line (bus 1)
+  writeRam2(29,2,5250);   // comb9 out tap +1250
+  writeRam2(29,3,5450);   // comb9 out tap +1450
+  writeRam2(29,6,6400);   // comb9 state tap +800
+  writeRam2(29,7,6700);   // comb9 state tap +1100
+  writeRam2(29,8,7500);   // damping B input (cd10 state +500)
+
+  // coefficients (Dac=30)
+  const int fb=16+(time*32)/255;        // comb feedback hi: 16..48
+  const int f0=(damp*24)/127;           // damping pole 0..24
+  const int fi=32+(damp*20)/127;        // input filter pole 32..52
+  writeRam2(30,0,(64<<8)|0xBA);         // effects env: snap to 64 (mix 0.5)
+  writeRam2(30,1,(fi<<8)|(64-fi));      // reverb input filter (DC gain 1)
+  const int rv=(rev*127)/255;
+  writeRam2(30,2,(rv<<8));              // reverb out L gain + send return
+  writeRam2(30,3,(rv<<8));              // reverb out R
+  writeRam2(30,4,(64<<8)|48);           // diffuser input gain + allpass g
+  writeRam2(30,5,48);                   // allpass 4 g (bits 4-5 = fb gate)
+  writeRam2(30,6,(fb<<8)|2);            // comb: feedback hi, spread lo
+  writeRam2(30,7,(f0<<8)|1);            // damping A (hi: leak, lo: gain)
+  writeRam2(30,8,(f0<<8)|1);            // damping B
+  writeRam2(30,9,64<<7);                // effects env level (mix gain 0.5)
+
+  // chorus (Lfo=31): walk around a 36ms centre delay
+  writeRam2(31,0,cRate);                // LFO rate (steps/s = rate*fs/16384)
+  writeRam2(31,1,(48<<8)|16);           // chorus input filter
+  const int cv=(cLevel*127)/255;
+  writeRam2(31,2,(cv<<8));              // chorus out L
+  writeRam2(31,3,(cv<<8));
+  writeRam2(31,4,(cv<<8));
+  writeRam2(31,5,(cv<<8));              // chorus out R
+  writeRam2(31,7,31|0x20|0x40);         // rate source = itself, okey, ping-pong
+  writeRam2(31,8,0);                    // Phase
+  writeRam2(31,9,0);
+  writeRam2(31,10,0);
+  const int centre=12000+1200;
+  writeRam1(31,GP_R1_LOOP,centre-cDepth); // walk low end
+  writeRam1(31,GP_R1_END,centre+cDepth);  // walk high end
+  writeRam1(31,GP_R1_CUR,centre);         // start in the middle
+}
+
 void DivPlatformGP::acquire(short** buf, size_t len) {
   for (int i=0; i<28; i++) {
     oscBuf[i]->begin(len);
@@ -441,6 +523,19 @@ void DivPlatformGP::tick(bool sysTick) {
       chan[i].panR=pv;
       writePan(i);
     }
+
+    // effect send macros (Ex4 = Send A/reverb, Ex5 = Send B/chorus),
+    // full byte 0..255 like the pan macros
+    if (chan[i].std.ex4.had) {
+      int sv=chan[i].std.ex4.val&255;
+      chan[i].sendA=sv;
+      writeSends(i);
+    }
+    if (chan[i].std.ex5.had) {
+      int sv=chan[i].std.ex5.val&255;
+      chan[i].sendB=sv;
+      writeSends(i);
+    }
   }
 
   for (int i=0; i<28; i++) {
@@ -473,6 +568,9 @@ int DivPlatformGP::dispatch(DivCommand c) {
       DivInstrument* ins=parent->getIns(chan[c.chan].ins,DIV_INS_AMIGA);
       chan[c.chan].macroVolMul=(ins->type==DIV_INS_AMIGA)?64:255;
       chan[c.chan].macroPanMul=(ins->type==DIV_INS_AMIGA)?127:255;
+      chan[c.chan].sendA=ins->gp.sendA;
+      chan[c.chan].sendB=ins->gp.sendB;
+      writeSends(c.chan);
       if (c.value!=DIV_NOTE_NULL) {
         chan[c.chan].sample=ins->amiga.getSample(c.value);
         chan[c.chan].pitchTable=samplePitchTable.get(chan[c.chan].sample);
@@ -601,6 +699,7 @@ int DivPlatformGP::dispatch(DivCommand c) {
 void DivPlatformGP::muteChannel(int ch, bool mute) {
   isMuted[ch]=mute;
   writePan(ch);
+  writeSends(ch);
 }
 
 void DivPlatformGP::forceIns() {
@@ -895,6 +994,14 @@ void DivPlatformGP::setFlags(const DivConfig& flags) {
   gp.write8(0x3d,27);   // 28 voice slots, 512KiB banks
   gp.setWaveRom(0,romImage);
 
+  fxTime=flags.getInt("fxTime",180);
+  fxDamp=flags.getInt("fxDamp",64);
+  fxReverb=flags.getInt("fxReverb",180);
+  fxChorusRate=flags.getInt("fxChorusRate",400);
+  fxChorusDepth=flags.getInt("fxChorusDepth",128);
+  fxChorusLevel=flags.getInt("fxChorusLevel",160);
+  writeEffectProgram();
+
   rate=(int)(gp.dacRate()+0.5);
 
   for (int i=0; i<28; i++) {
@@ -927,6 +1034,7 @@ void DivPlatformGP::reset() {
   gp.write8(0x3c,0xc0);
   gp.write8(0x3d,27);
   gp.setWaveRom(0,romImage);
+  writeEffectProgram();
 
   voiceMask=0;
 

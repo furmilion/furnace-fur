@@ -157,3 +157,17 @@ full-byte scale the ratio comes out 3.9-4.0.
 - раскладка ERAM в `program()`: петли комбов 1628/1600 (49мс), cd 1620/1640,
   тапы 350..1450 слов, хорус-ход 1200±depth вокруг линии r2b[9];
 - чтение базы R видит ближайшую базу-запись строго ниже (задержка R-W).
+
+## Подключение DSP (эффекты)
+
+* `writeEffectProgram()` (platform/gp.cpp) пишет программу эффектов после
+  `gp.reset()` из настроек чипа: раскладка задержек ERAM + коэффициенты.
+  Настройки чипа (sysConf, "Effects (reverb/chorus)"): Reverb time 0..255,
+  Reverb damping 0..127, Reverb level 0..255, Chorus rate 0..4095,
+  Chorus depth 0..255 (0..38мс), Chorus level 0..255.
+* Sends: `DivInstrumentGP.sendA/sendB` (слайдеры в редакторе инструмента,
+  0..255, единица = 128) + макросы Ex4 "Send A (reverb)" /
+  Ex5 "Send B (chorus)". Фича инструмента GP теперь v4.
+* Проверки: `python3 mkkeyon.py fx` -> keyonfx.fur; рендер + `chkfx.py`
+  (звук отличается от sends-off и не взрывается). fxsim.py гарантирует
+  затухание реверба для всех углов параметров.

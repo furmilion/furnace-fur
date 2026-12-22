@@ -522,6 +522,9 @@ struct DivInstrumentGP {
   unsigned char cutDamp;
   // TVF output tap: false = lowpass, true = highpass (v3).
   bool cutHighpass;
+  // effects sends (v4): 0..255 per ear of the DSP send sums
+  // (bus 0 = reverb, bus 1 = chorus), unity 128.
+  unsigned char sendA, sendB;
 
   bool operator==(const DivInstrumentGP& other);
   bool operator!=(const DivInstrumentGP& other) {
@@ -533,7 +536,9 @@ struct DivInstrumentGP {
     relEnable(false),
     cutInit(1),
     cutDamp(77),
-    cutHighpass(true) {
+    cutHighpass(true),
+    sendA(0),
+    sendB(0) {
     // defaults reproduce the fixed v0 mix: snap to 127, filter wide open
     vol.point.push_back(DivInstrumentGPPoint(127,0xba));
     rel.point.push_back(DivInstrumentGPPoint(0,0x40));

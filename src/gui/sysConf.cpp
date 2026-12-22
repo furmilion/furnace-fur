@@ -3116,6 +3116,12 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
     }
     case DIV_SYSTEM_GP: {
       int clockSel=flags.getInt("clockSel",0);
+      int fxTime=flags.getInt("fxTime",180);
+      int fxDamp=flags.getInt("fxDamp",64);
+      int fxReverb=flags.getInt("fxReverb",180);
+      int fxChorusRate=flags.getInt("fxChorusRate",400);
+      int fxChorusDepth=flags.getInt("fxChorusDepth",128);
+      int fxChorusLevel=flags.getInt("fxChorusLevel",160);
 
       ImGui::Text(_("Model:"));
       ImGui::Indent();
@@ -3131,9 +3137,62 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
       }
       ImGui::Unindent();
 
+      ImGui::Separator();
+      ImGui::Text(_("Effects (reverb/chorus):"));
+      ImGui::Indent();
+      ImGui::Text(_("Reverb time:"));
+      if (CWSliderInt("##GPfxTime",&fxTime,0,255)) {
+        if (fxTime<0) fxTime=0;
+        if (fxTime>255) fxTime=255;
+        altered=true;
+        mustRender=true;
+      } rightClickable
+      ImGui::Text(_("Reverb damping:"));
+      if (CWSliderInt("##GPfxDamp",&fxDamp,0,127)) {
+        if (fxDamp<0) fxDamp=0;
+        if (fxDamp>127) fxDamp=127;
+        altered=true;
+        mustRender=true;
+      } rightClickable
+      ImGui::Text(_("Reverb level:"));
+      if (CWSliderInt("##GPfxReverb",&fxReverb,0,255)) {
+        if (fxReverb<0) fxReverb=0;
+        if (fxReverb>255) fxReverb=255;
+        altered=true;
+        mustRender=true;
+      } rightClickable
+      ImGui::Text(_("Chorus rate:"));
+      if (CWSliderInt("##GPfxChorusRate",&fxChorusRate,0,4095)) {
+        if (fxChorusRate<0) fxChorusRate=0;
+        if (fxChorusRate>4095) fxChorusRate=4095;
+        altered=true;
+        mustRender=true;
+      } rightClickable
+      ImGui::Text(_("Chorus depth:"));
+      if (CWSliderInt("##GPfxChorusDepth",&fxChorusDepth,0,255)) {
+        if (fxChorusDepth<0) fxChorusDepth=0;
+        if (fxChorusDepth>255) fxChorusDepth=255;
+        altered=true;
+        mustRender=true;
+      } rightClickable
+      ImGui::Text(_("Chorus level:"));
+      if (CWSliderInt("##GPfxChorusLevel",&fxChorusLevel,0,255)) {
+        if (fxChorusLevel<0) fxChorusLevel=0;
+        if (fxChorusLevel>255) fxChorusLevel=255;
+        altered=true;
+        mustRender=true;
+      } rightClickable
+      ImGui::Unindent();
+
       if (altered) {
         e->lockSave([&]() {
           flags.set("clockSel",clockSel);
+          flags.set("fxTime",fxTime);
+          flags.set("fxDamp",fxDamp);
+          flags.set("fxReverb",fxReverb);
+          flags.set("fxChorusRate",fxChorusRate);
+          flags.set("fxChorusDepth",fxChorusDepth);
+          flags.set("fxChorusLevel",fxChorusLevel);
         });
       }
       break;

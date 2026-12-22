@@ -780,6 +780,24 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
         P(ImGui::Checkbox(_("Highpass tap (v3)"),&gp.cutHighpass))
         ImGui::SetItemTooltip("%s",_("off = lowpass output\non = highpass output"));
 
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s",_("Send A (reverb)"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-72.0f*dpiScale);
+        P(CWSliderScalar("##GPSendA",ImGuiDataType_U8,&gp.sendA,&_ZERO,&gpMax255)) rightClickable
+        ImGui::SameLine();
+        ImGui::TextDisabled("%d",gp.sendA);
+        ImGui::SetItemTooltip("%s",_("DSP reverb send (0-255):\n128 = unity, above 128 overdrives the effect (saturating)"));
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s",_("Send B (chorus)"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-72.0f*dpiScale);
+        P(CWSliderScalar("##GPSendB",ImGuiDataType_U8,&gp.sendB,&_ZERO,&gpMax255)) rightClickable
+        ImGui::SameLine();
+        ImGui::TextDisabled("%d",gp.sendB);
+        ImGui::SetItemTooltip("%s",_("DSP chorus send (0-255):\n128 = unity, above 128 overdrives the effect (saturating)"));
+
         ImGui::EndTabItem();
       }
       ImGui::EndTabBar();

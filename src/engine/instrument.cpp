@@ -638,7 +638,7 @@ bool DivInstrumentGB::operator==(const DivInstrumentGB& other) {
 }
 
 bool DivInstrumentGP::operator==(const DivInstrumentGP& other) {
-  if (!( _C(volInit) && _C(relEnable) && _C(cutInit) && _C(cutDamp) && _C(cutHighpass) )) return false;
+  if (!( _C(volInit) && _C(relEnable) && _C(cutInit) && _C(cutDamp) && _C(cutHighpass) && _C(sendA) && _C(sendB) )) return false;
   if (vol.point.size()!=other.vol.point.size()) return false;
   if (rel.point.size()!=other.rel.point.size()) return false;
   if (cut.point.size()!=other.cut.point.size()) return false;
@@ -1340,7 +1340,7 @@ void DivInstrument::writeFeatureGP(SafeWriter* w) {
     }
   };
 
-  w->writeC(3); // version
+  w->writeC(4); // version
   w->writeC(gp.volInit);
   writeChain(gp.vol);
   w->writeC(gp.relEnable?1:0);
@@ -1349,6 +1349,8 @@ void DivInstrument::writeFeatureGP(SafeWriter* w) {
   writeChain(gp.cut);
   w->writeC(gp.cutDamp);
   w->writeC(gp.cutHighpass?1:0);
+  w->writeC(gp.sendA);
+  w->writeC(gp.sendB);
 
   FEATURE_END;
 }
@@ -2781,6 +2783,10 @@ void DivInstrument::readFeatureGP(SafeReader& reader, short version) {
     if (featVersion>=3 && reader.tell()<endOfFeat) {
       gp.cutDamp=reader.readC();
       gp.cutHighpass=(reader.readC()&1);
+    }
+    if (featVersion>=4 && reader.tell()<endOfFeat) {
+      gp.sendA=reader.readC();
+      gp.sendB=reader.readC();
     }
     // never allow empty chains
     if (gp.vol.point.empty()) gp.vol.point.push_back(DivInstrumentGPPoint(127,0xba));
