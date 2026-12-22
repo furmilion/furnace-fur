@@ -1,8 +1,9 @@
 // Speed remap unit test for the Roland GP envelope editor.
 // Extracts the shipped GUI speed machinery verbatim (speed.inc via
-// extract_speed.py) and verifies: sorted slow->fast exponential table, rank
-// round-trips, dynamic slider limits (0..175 linear / 0..79 exponential) and
-// shape-toggle settle-time matching.
+// extract_speed.py) and verifies the (Type x Speed) decomposition of the
+// exponential branch: family = clock tap (F..B), speed = xB..xF,x0..xA
+// (slowest..fastest), 0..175 linear limit, and shape-toggle settle-time
+// matching.
 //
 // build & run:
 //   cd test/gp
@@ -23,58 +24,67 @@ static int fail=0;
 int main() {
   gpBuildSpeedTables();
 
-  // -- 1. every exponential byte appears exactly once, slowest -> fastest
-  int seen[256];
-  memset(seen,0,sizeof(seen));
-  for (int i=0;i<80;i++) {
-    unsigned char b=gpExpSort[i];
-    CHECK(b>=0xb0 && b<=0xff,"gpExpSort[%d]=%02X out of range",i,b);
-    seen[b]++;
-  }
-  for (int b=0xb0;b<=0xff;b++) CHECK(seen[b]==1,"byte %02X appears %d times",b,seen[b]);
-
-  // -- 2. sorted order is non-increasing in measured time (slowest first),
-  //       ties broken by descending raw byte (canonical 0xBA lands at the
-  //       fastest end)
-  for (int i=0;i<79;i++) {
-    int a=gpSpeedAll[gpExpSort[i]], c=gpSpeedAll[gpExpSort[i+1]];
-    CHECK(a>=c,"rank %d: %02X (%d iters) faster than %02X (%d iters)",i,gpExpSort[i],a,gpExpSort[i+1],c);
-    if (a==c) CHECK(gpExpSort[i]>gpExpSort[i+1],"tie not raw-descending at %d",i);
+  // -- 1. nibble order within a family: xB..xF, x0..xA (slowest -> fastest)
+  static const int wantNib[16]={0xb,0xc,0xd,0xe,0xf,0,1,2,3,4,5,6,7,8,9,0xa};
+  for (int s=0;s<16;s++) {
+    unsigned char b=gpExpByte(0,s); // family F
+    CHECK((b&15)==wantNib[s],"speed %d -> nibble %X, want %X",s,b&15,wantNib[s]);
   }
 
-  // -- 3. known chip facts pin the table ends: 0xBA fastest (1 iter),
-  //       0xFB slowest exponential; only 0x00 freezes
-  CHECK(gpSpeedAll[0xba]==1,"0xBA fastest = %d iters",gpSpeedAll[0xba]);
-  CHECK(gpExpSort[0]==0xfb,"slowest exp is %02X not 0xFB",gpExpSort[0]);
-  CHECK(gpExpSort[79]==0xba,"fastest exp is %02X not 0xBA",gpExpSort[79]);
+  // -- 2. family map: 0=F (128 frames) .. 4=B (every frame)
+  CHECK(gpExpFamilyIdx(0xf0)==0 && gpExpFamilyIdx(0xe0)==1 &&
+        gpExpFamilyIdx(0xd0)==2 && gpExpFamilyIdx(0xc0)==3 &&
+        gpExpFamilyIdx(0xb0)==4,"family idx F..B");
+  CHECK(gpExpSpeedIdx(0xbb)==0 && gpExpSpeedIdx(0xbf)==4 &&
+        gpExpSpeedIdx(0xb5)==10 && gpExpSpeedIdx(0xba)==15,"speed idx xB..xA");
+
+  // -- 3. round-trips over the whole exponential grid
+  for (int fam=0;fam<5;fam++) {
+    for (int spd=0;spd<16;spd++) {
+      unsigned char b=gpExpByte(fam,spd);
+      CHECK(b>=0xb0 && b<=0xff,"byte %02X out of range",b);
+      CHECK(gpExpFamilyIdx(b)==fam,"family round-trip %02X -> %d",b,gpExpFamilyIdx(b));
+      CHECK(gpExpSpeedIdx(b)==spd,"speed round-trip %02X -> %d",b,gpExpSpeedIdx(b));
+    }
+  }
+  // clamping
+  CHECK(gpExpByte(-2,-2)==0xfb && gpExpByte(9,99)==0xba,"clamp");
+
+  // -- 4. within a family the slider runs slowest -> fastest
+  for (int fam=0;fam<5;fam++) {
+    for (int s=0;s<15;s++) {
+      int slow=gpSpeedAll[gpExpByte(fam,s)], fast=gpSpeedAll[gpExpByte(fam,s+1)];
+      CHECK(slow>=fast,"family %d not monotonic at speed %d (%d < %d)",fam,s,slow,fast);
+    }
+  }
+
+  // -- 5. across families at equal speed: F slowest .. B fastest, ratios
+  //       1:4:16:64:128 (B:C:D:E:F) away from the quantized instant end
+  for (int s=0;s<11;s++) {
+    int b=gpSpeedAll[gpExpByte(4,s)], c=gpSpeedAll[gpExpByte(3,s)];
+    int d=gpSpeedAll[gpExpByte(2,s)], e=gpSpeedAll[gpExpByte(1,s)];
+    int f=gpSpeedAll[gpExpByte(0,s)];
+    CHECK(f>=e && e>=d && d>=c && c>=b,"family order at speed %d",s);
+    if (b>=64) {
+      CHECK(fabs((double)c/b-4.0)<0.5,"C/B at %d = %.2f",s,(double)c/b);
+      CHECK(fabs((double)d/b-16.0)<1.5,"D/B at %d = %.2f",s,(double)d/b);
+      CHECK(fabs((double)e/b-64.0)<5.0,"E/B at %d = %.2f",s,(double)e/b);
+      CHECK(fabs((double)f/b-128.0)<10.0,"F/B at %d = %.2f",s,(double)f/b);
+    }
+  }
+
+  // -- 6. linear slider 0..175 = the raw byte; only 0x00 freezes
+  for (int r=0;r<=175;r++) {
+    CHECK(gpSpeedAll[r]==(gpRampIters(0,255,(unsigned char)r)<0?0x3fffffff:gpRampIters(0,255,(unsigned char)r)),
+          "gpSpeedAll[%02X] mismatch",r);
+  }
   CHECK(gpRampIters(0,255,0x00)==-1,"rate 0x00 must freeze");
 
-  // -- 4. slider round-trips over the full raw range
-  for (int r=0;r<256;r++) {
-    unsigned char raw=(unsigned char)r;
-    bool exp=(r>=0xb0);
-    int disp=gpSpeedDisp(raw);
-    CHECK(disp>=0 && disp<=(exp?79:175),"disp %d out of %s range for %02X",disp,exp?"exp":"lin",raw);
-    CHECK(gpSpeedByte(disp,exp)==raw,"round-trip %02X -> %d -> %02X",raw,disp,gpSpeedByte(disp,exp));
-  }
+  // -- 7. known chip facts
+  CHECK(gpSpeedAll[0xba]==1,"0xBA fastest = %d iters",gpSpeedAll[0xba]);
+  CHECK(gpSpeedAll[0xfb]>gpSpeedAll[0xff],"0xFB slower than 0xFF");
 
-  // -- 5. dynamic limits: 0..175 linear, 0..79 exponential (+clamping)
-  CHECK(gpSpeedByte(0,false)==0x00 && gpSpeedByte(175,false)==0xaf,"linear limits");
-  CHECK(gpSpeedByte(0,true)==0xfb && gpSpeedByte(79,true)==0xba,"exp limits");
-  CHECK(gpSpeedByte(-5,true)==0xfb && gpSpeedByte(200,false)==0xaf,"clamp");
-
-  // -- 6. monotonicity of the EXPOSED sliders: moving right = faster
-  for (int i=0;i<79;i++) {
-    int slow=gpSpeedAll[gpSpeedByte(i,true)], fast=gpSpeedAll[gpSpeedByte(i+1,true)];
-    CHECK(slow>=fast,"exp slider not monotonic at %d (%d < %d)",i,slow,fast);
-  }
-  for (int i=0;i<175;i++) {
-    int slow=gpSpeedAll[gpSpeedByte(i,false)], fast=gpSpeedAll[gpSpeedByte(i+1,false)];
-    CHECK(slow>=fast,"lin slider not monotonic at %d (%d < %d)",i,slow,fast);
-  }
-
-  // -- 7. shape toggle: lands in the other branch, close in log-time to the
-  //       best possible match
+  // -- 8. shape toggle: lands in the other branch, log-time optimal
   const unsigned char probes[]={0x00,0x10,0x40,0x70,0xa0,0xaf,0xb5,0xba,0xd3,0xe8,0xfb,0xff};
   for (unsigned char r: probes) {
     for (int to=0;to<2;to++) {
@@ -93,14 +103,19 @@ int main() {
     }
   }
 
-  // -- report
-  printf("\nexponential slider order (0=slowest .. 79=fastest):\n");
-  for (int i=0;i<80;i++) {
-    char cap[32];
-    gpFormatMs(cap,sizeof(cap),gpRampMs(0,255,gpExpSort[i]));
-    printf("%2d:%02X=%-10s",i,gpExpSort[i],cap);
-    if ((i%6)==5) printf("\n");
+  // -- report: the family x speed table in slider coordinates
+  printf("\nsettle times, family (rows F..B) x speed (0=xB .. 15=xA):\n    ");
+  for (int s=0;s<16;s++) printf(" %5d",s);
+  printf("\n");
+  for (int fam=0;fam<5;fam++) {
+    printf("  %c:","FEDCB"[fam]);
+    for (int s=0;s<16;s++) {
+      char cap[32];
+      gpFormatMs(cap,sizeof(cap),gpRampMs(0,255,gpExpByte(fam,s)));
+      printf(" %-5s",cap);
+    }
+    printf("\n");
   }
-  printf("\n\nPASS (%d failures)\n",fail);
+  printf("\nPASS (%d failures)\n",fail);
   return fail?1:0;
 }

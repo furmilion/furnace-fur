@@ -10,7 +10,7 @@ envelope simulation + speed-calibration block out of the editor source into
 | file | purpose |
 | --- | --- |
 | `extract_speed.py` | extracts the sim/speed block from the editor into `speed.inc` |
-| `test_speed.cpp` | unit test for the speed-slider remap: sorted slow->fast exponential table, dynamic limits (0..175 linear / 0..79 exponential), shape-toggle settle-time matching |
+| `test_speed.cpp` | unit test for the speed controls: Type x Speed decomposition of the exponential branch (family = clock tap, speed = xB..xF,x0..xA), 0..175 linear limit, shape-toggle settle-time matching |
 | `env_shape.cpp` | curve-shape analyzer: settle times, t10/t50/t90/t99, `shape90`, hardware grid decode |
 | `chart.py` | renders `chart_curves.png` / `chart_grid.png` from the analyzer output (pure python, no matplotlib) |
 | `chart_grid.png` | the byte grid: clock x shift, with settle times |
@@ -28,24 +28,27 @@ python3 chart.py
 
 ## The rate-byte grid (exponential branch 0xB0..0xFF)
 
-The 80 "exponential" rates are a complete **16 x 5 grid**, not a list of
-unrelated speeds:
+The 80 "exponential" rates are a complete **5 x 16 grid**, not a list of
+unrelated speeds - and the editor exposes them as two sliders while the file
+keeps the raw byte:
 
-* **high nibble = clock tap = write period**: `B` = every frame, `C` = every 4,
-  `D` = every 16, `E` = every 64, `F` = every 128 frames.
-* **low nibble `n` = shift field `(10-n) mod 16`** - the exponential time
-  constant (error keeps `2^-shift` of itself per write). `n0..n10` form the
-  fast ladder (shift 10..0, `n10` = instant), `n11..n15` the slow wrap
-  (shift 15..11). This wrap is why raw byte ranges look like a zebra.
-* settle time = `f(shift) x writePeriod`; across letters at equal `n` the
-  ratios are exactly **1 : 4 : 16 : 64 : 128**.
+* **Type (high nibble) = clock tap = write period**: `B` = every frame,
+  `C` = every 4, `D` = every 16, `E` = every 64, `F` = every 128 frames.
+  The slider runs F..B (right = finer/faster).
+* **Speed (low nibble `n`) = shift field `(10-n) mod 16`** - the exponential
+  time constant (error keeps `2^-shift` of itself per write).  The slider runs
+  0..15 in the byte order **`xB..xF, x0..xA`** = slowest..fastest (`xA` =
+  instant); the shift field wraps around n=11..15, which is why raw byte
+  ranges look like a zebra.
+* settle time = `f(shift) x writePeriod`; across families at equal speed the
+  ratios are exactly **1 : 4 : 16 : 64 : 128** (B : C : D : E : F).
 
 Curve shape (`shape90 = t50/t90`, 0.301 = pure exponential, 0.556 = pure
 linear): every rung is a true exponential (~0.30), on slow rungs slightly more
 tailed (0.27..0.30) because the envelope dither dominates the last sub-units.
 Two visible quirks:
 
-* fast rungs `n09/n10` are quantized jumps (15 / 1 writes), not curves;
+* the fastest rungs `x9/xA` are quantized jumps (15 / 1 writes), not curves;
 * slow rungs stall `(1<<(shift-4))-1` sub-units (1/128 level units) short of
   the target - e.g. a release to 0 at rate `0xFB` stops ~16 units above zero.
 
@@ -56,4 +59,5 @@ are not the same sound: e.g. `0xD0` (3.36 s, 16-frame steps) vs `0xBB`
 
 The linear branch (0x00..0xAF) is the constant-speed counterpoint: bits 0-3
 select a rung of a fixed increment ladder, bits 4-7 the shape/clock taps, and
-the ramp snaps onto the target at the end.
+the ramp snaps onto the target at the end.  Its speed slider is the raw byte
+0..175 (already monotonic slow..fast).

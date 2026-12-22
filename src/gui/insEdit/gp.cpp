@@ -175,20 +175,17 @@ static void gpFormatMs(char* buf, size_t bufSize, float ms) {
   }
 }
 
-// Speed calibration.  Both shape branches are ladders of discrete speed steps
-// (the byte's low nibble selects a multiplier on the proportional branch, a
-// rung on the constant-speed one) but the bytes run in odd, non-monotonic
-// patterns per clock tap - e.g. 0xB0..0xBA and 0xBB..0xCA are each "slow ->
-// instant" (the chip's shift field wraps around n=11..15).  So the GUI measures
-// every byte's real settle time once (reference ramp 0 -> 255, the same
-// simulation as the stage captions) and works with ranks instead: the speed
-// slider exposes a 0..175 (constant-speed/linear) or 0..79 (proportional/
-// exponential) index into a table sorted slowest -> fastest, and the file keeps
-// the raw byte.  Toggling the shape re-encodes the slider position by matching
-// settle times across the two ranges.
-static int gpSpeedAll[256];          // settle iters of each byte (ref ramp); big = freeze/over-cap
-static unsigned char gpExpSort[80];  // 0xB0..0xFF sorted slowest -> fastest
-static unsigned char gpExpRank[80];
+// Speed calibration.  The proportional branch (0xB0..0xFF) is a clean
+// 5 x 16 grid: the high nibble picks the clock tap (write period: B = every
+// frame, C = every 4, D = every 16, E = every 64, F = every 128 frames) and
+// the low nibble the shift (time constant).  Within one family the speed byte
+// order xB..xF, x0..xA runs slowest -> fastest (xB keeps 2^-15 per write,
+// xA is instant) - the shift field wraps around n=11..15, which is why raw
+// byte ranges look like a zebra.  So the exponential editor exposes two
+// sliders - Type (family, F..B) and Speed (0..15, xB..xA) - while the file
+// keeps the raw byte.  Toggling the shape re-encodes the byte by matching
+// settle times across the two branches (reference ramp 0 -> 255).
+static int gpSpeedAll[256]; // settle iters of each byte (ref ramp); big = freeze/over-cap
 static bool gpSpeedBuilt=false;
 
 static void gpBuildSpeedTables() {
@@ -198,40 +195,31 @@ static void gpBuildSpeedTables() {
     int it=gpRampIters(0,255,(unsigned char)i);
     gpSpeedAll[i]=(it<0)?0x3fffffff:it;
   }
-  // sort the 80 proportional bytes by measured speed, slowest first
-  int order[80];
-  for (int i=0;i<80;i++) order[i]=0xb0+i;
-  for (int i=1;i<80;i++) {
-    int v=order[i],j=i-1;
-    while (j>=0 && (gpSpeedAll[order[j]]<gpSpeedAll[v] ||
-                    (gpSpeedAll[order[j]]==gpSpeedAll[v] && order[j]<v))) {
-      order[j+1]=order[j];
-      j--;
-    }
-    order[j+1]=v;
-  }
-  for (int i=0;i<80;i++) {
-    gpExpSort[i]=(unsigned char)order[i];
-    gpExpRank[order[i]-0xb0]=(unsigned char)i;
-  }
 }
 
-// slider position for a raw byte (0..175 linear, 0..79 exponential)
-static int gpSpeedDisp(unsigned char rate) {
-  gpBuildSpeedTables();
-  return (rate>=0xb0)?gpExpRank[rate-0xb0]:rate;
+// exponential family (clock tap) <-> slider: 0 = F (every 128 frames, coarse)
+// .. 4 = B (every frame, smooth); letters go F..B so both sliders run
+// "right = faster/finer".
+static int gpExpFamilyIdx(unsigned char rate) {
+  int hi=(rate>>4)&0x0f;
+  return (hi>=0xb && hi<=0xf)?(0xf-hi):0;
 }
 
-// raw byte for a slider position
-static unsigned char gpSpeedByte(int disp, bool exp) {
-  gpBuildSpeedTables();
-  if (disp<0) disp=0;
-  if (exp) {
-    if (disp>79) disp=79;
-    return gpExpSort[disp];
-  }
-  if (disp>175) disp=175;
-  return (unsigned char)disp;
+// speed position within a family, 0 = slowest (xB) .. 15 = fastest (xA)
+static int gpExpSpeedIdx(unsigned char rate) {
+  int nib=rate&15;
+  return (nib>=0xb)?(nib-0xb):(nib+5);
+}
+
+// raw byte from (family, speed); speed nibbles run xB..xF, x0..xA
+static unsigned char gpExpByte(int familyIdx, int speedIdx) {
+  if (familyIdx<0) familyIdx=0;
+  if (familyIdx>4) familyIdx=4;
+  if (speedIdx<0) speedIdx=0;
+  if (speedIdx>15) speedIdx=15;
+  const int hi=0xf-familyIdx; // 0=F .. 4=B -> 0xF..0xB
+  const int nib=(speedIdx<5)?(0xb+speedIdx):(speedIdx-5);
+  return (unsigned char)((hi<<4)|nib);
 }
 
 // shape toggle: nearest byte in the other branch by log settle time
@@ -507,7 +495,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
 
     // per-chain unique ImGui IDs (this editor is instanced three times)
     char idAdd[80], idDel[80], idUp[80], idDown[80];
-    char idLvl[64], idRate[64], idLoop[64], idLs[64], idLe[64];
+    char idLvl[64], idRate[64], idFam[64], idLoop[64], idLs[64], idLe[64];
     snprintf(idAdd,sizeof(idAdd),ICON_FA_PLUS "##addGP_%s",id);
     snprintf(idDel,sizeof(idDel),ICON_FA_MINUS "##delGP_%s",id);
     snprintf(idUp,sizeof(idUp),ICON_FA_CARET_UP "##upGP_%s",id);
@@ -518,12 +506,18 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     snprintf(idLs,sizeof(idLs),"##GPls_%s",id);
     snprintf(idLe,sizeof(idLe),"##GPle_%s",id);
     snprintf(idShape,sizeof(idShape),"Exponential##GPshape_%s",id);
+    snprintf(idFam,sizeof(idFam),"##GPfam_%s",id);
 
     float rowH=ImGui::GetFrameHeightWithSpacing();
     ImGui::BeginChild(id,ImVec2(0,rowH*3.5f),true);
     for (int i=0; i<(int)env.point.size(); i++) {
       char lab[64];
-      snprintf(lab,sizeof(lab),"%d: lvl %3d spd %3d###%s%d",i+1,env.point[i].level,gpSpeedDisp(env.point[i].rate),id,i);
+      if (env.point[i].rate>=0xb0) {
+        snprintf(lab,sizeof(lab),"%d: lvl %3d %c %2d###%s%d",i+1,env.point[i].level,
+                 "FEDCB"[gpExpFamilyIdx(env.point[i].rate)],gpExpSpeedIdx(env.point[i].rate),id,i);
+      } else {
+        snprintf(lab,sizeof(lab),"%d: lvl %3d spd %3d###%s%d",i+1,env.point[i].level,env.point[i].rate,id,i);
+      }
       if (ImGui::Selectable(lab,sel==i)) sel=i;
     }
     ImGui::EndChild();
@@ -589,22 +583,50 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     }
     ImGui::SetItemTooltip("%s",_("on: exponential curve (fast start, slow settle)\noff: linear ramp (constant speed)"));
 
+    // type (exponential only): the family = clock tap - F (every 128 frames,
+    // coarse steps) .. B (every frame, smooth); right = finer/faster.
+    if (gpExpNow) {
+      ImGui::AlignTextToFramePadding();
+      ImGui::Text("%s",_("Type"));
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-130.0f*dpiScale);
+      int fam=gpExpFamilyIdx(p.rate);
+      int famMax=4;
+      if (CWSliderScalar(idFam,ImGuiDataType_S32,&fam,&_ZERO,&famMax)) {
+        p.rate=gpExpByte(fam,gpExpSpeedIdx(p.rate));
+        PARAMETER;
+      }
+      rightClickable
+      ImGui::SetItemTooltip("%s",_("exponential type (clock tap): how often the level updates.\nF = every 128 frames (coarse steps) ... B = every frame (smooth)"));
+      ImGui::SameLine();
+      static const char* const famCap[5]={"F: 128 frames","E: 64 frames","D: 16 frames","C: 4 frames","B: 1 frame"};
+      ImGui::TextDisabled("%s",famCap[gpExpFamilyIdx(p.rate)]);
+    }
+
     // speed: slider position only - 0 = slowest, max = fastest (instant).
-    // 0..175 on the linear branch (the byte itself), 0..79 on the exponential
-    // one (rank in the sorted speed table); the file keeps the raw byte.
+    // 0..175 on the linear branch (the byte itself), 0..15 on the exponential
+    // one (the byte order xB..xF, x0..xA); the file keeps the raw byte.
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Speed"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-64.0f*dpiScale);
-    int spd=gpSpeedDisp(p.rate);
-    int spdMax=gpExpNow?79:175;
+    int spd=gpExpNow?gpExpSpeedIdx(p.rate):p.rate;
+    int spdMax=gpExpNow?15:175;
     if (CWSliderScalar(idRate,ImGuiDataType_S32,&spd,&_ZERO,&spdMax)) {
-      p.rate=gpSpeedByte(spd,gpExpNow);
+      if (gpExpNow) {
+        p.rate=gpExpByte(gpExpFamilyIdx(p.rate),spd);
+      } else {
+        p.rate=(unsigned char)((spd<0)?0:((spd>175)?175:spd));
+      }
       PARAMETER;
     }
     rightClickable
     char tip[128];
-    snprintf(tip,sizeof(tip),_("0 = slowest, max = fastest (instant).\ninternal rate byte: %02X"),p.rate);
+    if (gpExpNow) {
+      snprintf(tip,sizeof(tip),_("0 = slowest (xB), 15 = fastest (xA = instant).\ninternal rate byte: %02X"),p.rate);
+    } else {
+      snprintf(tip,sizeof(tip),_("0 = slowest, max = fastest (instant).\ninternal rate byte: %02X"),p.rate);
+    }
     ImGui::SetItemTooltip("%s",tip);
     ImGui::SameLine();
     char cap[32];
