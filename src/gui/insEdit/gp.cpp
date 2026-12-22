@@ -36,7 +36,7 @@
 // ---------------------------------------------------------------------------
 
 #define GP_ENV_SIM_POINTS 256
-#define GP_ENV_MAX_ITER (33103*3)
+#define GP_ENV_MAX_ITER (33103*10)
 #define GP_ENV_RATE_INSTANT 0xba
 
 namespace {
@@ -67,15 +67,20 @@ static inline int gpSar(int v, int s) {
   return v>>s;
 }
 
-// one calcTv write (dither terms omitted)
+// one calcTv write (gpLib calcTv, steady-state nfs=1)
 static int gpTvStep(int level, int target, const GpTvShape& sh, int tv) {
   static const int writeMask[4]={3,15,63,127};
+  static const int rev4[16]={0,8,4,12,2,10,6,14,1,9,5,13,3,11,7,15};
   const int write=(sh.clock==4)?1:((tv&writeMask[sh.clock])==0);
+  // the envelope clock dither: four bits of the frame counter, bit-reversed.
+  // this is not decorative - without it the level truncation stalls ramps
+  // short of the target and they never settle (the chip always dithers).
+  const int addlow=(sh.clock==4)?rev4[tv&15]:rev4[(tv>>(2+2*sh.clock))&15];
   const int sum1=(target<<11)-(level<<4);
 
   if (!sh.exponential) {
     const int shifted=gpSar(sum1,sh.shiftLinear)-sum1;
-    const int sum2=(target<<11)+shifted;
+    const int sum2=(target<<11)+addlow+shifted;
     if (write) level=(sum2>>4)&0x7fff;
   } else {
     const bool neg=(sum1&0x80000)!=0;
@@ -83,7 +88,7 @@ static int gpTvStep(int level, int target, const GpTvShape& sh, int tv) {
     if (neg) preshift^=~0x3f;
 
     int sum2=gpSar(preshift,sh.shiftShaped);
-    sum2+=(level<<4);
+    sum2+=(level<<4)|addlow;
     const int sum2l=gpSar(sum2,4);
     const int sum3=(target<<11)-(sum2l<<4);
     const bool neg2=(sum3&0x80000)!=0;
@@ -134,12 +139,14 @@ static int gpRampIters(unsigned char init, unsigned char target, unsigned char r
 static float gpRampMs(unsigned char from, unsigned char to, unsigned char rate) {
   const int iters=gpRampIters(from,to,rate);
   if (iters==-1) return -1.0f; // frozen
-  if (iters==-2) return 6000.0f;
+  if (iters==-2) return -2.0f; // slower than the window
   return (iters/33103.4f)*1000.0f;
 }
 
 static void gpFormatMs(char* buf, size_t bufSize, float ms) {
-  if (ms<0.0f) {
+  if (ms<-1.5f) {
+    snprintf(buf,bufSize,">10 s");
+  } else if (ms<0.0f) {
     snprintf(buf,bufSize,"%s","freeze");
   } else if (ms<0.1f) {
     snprintf(buf,bufSize,"%s","instant");
@@ -227,8 +234,12 @@ static const GpChainSim* gpChainSim(unsigned char init, const DivInstrumentGPEnv
     if (i>=nextSample) {
       c.x[sampleIdx]=i/33103.4f;
       c.level[sampleIdx++]=level/128.0f;
-      float t=i/33103.4f;
-      sampleStep=(t<0.03f)?(0.03f*33103.4f/GP_ENV_SIM_POINTS):(t*3.0f/GP_ENV_SIM_POINTS);
+      if (sampleIdx<64) {
+        sampleStep=0.05f*33103.4f/64.0f;  // fine grid over the first 50 ms
+      } else {
+        float t=i/33103.4f;
+        sampleStep=t*926.0f;              // geometric out to the 10 s horizon
+      }
       if (sampleStep<1.0f) sampleStep=1.0f;
       nextSample=i+(int)sampleStep;
     }
@@ -386,7 +397,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
   DivInstrumentGP& gp=ins->gp;
 
   // shared stage-list editor
-  auto stageList=[&](DivInstrumentGPEnvelope& env, int& sel, const char* id, bool allowLoop) {
+  auto stageList=[&](DivInstrumentGPEnvelope& env, int& sel, const char* id, bool allowLoop, unsigned char from0) {
     if (env.point.empty()) env.point.push_back(DivInstrumentGPPoint(0,0xba));
     if (sel<0 || sel>=(int)env.point.size()) sel=0;
 
@@ -467,7 +478,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     ImGui::SetItemTooltip("%s",_("0 = freeze, 0xBA = instant.\nrate/shape byte of the chip's TV envelope"));
     ImGui::SameLine();
     char cap[32];
-    unsigned char from=(sel>0)?env.point[sel-1].level:0;
+    unsigned char from=(sel>0)?env.point[sel-1].level:from0;
     gpFormatMs(cap,sizeof(cap),gpRampMs(from,p.level,p.rate));
     ImGui::TextDisabled("%s",cap);
 
@@ -520,12 +531,12 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
       ImGui::SameLine();
       ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
       P(CWSliderScalar("##GPVolInit",ImGuiDataType_U8,&gp.volInit,&_ZERO,&gpMax255)) rightClickable
-      stageList(gp.vol,selVol,"GPVolStages",true);
+      stageList(gp.vol,selVol,"GPVolStages",true,gp.volInit);
 
       ImGui::TextDisabled("%s",_("Release (on note-off)"));
       P(ImGui::Checkbox(_("Fade out on note-off"),&gp.relEnable))
       ImGui::BeginDisabled(!gp.relEnable);
-      stageList(gp.rel,selRel,"GPRelStages",true);
+      stageList(gp.rel,selRel,"GPRelStages",true,(unsigned char)(gpChainSim(gp.volInit,gp.vol)->level[GP_ENV_SIM_POINTS-1]+0.5f));
       ImGui::EndDisabled();
 
       ImGui::TextDisabled("%s",_("Filter Envelope"));
@@ -535,7 +546,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
       ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
       P(CWSliderScalar("##GPCutInit",ImGuiDataType_U8,&gp.cutInit,&_ZERO,&gpMax255)) rightClickable
       ImGui::SetItemTooltip("%s",_("filter coefficient level: 1 = wide open;\nhigh values (128-255) self-oscillate"));
-      stageList(gp.cut,selCut,"GPCutStages",true);
+      stageList(gp.cut,selCut,"GPCutStages",true,gp.cutInit);
 
       ImGui::AlignTextToFramePadding();
       ImGui::Text("%s",_("Damping"));
