@@ -115,6 +115,12 @@ class DivPlatformGP: public DivDispatch {
     void writeEffectProgram();
     int fxTime, fxDamp, fxReverb, fxChorusRate, fxChorusDepth, fxChorusLevel;
     int fxReverbType, fxChorusType; // GS effect macros: 0=Custom (sliders), 1..8 = preset (SC-55 lists)
+    // manual effect-register mode: when fxManual is set the words below go
+    // to the chip verbatim (they take precedence over presets and sliders)
+    bool fxManual;       // flag value (also set when the word lists are missing)
+    bool fxManualActive; // word lists were present and parsed -> words below are live
+    unsigned short fxWordA[12], fxWordB[12], fxWordC[12], fxWordL[12];
+    unsigned int fxWordLine[3];
     void advanceVolChain(int ch);
     void advanceCutChain(int ch);
     void stepEnvelopes();

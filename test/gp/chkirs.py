@@ -37,7 +37,7 @@ def cstr(s):
 def chunk(cid,body):
   return cid+struct.pack('<I',len(body))+body
 
-def build_fur(path, revType, chType, sendA=255, sendB=0, revLevel=180):
+def build_fur(path, revType, chType, sendA=255, sendB=0, revLevel=180, rawFlags=None):
   hdr=b'-Furnace module-'+struct.pack('<HHI',244,0,32)+b'\x00'*8
   inf2=b''
   for s in ('chkirs','test','Roland GP','','','','',''):
@@ -58,7 +58,7 @@ def build_fur(path, revType, chType, sendA=255, sendB=0, revLevel=180):
   for i in range(28): sng2+=cstr('')
   for i in range(28): sng2+=cstr('')
   for i in range(28): sng2+=struct.pack('<I',0)
-  flag=cstr('clockSel=0\nfxReverbType=%d\nfxChorusType=%d\nfxReverb=%d\n'%(revType,chType,revLevel))
+  flag=cstr(rawFlags if rawFlags is not None else 'clockSel=0\nfxReverbType=%d\nfxChorusType=%d\nfxReverb=%d\n'%(revType,chType,revLevel))
   def feat(tag,payload): return tag+struct.pack('<H',len(payload))+payload
   def chain(level,rate): return bytes([255,255,1,level,rate])
   gpfeat=bytes([4,255])+chain(255,0xba)+bytes([0])+chain(0,0x40)+ \

@@ -19,6 +19,7 @@
 
 #include "../engine/dispatch.h"
 #include "../engine/platform/gbaminmod.h"
+#include "../engine/platform/sound/gp/gp_presets.h"
 #include "gui.h"
 #include "misc/cpp/imgui_stdlib.h"
 #include <imgui.h>
@@ -3143,77 +3144,232 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
       {
         int fxReverbType=flags.getInt("fxReverbType",0);
         int fxChorusType=flags.getInt("fxChorusType",0);
+        bool fxManual=flags.getInt("fxManual",0);
         // GS macro lists of the SC-55 (40 01 30 / 40 01 38): there is no
-        // "Off" macro - turn the effect down with the level sliders instead.
-        static const char* revTypeNames[]={"Custom (sliders below)","Room 1","Room 2","Room 3","Hall 1","Hall 2","Plate","Delay","Panning Delay"};
-        static const char* chTypeNames[]={"Custom (sliders below)","Chorus 1","Chorus 2","Chorus 3","Chorus 4","Feedback Chorus","Flanger","Short Delay","SD Feedback"};
+        // "Off" macro - turn the effect down with the register gains instead.
+        static const char* revTypeNames[]={"Custom (registers below)","Room 1","Room 2","Room 3","Hall 1","Hall 2","Plate","Delay","Panning Delay"};
+        static const char* chTypeNames[]={"Custom (registers below)","Chorus 1","Chorus 2","Chorus 3","Chorus 4","Feedback Chorus","Flanger","Short Delay","SD Feedback"};
         ImGui::Text(_("Reverb type:"));
         if (ImGui::Combo("##GPfxReverbType",&fxReverbType,revTypeNames,9)) {
           altered=true;
           mustRender=true;
+          fxManual=false;
         } rightClickable
         ImGui::Text(_("Chorus type:"));
         if (ImGui::Combo("##GPfxChorusType",&fxChorusType,chTypeNames,9)) {
           altered=true;
           mustRender=true;
+          fxManual=false;
         } rightClickable
         if (ImGui::IsItemHovered()) {
-          ImGui::SetTooltip(_("Effect types captured from the real SC-55 (GS reverb/chorus macros).\nCustom = the manual sliders below."));
+          ImGui::SetTooltip(_("Effect types captured from the real SC-55 (GS reverb/chorus macros).\nCustom = the register editor below."));
+        }
+
+        // The exact words the chip gets, in the engine's precedence order:
+        // manual registers > captured preset > words computed from the
+        // legacy sliders (kept bit-exact so old modules sound identical).
+        unsigned short wa[12], wb[12], wc[12], wl[12];
+        unsigned int wn[3];
+        gpFxComputeWords(fxTime,fxDamp,fxReverb,fxChorusRate,fxChorusDepth,fxChorusLevel,wa,wb,wc,wl,wn);
+        int src=0; // 0 = legacy sliders, 1 = captured preset, 2 = manual
+        if (fxReverbType>0 || fxChorusType>0) {
+          const GpFxPreset* pre=gpFxPreset(fxReverbType>0?fxReverbType-1:0,fxChorusType>0?fxChorusType-1:0);
+          if (pre) {
+            for (int i=0; i<12; i++) {
+              wa[i]=pre->fxa[i];
+              wb[i]=pre->fxb[i];
+              wc[i]=pre->dac[i];
+              wl[i]=pre->lfo[i];
+            }
+            for (int i=0; i<3; i++) wn[i]=pre->line[i];
+            src=1;
+          }
+        }
+        if (fxManual) {
+          std::vector<int> ma=flags.getIntList("fxWordsA",{});
+          std::vector<int> mb=flags.getIntList("fxWordsB",{});
+          std::vector<int> mc=flags.getIntList("fxWordsC",{});
+          std::vector<int> ml=flags.getIntList("fxWordsL",{});
+          std::vector<int> mn=flags.getIntList("fxWordsLine",{});
+          if (ma.size()==12 && mb.size()==12 && mc.size()==12 && ml.size()==12 && mn.size()==3) {
+            for (int i=0; i<12; i++) {
+              wa[i]=(unsigned short)((ma[i]<0)?0:((ma[i]>0xffff)?0xffff:ma[i]));
+              wb[i]=(unsigned short)((mb[i]<0)?0:((mb[i]>0xffff)?0xffff:mb[i]));
+              wc[i]=(unsigned short)((mc[i]<0)?0:((mc[i]>0xffff)?0xffff:mc[i]));
+              wl[i]=(unsigned short)((ml[i]<0)?0:((ml[i]>0xffff)?0xffff:ml[i]));
+            }
+            for (int i=0; i<3; i++) wn[i]=(unsigned int)((mn[i]<0)?0:((mn[i]>0xfffff)?0xfffff:mn[i]));
+            src=2;
+          }
+        }
+
+        if (src==0) {
+          ImGui::TextColored(ImVec4(1.0f,1.0f,0.5f,1.0f),_("Registers: computed from legacy sliders"));
+        } else if (src==1) {
+          ImGui::TextColored(ImVec4(1.0f,1.0f,0.5f,1.0f),_("Registers: captured SC-55 preset (edit any word to override it)"));
+        } else {
+          ImGui::TextColored(ImVec4(1.0f,1.0f,0.5f,1.0f),_("Registers: manual"));
+        }
+
+        static const char* wnameA[12]={"A0","A1","A2","A3","A4","A5","A6","A7","A8","A9","A10","A11"};
+        static const char* wnameB[12]={"B0","B1","B2","B3","B4","B5","B6","B7","B8","B9","B10","B11"};
+        static const char* wnameC[12]={"C0","C1","C2","C3","C4","C5","C6","C7","C8","C9","C10","C11"};
+        static const char* wnameL[12]={"L0","L1","L2","L3","L4","L5","L6","L7","L8","L9","L10","L11"};
+        static const char* tipA[12]={
+          "diffuser 1 output line (write base, ERAM address)",
+          "diffuser 1 line (read base) / v3_2 write base",
+          "diffuser 2 line (read base) / v3_3 write base",
+          "diffuser 3 line (read base) / v3_4 write base",
+          "comb 8 output line (write base)",
+          "comb 8 state line (read/write, looped)",
+          "reverb out L: tap 1 ERAM address",
+          "reverb out R: tap 1 ERAM address",
+          "comb-delay 10 state line (read/write)",
+          "comb-delay 10 input line (read base)",
+          "reverb out L: tap 2 ERAM address",
+          "reverb out R: tap 2 ERAM address"};
+        static const char* tipB[12]={
+          "damping A input line (write base; comb 9 output)",
+          "comb 9 state line (read/write)",
+          "reverb out L: tap 3 ERAM address",
+          "reverb out R: tap 3 ERAM address",
+          "comb-delay 11 state line (read/write)",
+          "comb-delay 11 output line (read/write)",
+          "reverb out L: tap 4 ERAM address",
+          "reverb out R: tap 4 ERAM address",
+          "damping B input line (read base)",
+          "chorus input line (write base; filtered send B)",
+          "chorus tap 1 read address (LFO-driven, rewritten every iteration)",
+          "chorus tap 2 read address (LFO-driven, rewritten every iteration)"};
+        static const char* tipC[12]={
+          "effects envelope control ([7:0] rate/shape, [15:8] target)",
+          "reverb input filter ([15:8] pole, [7:0] input)",
+          "reverb out L ([15:8] mix gain, [7:0] send-return gain)",
+          "reverb out R ([15:8] mix gain, [7:0] send-return gain)",
+          "diffuser gains ([15:8] input gain, [7:0] allpass gain;\nbits 4-5 enable the feedforward path)",
+          "allpass stage 4 gain (same bit layout as C4)",
+          "comb ([15:8] feedback, [7:0] spread/low)",
+          "damping A ([15:8] leak pole, [7:0] gain)",
+          "damping B ([15:8] leak pole, [7:0] gain)",
+          "effects envelope level / reverb branch gain ([15:8])",
+          "DAC noise-shaper LFSR word",
+          "(unused by the effects section)"};
+        static const char* tipL[12]={
+          "LFO pseudo-voice pitch (sub-phase increment = LFO rate;\npitch source channel = L7 & 31, normally 31 = itself)",
+          "chorus input filter ([15:8] pole, [7:0] input)",
+          "chorus tap 1 output A ([15:8] mix gain, [7:0] send return)",
+          "chorus tap 1 output B ([15:8] mix gain, [7:0] send return)",
+          "chorus tap 2 output A ([15:8] mix gain, [7:0] send return)",
+          "chorus tap 2 output B ([15:8] mix gain, [7:0] send return)",
+          "LFO pseudo-voice control word (b1 output tap, [14:8] filter damping)",
+          "LFO address control ([4:0] pitch source channel, b5 key on -\nmust be set for the LFO to run, b6 alt loop, b7 reverse)",
+          "LFO phase ([13:0] sub-phase, b15 loop direction;\nalso seeds the tv counter on the first iteration)",
+          "derived: chorus tap 1 crossfade gain (rewritten every iteration)",
+          "derived: chorus tap 2 crossfade gain (rewritten every iteration)",
+          "LFO pseudo-voice filter coefficient"};
+
+        bool edited=false;
+        const int wstep=1;
+        const int wstepf=0x100;
+        auto wordGrid=[&](const char* grp, const char* const* names, const char* const* tips, unsigned short* words)->bool {
+          bool changed=false;
+          for (int i=0; i<12; i++) {
+            if ((i&3)!=0) ImGui::SameLine();
+            ImGui::PushID(grp);
+            ImGui::PushID(i);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(names[i]);
+            ImGui::SameLine();
+            unsigned short v=words[i];
+            ImGui::SetNextItemWidth(72.0f*dpiScale);
+            if (ImGui::InputScalar("##GPfxWord",ImGuiDataType_U16,&v,&wstep,&wstepf,"%04X")) {
+              words[i]=v;
+              changed=true;
+            } rightClickable
+            if (ImGui::IsItemHovered()) {
+              ImGui::SetTooltip("%s",tips[i]);
+            }
+            ImGui::PopID();
+            ImGui::PopID();
+          }
+          return changed;
+        };
+
+        ImGui::TextUnformatted(_("Reverb lines A (ERAM addresses):"));
+        if (wordGrid("A",wnameA,tipA,wa)) edited=true;
+        ImGui::TextUnformatted(_("Reverb lines B + chorus input (ERAM addresses):"));
+        if (wordGrid("B",wnameB,tipB,wb)) edited=true;
+        ImGui::TextUnformatted(_("Coefficients:"));
+        if (wordGrid("C",wnameC,tipC,wc)) edited=true;
+        ImGui::TextUnformatted(_("Chorus / LFO:"));
+        if (wordGrid("L",wnameL,tipL,wl)) edited=true;
+
+        ImGui::TextUnformatted(_("Chorus line (20-bit ERAM pointers):"));
+        {
+          static const char* lname[3]={"END","LOOP","CUR"};
+          static const char* ltip[3]={
+            "sweep high end (20-bit ERAM address)",
+            "sweep low end / loop point (20-bit ERAM address)",
+            "current sweep position (20-bit ERAM address)"};
+          for (int i=0; i<3; i++) {
+            if (i!=0) ImGui::SameLine();
+            ImGui::PushID("LINE");
+            ImGui::PushID(i);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(lname[i]);
+            ImGui::SameLine();
+            unsigned int v=wn[i];
+            ImGui::SetNextItemWidth(96.0f*dpiScale);
+            if (ImGui::InputScalar("##GPfxLineWord",ImGuiDataType_U32,&v,&wstep,&wstepf,"%05X")) {
+              if (v>0xfffff) v=0xfffff;
+              wn[i]=v;
+              edited=true;
+            } rightClickable
+            if (ImGui::IsItemHovered()) {
+              ImGui::SetTooltip("%s",ltip[i]);
+            }
+            ImGui::PopID();
+            ImGui::PopID();
+          }
+        }
+
+        if (edited) {
+          // touching any word switches to Custom + manual registers: the
+          // edit wins over the preset/sliders that filled the grid
+          fxManual=true;
+          fxReverbType=0;
+          fxChorusType=0;
+          altered=true;
+          mustRender=true;
         }
         if (altered) {
           e->lockSave([&]() {
             flags.set("fxReverbType",fxReverbType);
             flags.set("fxChorusType",fxChorusType);
+            flags.set("fxManual",(int)fxManual);
+            std::vector<int> ma, mb, mc, ml, mn;
+            for (int i=0; i<12; i++) {
+              ma.push_back(wa[i]);
+              mb.push_back(wb[i]);
+              mc.push_back(wc[i]);
+              ml.push_back(wl[i]);
+            }
+            for (int i=0; i<3; i++) mn.push_back((int)wn[i]);
+            flags.set("fxWordsA",ma);
+            flags.set("fxWordsB",mb);
+            flags.set("fxWordsC",mc);
+            flags.set("fxWordsL",ml);
+            flags.set("fxWordsLine",mn);
           });
         }
       }
-      ImGui::Text(_("Reverb time:"));
-      if (CWSliderInt("##GPfxTime",&fxTime,0,255)) {
-        if (fxTime<0) fxTime=0;
-        if (fxTime>255) fxTime=255;
-        altered=true;
-        mustRender=true;
-      } rightClickable
-      ImGui::Text(_("Reverb damping:"));
-      if (CWSliderInt("##GPfxDamp",&fxDamp,0,127)) {
-        if (fxDamp<0) fxDamp=0;
-        if (fxDamp>127) fxDamp=127;
-        altered=true;
-        mustRender=true;
-      } rightClickable
-      ImGui::Text(_("Reverb level:"));
-      if (CWSliderInt("##GPfxReverb",&fxReverb,0,255)) {
-        if (fxReverb<0) fxReverb=0;
-        if (fxReverb>255) fxReverb=255;
-        altered=true;
-        mustRender=true;
-      } rightClickable
-      ImGui::Text(_("Chorus rate:"));
-      if (CWSliderInt("##GPfxChorusRate",&fxChorusRate,0,4095)) {
-        if (fxChorusRate<0) fxChorusRate=0;
-        if (fxChorusRate>4095) fxChorusRate=4095;
-        altered=true;
-        mustRender=true;
-      } rightClickable
-      ImGui::Text(_("Chorus depth:"));
-      if (CWSliderInt("##GPfxChorusDepth",&fxChorusDepth,0,255)) {
-        if (fxChorusDepth<0) fxChorusDepth=0;
-        if (fxChorusDepth>255) fxChorusDepth=255;
-        altered=true;
-        mustRender=true;
-      } rightClickable
-      ImGui::Text(_("Chorus level:"));
-      if (CWSliderInt("##GPfxChorusLevel",&fxChorusLevel,0,255)) {
-        if (fxChorusLevel<0) fxChorusLevel=0;
-        if (fxChorusLevel>255) fxChorusLevel=255;
-        altered=true;
-        mustRender=true;
-      } rightClickable
       ImGui::Unindent();
 
       if (altered) {
         e->lockSave([&]() {
           flags.set("clockSel",clockSel);
+          // legacy slider values stay in the module untouched (they feed the
+          // computed-register fallback for modules without fxManual words)
           flags.set("fxTime",fxTime);
           flags.set("fxDamp",fxDamp);
           flags.set("fxReverb",fxReverb);

@@ -369,6 +369,19 @@ void DivPlatformGP::writeSends(int ch) {
 // so the comb feedback maps to 16..48, the damping pole to 0..24 and the
 // effects-envelope mix gain is fixed at 0.5 (target 64).
 void DivPlatformGP::writeEffectProgram() {
+  // Manual effect-register mode (chip config): the words below are written
+  // to the chip verbatim, taking precedence over presets and sliders. This
+  // exposes every coefficient of the effects microprogram directly.
+  if (fxManualActive) {
+    for (int i=0; i<12; i++) writeRam2(28,i,fxWordA[i]);
+    for (int i=0; i<12; i++) writeRam2(29,i,fxWordB[i]);
+    for (int i=0; i<12; i++) writeRam2(30,i,fxWordC[i]);
+    for (int i=0; i<12; i++) writeRam2(31,i,fxWordL[i]);
+    writeRam1(31,GP_R1_END,fxWordLine[0]&0xfffff);
+    writeRam1(31,GP_R1_LOOP,fxWordLine[1]&0xfffff);
+    writeRam1(31,GP_R1_CUR,fxWordLine[2]&0xfffff);
+    return;
+  }
   // GS effect-type presets captured from real SC-55 ROMs (gp_presets.h).
   // Either both types are set (preset program) or both are Custom (the
   // chip-config sliders below compute the program).
@@ -390,70 +403,19 @@ void DivPlatformGP::writeEffectProgram() {
       return;
     }
   }
-  const int time=CLAMP(fxTime,0,255);
-  const int damp=CLAMP(fxDamp,0,127);
-  const int rev=CLAMP(fxReverb,0,255);
-  const int cRate=CLAMP(fxChorusRate,0,65535);
-  const int cDepth=CLAMP(fxChorusDepth,0,255)*5; // words (0..1275 = 0..38ms)
-  const int cLevel=CLAMP(fxChorusLevel,0,255);
-
-  // ERAM delay layout (FxA=28): diffuser returns, comb8 lines and taps
-  writeRam2(28,0,0);      // v3_1 (diffuser 1 return)
-  writeRam2(28,1,512);    // v3_2   d1=512 (15.5ms)
-  writeRam2(28,2,896);    // v3_3   d2=384 (11.6ms)
-  writeRam2(28,3,1216);   // v3_4   d3=320 (9.7ms)
-  writeRam2(28,4,1472);   // comb8 out   d4=256 (7.7ms)
-  writeRam2(28,5,3100);   // comb8 state loop=1628 (49ms)
-  writeRam2(28,8,7000);   // cd10 state  input from comb9 state +1400
-  writeRam2(28,9,8620);   // cd10 out    loop=1620 (49ms)
-  writeRam2(28,6,3450);   // comb8 state tap +350
-  writeRam2(28,7,3700);   // comb8 state tap +600
-  writeRam2(28,10,2400);  // comb8 out tap +928
-  writeRam2(28,11,2700);  // comb8 out tap +1228
-  // ERAM delay layout (FxB=29): comb9 lines, cd11 lines, chorus input
-  writeRam2(29,0,4000);   // comb9 out   (dampA reads state8 +900)
-  writeRam2(29,1,5600);   // comb9 state loop=1600 (48ms)
-  writeRam2(29,4,9600);   // cd11 state  input from cd10 out +980
-  writeRam2(29,5,11240);  // cd11 out    loop=1640 (50ms)
-  writeRam2(29,9,12000);  // chorus input line (bus 1)
-  writeRam2(29,2,5250);   // comb9 out tap +1250
-  writeRam2(29,3,5450);   // comb9 out tap +1450
-  writeRam2(29,6,6400);   // comb9 state tap +800
-  writeRam2(29,7,6700);   // comb9 state tap +1100
-  writeRam2(29,8,7500);   // damping B input (cd10 state +500)
-
-  // coefficients (Dac=30)
-  const int fb=16+(time*32)/255;        // comb feedback hi: 16..48
-  const int f0=(damp*24)/127;           // damping pole 0..24
-  const int fi=32+(damp*20)/127;        // input filter pole 32..52
-  writeRam2(30,0,(64<<8)|0xBA);         // effects env: snap to 64 (mix 0.5)
-  writeRam2(30,1,(fi<<8)|(64-fi));      // reverb input filter (DC gain 1)
-  const int rv=(rev*127)/255;
-  writeRam2(30,2,(rv<<8));              // reverb out L gain + send return
-  writeRam2(30,3,(rv<<8));              // reverb out R
-  writeRam2(30,4,(64<<8)|48);           // diffuser input gain + allpass g
-  writeRam2(30,5,48);                   // allpass 4 g (bits 4-5 = fb gate)
-  writeRam2(30,6,(fb<<8)|2);            // comb: feedback hi, spread lo
-  writeRam2(30,7,(f0<<8)|1);            // damping A (hi: leak, lo: gain)
-  writeRam2(30,8,(f0<<8)|1);            // damping B
-  writeRam2(30,9,64<<7);                // effects env level (mix gain 0.5)
-
-  // chorus (Lfo=31): walk around a 36ms centre delay
-  writeRam2(31,0,cRate);                // LFO rate (steps/s = rate*fs/16384)
-  writeRam2(31,1,(48<<8)|16);           // chorus input filter
-  const int cv=(cLevel*127)/255;
-  writeRam2(31,2,(cv<<8));              // chorus out L
-  writeRam2(31,3,(cv<<8));
-  writeRam2(31,4,(cv<<8));
-  writeRam2(31,5,(cv<<8));              // chorus out R
-  writeRam2(31,7,31|0x20|0x40);         // rate source = itself, okey, ping-pong
-  writeRam2(31,8,0);                    // Phase
-  writeRam2(31,9,0);
-  writeRam2(31,10,0);
-  const int centre=12000+1200;
-  writeRam1(31,GP_R1_LOOP,centre-cDepth); // walk low end
-  writeRam1(31,GP_R1_END,centre+cDepth);  // walk high end
-  writeRam1(31,GP_R1_CUR,centre);         // start in the middle
+  // Legacy "Custom" mode: compute the program from the chip-config sliders.
+  // gpFxComputeWords() keeps the exact original formulas, so modules saved
+  // before the register editor sound identical.
+  unsigned short wa[12], wb[12], wc[12], wl[12];
+  unsigned int wl3[3];
+  gpFxComputeWords(fxTime,fxDamp,fxReverb,fxChorusRate,fxChorusDepth,fxChorusLevel,wa,wb,wc,wl,wl3);
+  for (int i=0; i<12; i++) writeRam2(28,i,wa[i]);
+  for (int i=0; i<12; i++) writeRam2(29,i,wb[i]);
+  for (int i=0; i<12; i++) writeRam2(30,i,wc[i]);
+  for (int i=0; i<12; i++) writeRam2(31,i,wl[i]);
+  writeRam1(31,GP_R1_END,wl3[0]);
+  writeRam1(31,GP_R1_LOOP,wl3[1]);
+  writeRam1(31,GP_R1_CUR,wl3[2]);
 }
 
 void DivPlatformGP::acquire(short** buf, size_t len) {
@@ -1081,6 +1043,26 @@ void DivPlatformGP::setFlags(const DivConfig& flags) {
   fxChorusLevel=flags.getInt("fxChorusLevel",160);
   fxReverbType=flags.getInt("fxReverbType",0);
   fxChorusType=flags.getInt("fxChorusType",0);
+  fxManual=flags.getInt("fxManual",0);
+  fxManualActive=false;
+  gpFxComputeWords(fxTime,fxDamp,fxReverb,fxChorusRate,fxChorusDepth,fxChorusLevel,fxWordA,fxWordB,fxWordC,fxWordL,fxWordLine);
+  if (fxManual) {
+    std::vector<int> wa=flags.getIntList("fxWordsA",{});
+    std::vector<int> wb=flags.getIntList("fxWordsB",{});
+    std::vector<int> wc=flags.getIntList("fxWordsC",{});
+    std::vector<int> wl=flags.getIntList("fxWordsL",{});
+    std::vector<int> wn=flags.getIntList("fxWordsLine",{});
+    if (wa.size()==12 && wb.size()==12 && wc.size()==12 && wl.size()==12 && wn.size()==3) {
+      for (int i=0; i<12; i++) {
+        fxWordA[i]=(unsigned short)CLAMP(wa[i],0,0xffff);
+        fxWordB[i]=(unsigned short)CLAMP(wb[i],0,0xffff);
+        fxWordC[i]=(unsigned short)CLAMP(wc[i],0,0xffff);
+        fxWordL[i]=(unsigned short)CLAMP(wl[i],0,0xffff);
+      }
+      for (int i=0; i<3; i++) fxWordLine[i]=(unsigned int)CLAMP(wn[i],0,0xfffff);
+      fxManualActive=true;
+    }
+  }
   writeEffectProgram();
 
   rate=(int)(gp.dacRate()+0.5);
