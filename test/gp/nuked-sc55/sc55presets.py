@@ -10,10 +10,10 @@ Also prints a word-diff analysis (which registers the reverb/chorus
 macro changes touch) to stderr.
 
 Preset word mapping mirrors DivPlatformGP::writeEffectProgram():
-  fxa[i]  = Ram2[28][i] (i 0..11)   - ERAM layout A
-  fxb[i]  = Ram2[29][i] (i 0..9)    - ERAM layout B
-  dac[i]  = Ram2[30][i] (i 0..9)    - effect coefficients
-  lfo[i]  = Ram2[31][i] (i 0..10)   - chorus
+  fxa[i]  = Ram2[28][i] (i 0..15)   - ERAM layout A
+  fxb[i]  = Ram2[29][i] (i 0..15)   - ERAM layout B
+  dac[i]  = Ram2[30][i] (i 0..15)   - effect coefficients
+  lfo[i]  = Ram2[31][i] (i 0..15)   - chorus
   line[]  = Ram1[31][0],[2],[4]     - chorus line END/LOOP/CUR (24-bit)
 """
 import sys
@@ -36,10 +36,10 @@ def word(snap, reg, idx, default=0):
     return snap.get((reg, idx), default)
 
 def emit(snap):
-    fxa = [word(snap, 'r2_28', i) for i in range(12)]
-    fxb = [word(snap, 'r2_29', i) for i in range(10)]
-    dac = [word(snap, 'r2_30', i) for i in range(10)]
-    lfo = [word(snap, 'r2_31', i) for i in range(11)]
+    fxa = [word(snap, 'r2_28', i) for i in range(16)]
+    fxb = [word(snap, 'r2_29', i) for i in range(16)]
+    dac = [word(snap, 'r2_30', i) for i in range(16)]
+    lfo = [word(snap, 'r2_31', i) for i in range(16)]
     line = [word(snap, 'r1_31', 0), word(snap, 'r1_31', 2), word(snap, 'r1_31', 4)]
     return fxa, fxb, dac, lfo, line
 

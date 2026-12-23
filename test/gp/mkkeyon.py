@@ -116,6 +116,12 @@ def main():
       # sends register after the macro tick and made step 1 a no-op)
       gpChunk=gpFeature(255,volInit=16,volLevel=16)+maExtra(macN(15,[64]))
       insType=68 # DIV_INS_GP
+    elif mode=='preset':
+      # quiet voices + sends + chip config selects real captured effect
+      # types (GS reverb macro 4 = Plate, chorus macro 1 = Chorus 1) -
+      # the FLAG chunk gets patched in place so the file layout is kept
+      gpChunk=gpFeature(255,volInit=16,volLevel=16,sendA=64,sendB=64)
+      insType=68 # DIV_INS_GP
     elif mode=='phase':
       # Phase Reset macro [0,1] looping: every other tick restarts the
       # sample - the render must stutter (differ from quiet)
@@ -142,6 +148,19 @@ def main():
       raise ValueError('instrument pointer list mismatch: %r'%old)
     for i,off in enumerate(newOffsets):
       struct.pack_into('<I',data,pidx+5+i*4,off)
+
+  if mode=='preset':
+    # patch the FLAG chunk in place (same byte length so the absolute
+    # instrument offsets in the INF2 tail stay valid)
+    fpos=data.find(b'FLAG')
+    assert fpos>0
+    fsize=struct.unpack_from('<I',data,fpos+4)[0]
+    text=b'bypassLimits=false\nclockSel=1\nfxReverbType=4\nfxChorusType=1\n'
+    pad=fsize-1-len(text)  # payload is NUL-terminated, keep the same size
+    assert pad>6, pad
+    text+=b'pad='+b'x'*(pad-5)+b'\n'
+    assert len(text)==fsize-1
+    data[fpos+8:fpos+8+fsize]=text+b'\x00'
 
   out=os.path.join(OUT,{'smoke':'smoke.fur','pan':'panLR.fur','quiet':'quiet.fur'}.get(mode,f'keyon{mode}.fur'))
   open(out,'wb').write(data)

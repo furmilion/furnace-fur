@@ -75,6 +75,28 @@ struct Preset {
   uint32_t r1[8];
 };
 
+/* Physical mask-ROM dumps are address/data-line scrambled (upstream runs
+ * unscramble() on them). Logical dumps keep the "ROLAND" signature readable
+ * at offset 0 - those must be loaded as-is. */
+static bool wave_rom_is_logical(const uint8_t *buf, size_t n) {
+  if (n < 32) return false;
+  return memcmp(buf, "ROLAND", 6) == 0;
+}
+
+static void load_wave(const char *what, FILE *f, uint8_t *dst, int len) {
+  if (fread(tempbuf, 1, (size_t)len, f) != (size_t)len) {
+    fprintf(stderr, "failed to read %s\n", what);
+    exit(1);
+  }
+  if (wave_rom_is_logical(tempbuf, (size_t)len)) {
+    memcpy(dst, tempbuf, (size_t)len);
+    fprintf(stderr, "%s: logical dump, unscramble skipped\n", what);
+  } else {
+    unscramble(tempbuf, dst, len);
+    fprintf(stderr, "%s: physical dump, descrambled\n", what);
+  }
+}
+
 static void run_ms(uint64_t ms) {
   uint64_t n = ms * kInstrPerMs;
   for (uint64_t i = 0; i < n; i++) {
@@ -236,26 +258,19 @@ int main(int argc, char **argv) {
   }
 
   if (mcu_mk1) {
-    if (fread(tempbuf, 1, 0x100000, rf[2]) != 0x100000) { fprintf(stderr, "waverom1\n"); return 1; }
-    unscramble(tempbuf, waverom1, 0x100000);
-    if (fread(tempbuf, 1, 0x100000, rf[3]) != 0x100000) { fprintf(stderr, "waverom2\n"); return 1; }
-    unscramble(tempbuf, waverom2, 0x100000);
-    if (fread(tempbuf, 1, 0x100000, rf[4]) != 0x100000) { fprintf(stderr, "waverom3\n"); return 1; }
-    unscramble(tempbuf, waverom3, 0x100000);
+    load_wave("waverom1", rf[2], waverom1, 0x100000);
+    load_wave("waverom2", rf[3], waverom2, 0x100000);
+    load_wave("waverom3", rf[4], waverom3, 0x100000);
   } else if (mcu_jv880) {
-    if (fread(tempbuf, 1, 0x200000, rf[2]) != 0x200000) { fprintf(stderr, "waverom1\n"); return 1; }
-    unscramble(tempbuf, waverom1, 0x200000);
-    if (fread(tempbuf, 1, 0x200000, rf[3]) != 0x200000) { fprintf(stderr, "waverom2\n"); return 1; }
-    unscramble(tempbuf, waverom2, 0x200000);
-    if (rf[4] && fread(tempbuf, 1, 0x800000, rf[4])) unscramble(tempbuf, waverom_exp, 0x800000);
-    if (rf[5] && fread(tempbuf, 1, 0x200000, rf[5])) unscramble(tempbuf, waverom_card, 0x200000);
+    load_wave("waverom1", rf[2], waverom1, 0x200000);
+    load_wave("waverom2", rf[3], waverom2, 0x200000);
+    if (rf[4]) load_wave("waverom_exp", rf[4], waverom_exp, 0x800000);
+    else printf("WaveRom EXP not found, skipping it.\n");
+    if (rf[5]) load_wave("waverom_card", rf[5], waverom_card, 0x200000);
+    else printf("WaveRom PCM not found, skipping it.\n");
   } else {
-    if (fread(tempbuf, 1, 0x200000, rf[2]) != 0x200000) { fprintf(stderr, "waverom1\n"); return 1; }
-    unscramble(tempbuf, waverom1, 0x200000);
-    if (rf[3]) {
-      if (fread(tempbuf, 1, 0x100000, rf[3]) != 0x100000) { fprintf(stderr, "waverom2\n"); return 1; }
-      unscramble(tempbuf, mcu_scb55 ? waverom3 : waverom2, 0x100000);
-    }
+    load_wave("waverom1", rf[2], waverom1, 0x200000);
+    if (rf[3]) load_wave("waverom2/3", rf[3], mcu_scb55 ? waverom3 : waverom2, 0x100000);
     if (rf[4] && fread(sm_rom, 1, ROMSM_SIZE, rf[4]) != ROMSM_SIZE) { fprintf(stderr, "sm_rom\n"); return 1; }
   }
   for (int i = 0; i < ROM_SET_N_FILES; i++) if (rf[i]) fclose(rf[i]);

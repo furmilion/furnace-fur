@@ -375,10 +375,15 @@ void DivPlatformGP::writeEffectProgram() {
   if (fxReverbType>0 || fxChorusType>0) {
     const GpFxPreset* pre=gpFxPreset(fxReverbType>0?fxReverbType-1:0,fxChorusType>0?fxChorusType-1:0);
     if (pre) {
+      // Only words 0..11 exist in the RAM2 address window (0x10..0x1F and
+      // 0x30..0x37). "Words" 12..15 alias the chip's config/select registers
+      // (0x3C/0x3D/0x3E) - writing them reconfigures the chip (and word 14
+      // zeroes config_reg_3c/3d, killing the output), which is why the
+      // captured firmware dumps keep them at 0.
       for (int i=0; i<12; i++) writeRam2(28,i,pre->fxa[i]);
-      for (int i=0; i<10; i++) writeRam2(29,i,pre->fxb[i]);
-      for (int i=0; i<10; i++) writeRam2(30,i,pre->dac[i]);
-      for (int i=0; i<11; i++) writeRam2(31,i,pre->lfo[i]);
+      for (int i=0; i<12; i++) writeRam2(29,i,pre->fxb[i]);
+      for (int i=0; i<12; i++) writeRam2(30,i,pre->dac[i]);
+      for (int i=0; i<12; i++) writeRam2(31,i,pre->lfo[i]);
       writeRam1(31,GP_R1_END,pre->line[0]);
       writeRam1(31,GP_R1_LOOP,pre->line[1]);
       writeRam1(31,GP_R1_CUR,pre->line[2]);

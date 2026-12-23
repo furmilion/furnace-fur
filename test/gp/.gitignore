@@ -15,3 +15,4 @@ quiet.fur
 sc55mon
 nuked-sc55/build/
 __pycache__/
+!nuked-sc55/dumps/*.csv

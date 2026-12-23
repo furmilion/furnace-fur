@@ -13,10 +13,10 @@
 #include <stdint.h>
 
 struct GpFxPreset {
-  uint16_t fxa[12]; // Ram2[28] ERAM layout A
-  uint16_t fxb[10]; // Ram2[29] ERAM layout B
-  uint16_t dac[10]; // Ram2[30] effect coefficients
-  uint16_t lfo[11]; // Ram2[31] chorus
+  uint16_t fxa[16]; // Ram2[28] ERAM layout A
+  uint16_t fxb[16]; // Ram2[29] ERAM layout B
+  uint16_t dac[16]; // Ram2[30] effect coefficients
+  uint16_t lfo[16]; // Ram2[31] chorus
   uint32_t line[3]; // Ram1[31] chorus line END/LOOP/CUR (24-bit)
 };
 
