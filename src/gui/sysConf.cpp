@@ -3285,7 +3285,7 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
           if (ImGui::BeginTable(grp,8,ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoSavedSettings)) {
             for (int c=0; c<4; c++) {
               ImGui::TableSetupColumn("##GPfxLabel",ImGuiTableColumnFlags_WidthFixed,labelW);
-              ImGui::TableSetupColumn("##GPfxValue",ImGuiTableColumnFlags_WidthFixed,72.0f*dpiScale);
+              ImGui::TableSetupColumn("##GPfxValue",ImGuiTableColumnFlags_WidthFixed,108.0f*dpiScale);
             }
             for (int i=0; i<12; i++) {
               if ((i&3)==0) ImGui::TableNextRow();
@@ -3337,7 +3337,7 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
           if (ImGui::BeginTable("GPfxLineTable",6,ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoSavedSettings)) {
             for (int c=0; c<3; c++) {
               ImGui::TableSetupColumn("##GPfxLineLabel",ImGuiTableColumnFlags_WidthFixed,labelW);
-              ImGui::TableSetupColumn("##GPfxLineValue",ImGuiTableColumnFlags_WidthFixed,96.0f*dpiScale);
+              ImGui::TableSetupColumn("##GPfxLineValue",ImGuiTableColumnFlags_WidthFixed,108.0f*dpiScale);
             }
             ImGui::TableNextRow();
             for (int i=0; i<3; i++) {

@@ -122,5 +122,10 @@ void initSystemPresetsSample(std::vector<FurnaceGUISysCategory>& sysCategories) 
       CH(DIV_SYSTEM_MULTIPCM, 1.0f, 0, "")
     }
   );
+  ENTRY(
+    "Roland GP", {
+      CH(DIV_SYSTEM_GP, 1.0f, 0, "")
+    }
+  );
   CATEGORY_END;
 }
