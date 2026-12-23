@@ -3143,8 +3143,10 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
       {
         int fxReverbType=flags.getInt("fxReverbType",0);
         int fxChorusType=flags.getInt("fxChorusType",0);
-        static const char* revTypeNames[]={"Custom (sliders below)","Room 1","Room 2","Hall 1","Hall 2","Plate","Delay","Pan Delay","Off"};
-        static const char* chTypeNames[]={"Custom (sliders below)","Chorus 1","Chorus 2","Chorus 3","Chorus 4","Flanger","Short Delay","SD Feedback","Off"};
+        // GS macro lists of the SC-55 (40 01 30 / 40 01 38): there is no
+        // "Off" macro - turn the effect down with the level sliders instead.
+        static const char* revTypeNames[]={"Custom (sliders below)","Room 1","Room 2","Room 3","Hall 1","Hall 2","Plate","Delay","Panning Delay"};
+        static const char* chTypeNames[]={"Custom (sliders below)","Chorus 1","Chorus 2","Chorus 3","Chorus 4","Feedback Chorus","Flanger","Short Delay","SD Feedback"};
         ImGui::Text(_("Reverb type:"));
         if (ImGui::Combo("##GPfxReverbType",&fxReverbType,revTypeNames,9)) {
           altered=true;

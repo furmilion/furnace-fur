@@ -19,8 +19,18 @@ Preset word mapping mirrors DivPlatformGP::writeEffectProgram():
 import sys
 import csv
 
-REV_NAMES = ["Room 1", "Room 2", "Hall 1", "Hall 2", "Plate", "Delay", "Pan Delay", "Off"]
-CH_NAMES = ["Chorus 1", "Chorus 2", "Chorus 3", "Chorus 4", "Flanger", "Short Delay", "SD Feedback", "Off"]
+# The GS macro lists of the SC-55 (owner's manual, GS implementation chart):
+# reverb 40 01 30: 00=Room 1, 01=Room 2, 02=Room 3, 03=Hall 1, 04=Hall 2,
+#                  05=Plate, 06=Delay, 07=Panning Delay
+# chorus 40 01 38: 00=Chorus 1, 01=Chorus 2, 02=Chorus 3, 03=Chorus 4,
+#                  04=Feedback Chorus, 05=Flanger, 06=Short Delay,
+#                  07=Short Delay (FB)
+# There is no "Off" macro - the SC-55 turns the effects down with the
+# Reverb/Chorus Level parameters (40 01 33 / 40 01 39), not with a macro.
+REV_NAMES = ["Room 1", "Room 2", "Room 3", "Hall 1", "Hall 2", "Plate",
+             "Delay", "Panning Delay"]
+CH_NAMES = ["Chorus 1", "Chorus 2", "Chorus 3", "Chorus 4",
+            "Feedback Chorus", "Flanger", "Short Delay", "SD Feedback"]
 
 def parse(path):
     snaps = {}
