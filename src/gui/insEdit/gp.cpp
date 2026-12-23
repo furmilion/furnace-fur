@@ -176,15 +176,18 @@ static void gpFormatMs(char* buf, size_t bufSize, float ms) {
 }
 
 // approximate TVF cutoff for a filter level: natural frequency of the chip's
-// state-variable filter, fc = fs*asin(g/2)/pi with g = level/128 and
+// state-variable filter. The SVF coefficient is f = coarse/128 + fine/8192
+// with coarse = level>>1 and fine = (level&1)*64, which combines to
+// f = ((level+1)>>1)/128. For the Chamberlin SVF the natural frequency is
+// fc = fs*asin(f/2)/pi, so fc = fs*asin(((level+1)>>1)/256)/pi with
 // fs = 24MHz/725 = 33103.45 Hz. Measured against the shipped filter math in
-// test/gp/filter_freq.cpp (impulse ring matches within 0.2% up to level
-// ~200; above that the discrete integrators run near Nyquist and the value
-// is nominal). The resonance peak sits here at Damping 0 and drifts a little
-// as damping grows.
+// test/gp/filter_freq.cpp (impulse ring matches the formula across the whole
+// cutoff range). Note odd and even levels pair up (1,2 -> same cutoff) because
+// the fine coefficient only carries level's bit 0. The resonance peak sits
+// here at Damping 0 and drifts a little as damping grows.
 static double gpCutHz(unsigned char level) {
   static const double fs=33103.44827586207; // 24e6/725
-  double g=level/256.0; // g/2 of the SVF coefficient
+  double g=((level+1)>>1)/256.0; // f/2 of the SVF coefficient
   if (g>1.0) g=1.0;
   return fs*asin(g)/3.14159265358979323846;
 }
@@ -773,9 +776,9 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
         if (gp.cutDamp==0) {
           ImGui::TextDisabled("%s","self-osc");
         } else {
-          ImGui::TextDisabled("Q %.2f",64.0f/(float)gp.cutDamp);
+          ImGui::TextDisabled("Q %.2f",128.0f/(float)gp.cutDamp);
         }
-        ImGui::SetItemTooltip("%s",_("TVF damping feedback (1/Q):\n0 = none - the filter self-oscillates at the cutoff frequency\n32 = Q 2 (strong resonance), 64 = Q 1, 77 = light\n127 = Q 0.5 (heavy damping); high cutoff + high damping is unstable"));
+        ImGui::SetItemTooltip("%s",_("TVF damping feedback (1/Q):\n0 = none - the filter self-oscillates at the cutoff frequency\n32 = Q 4 (strong resonance), 64 = Q 2, 127 = Q 1 (heavy damping)\nall cutoff x damping settings are stable"));
 
         P(ImGui::Checkbox(_("Highpass tap (v3)"),&gp.cutHighpass))
         ImGui::SetItemTooltip("%s",_("off = lowpass output\non = highpass output"));

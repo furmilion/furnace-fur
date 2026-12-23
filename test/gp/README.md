@@ -74,22 +74,27 @@ chip math (`svf.inc` / `svf_helpers.inc` extracted from
 
 Results (fs = 24MHz/725 = 33103.45 Hz, impulse ring vs analytic poles):
 
-- cutoff level 0..255 -> g = level/128, natural frequency
-  `fc = fs*asin(g/2)/pi`: level 1 = 41 Hz, 64 = 2.66 kHz, 128 = 5.52 kHz,
-  255 = 15.88 kHz (nominal near Nyquist). The measured ring frequency
-  matches the formula within 0.2% for levels 1..200 on both silicon
-  variants (saturating "SC-55mkI" and plain "SC-55mkII"); above that the
-  discrete integrators run near Nyquist and zero-crossing readings are
-  unreliable.
-- Damping is the SVF feedback 1/Q: 0 rings forever (self-oscillation at
-  fc), 32 = Q 2 (rings), 64 = Q 1 (marginal), 77+ = no ring (heavily
-  damped, smooth rolloff). The resonance peak follows the pole angle
-  `cos(theta) = (2-g^2-g*q)/(2*sqrt(1-g*q))`, `q = damp/64` (within ~5%
-  where it rings).
-- high g*q (high cutoff + high damping) is unstable - the states blow up.
+- The SVF coefficients live in the classic [0,1] Chamberlin range:
+  f = coarse/128 + fine/8192 with coarse = level>>1, fine = (level&1)*64,
+  which combines to f = ((level+1)>>1)/128 (odd and even levels pair up,
+  because the fine term only carries level's bit 0). The natural frequency
+  is `fc = fs*asin(f/2)/pi`: level 1 = 41 Hz, 64 = 1.32 kHz, 128 = 2.66 kHz,
+  255 = 5.52 kHz. The measured ring frequency matches the formula within
+  0.5% across the whole level range 1..255 on both silicon variants
+  (saturating "SC-55mkI" and plain "SC-55mkII").
+- Damping is the SVF feedback 1/Q with q = damp/128: 0 rings forever
+  (self-oscillation at fc), 32 = Q 4 (strong resonance), 64 = Q 2, 127 = Q 1
+  (heavily damped, smooth rolloff). Measured Q follows 128/damp, and the
+  resonance peak follows the pole angle
+  `cos(theta) = (2-g^2-g*q)/(2*sqrt(1-g*q))`, `g = ((level+1)>>1)/128`,
+  `q = damp/128`.
+- The recursion is stable iff f*(f+q) <= 2 and f*q < 2, i.e. coefficients in
+  [0,1] - which the /128 scaling guarantees for every cutoff 0..255 x damping
+  0..127 setting. (The earlier /64 scaling put f and q up to 2.0 and diverged
+  into full-scale noise at high cutoff with any damping.)
 
 The editor shows `fc` next to the cutoff sliders ("approx X kHz") and labels
-the Damping slider with Q = 64/damp.
+the Damping slider with Q = 128/damp.
 
 ## key-on initial levels (keyon_init + mkkeyon)
 
@@ -190,6 +195,28 @@ full-byte scale the ratio comes out 3.9-4.0.
 * Макрос Phase Reset подключён (как в c140): значение 1 при активном канале
   обнуляет позицию семпла (AddrCurrent := AddrStart) и пишет Phase=0.
 * Макрос Waveform для GP скрыт в редакторе (волновых таблиц у GP нет).
+
+## Регрессия воспроизведения сэмплов (chkbig.py)
+
+    python3 test/gp/chkbig.py     # нужен build/furnace в корне репо
+
+Строит минимальный GP-модуль с одним длинным 16-битным сэмплом (600000
+сэмплов — его поток в wave ROM обязательно пересекает границу 0x80000):
+синус 440 Гц с тремоло 2 Гц, нота на центральной скорости сэмпла (~108).
+Проверяет сразу три бага воспроизведения сэмплов (2026-12-23):
+
+1. **Банковая ошибка wave ROM**: раньше весь 16-МиБ образ ставился как один
+   чип-селект 0, и всё выше 0x80000 читалось как нули — голос замирал
+   посреди сэмпла. Тест ждёт сигнал до конца сэмпла.
+2. **Ошибка декода DPCM**: ядро читало не ту половину ниббла экспоненты и
+   сдвигало адрес на байт для каждого второго блока — воспроизведение было
+   шумом на любой ноте. Тест ждёт сыгранный тон ~440 Гц и тремоло ~2 Гц
+   (у шума — тысячи пересечений нуля, у неверного декода — мусор).
+3. **Нестабильность SVF**: при cutoff=255 и damping=127 фильтр самовозбуждался
+   в полномасштабный шум. Тест намеренно ставит эти крайние настройки и
+   требует чистый тон, не упирающийся в рельсы.
+
+На старом коде тест падает (шум ~7500 Гц вместо 440 Гц), на новом — проходит.
 
 ## Пресеты эффектов из настоящего SC-55 (nuked-sc55)
 

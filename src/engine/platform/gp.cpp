@@ -853,8 +853,32 @@ const DivMemoryComposition* DivPlatformGP::getMemCompo(int index) {
 // then bank 1, and so on up to bank 15.
 // ---------------------------------------------------------------------------
 
+void DivPlatformGP::installWaveRom() {
+  // The chip's wave-ROM address decoder maps the 24-bit fetch address
+  // A=(hiaddr<<20)|off20 onto eight chip selects:
+  //   config 0x3d bit5=0: 512KiB selects, select=(A>>19)&7 -> 4MiB reachable
+  //   config 0x3d bit5=1:   2MiB selects, select=(A>>21)&7 -> 16MiB reachable
+  // Each fitted select wraps within its own size; unfitted selects read 0.
+  // Our ROM image is one flat 16MiB buffer in the real Roland 1MiB-bank layout
+  // (32KiB scalars + 992KiB deltas per bank), so it must be chopped into the
+  // selects the decoder actually reads - installing the whole image as a
+  // single select-0 ROM made everything above 0x80000 read as zeros.
+  const size_t selSize=romWideBanks?0x200000:0x80000;
+  for (unsigned int sel=0; sel<gpLib::GP::BankCount; sel++) {
+    std::vector<uint8_t> chunk(selSize,0);
+    size_t base=(size_t)sel*selSize;
+    if (base<romImage.size()) {
+      size_t n=selSize;
+      if (base+n>romImage.size()) n=romImage.size()-base;
+      memcpy(chunk.data(),romImage.data()+base,n);
+    }
+    gp.setWaveRom(sel,chunk);
+  }
+}
+
 void DivPlatformGP::renderSamples(int chipID) {
   romImage.assign(FCE_ROM_SIZE,0);
+  romWideBanks=false;
   memset(sampleOff,0,getMaxSamples()*sizeof(unsigned int));
   memset(sampleLoopOff,0,getMaxSamples()*sizeof(unsigned int));
   memset(sampleEndOff,0,getMaxSamples()*sizeof(unsigned int));
@@ -915,9 +939,16 @@ void DivPlatformGP::renderSamples(int chipID) {
     unsigned int guard=looped?0:16;
     unsigned int total=deltaCount+guard;
 
+    // Placement rule: a sample is placed into a bank only if its WHOLE stream
+    // (deltas + guard block) fits that bank's data area [0x8000, 0x100000).
+    // The play pointer is 20-bit and the bank is latched per voice at key-on,
+    // so a stream crossing a bank boundary would have its upper part fetched
+    // from the wrong bank - it is never crammed into a bank that cannot hold
+    // it in full. Instead it goes to the next bank, and if no bank can hold
+    // it (larger than any bank's data area) it is skipped with a warning.
     if (total>FCE_BANK_DATA) {
       // larger than any bank's data area - it can never be placed
-      logW("GP: sample %d does not fit in one wave ROM bank, skipping!",i);
+      logW("GP: sample %d (%u bytes) does not fit in one wave ROM bank, skipping!",i,total);
       sampleOff[i]=0;
       continue;
     }
@@ -929,6 +960,16 @@ void DivPlatformGP::renderSamples(int chipID) {
       logW("out of GP wave ROM for sample %d!",i);
       break;
     }
+    // explicit guarantee (never place where there is not enough room)
+    if (FCE_DATA_BASE+bankPos+total>FCE_BANK_SIZE) {
+      logW("GP: sample %d does not fit in wave ROM bank %u, skipping!",i,bank);
+      sampleOff[i]=0;
+      continue;
+    }
+    // Narrow (512KiB select) mode can only address FCE banks 0..3 (4MiB).
+    // Anything beyond that needs the chip's 2MiB-select mode, where all 16
+    // banks are reachable.
+    if (bank>=4) romWideBanks=true;
 
     unsigned int bankBase=bank*FCE_BANK_SIZE;
     unsigned int dataAddr=(unsigned int)(FCE_DATA_BASE+bankPos);
@@ -1005,8 +1046,10 @@ void DivPlatformGP::renderSamples(int chipID) {
   memCompo.used=memUsed+16*0x8000;
   memCompo.capacity=0x1000000;
 
-  // install the ROM in the chip
-  gp.setWaveRom(0,romImage);
+  // install the ROM in the chip as real chip selects, and set the bank
+  // geometry to match (see installWaveRom)
+  gp.write8(0x3d,27|(romWideBanks?0x20:0));
+  installWaveRom();
 }
 
 void DivPlatformGP::setFlags(const DivConfig& flags) {
@@ -1027,8 +1070,8 @@ void DivPlatformGP::setFlags(const DivConfig& flags) {
 
   gp=gpLib::GP(cfg);
   gp.write8(0x3c,0xc0); // noise shaping + 2x oversampling
-  gp.write8(0x3d,27);   // 28 voice slots, 512KiB banks
-  gp.setWaveRom(0,romImage);
+  gp.write8(0x3d,27|(romWideBanks?0x20:0)); // 28 voice slots; bit5 = 2MiB wave-ROM selects
+  installWaveRom();
 
   fxTime=flags.getInt("fxTime",180);
   fxDamp=flags.getInt("fxDamp",64);
@@ -1061,6 +1104,7 @@ int DivPlatformGP::init(DivEngine* p, int channels, int sugRate, const DivConfig
   }
   romImage.assign(FCE_ROM_SIZE,0);
   romLen=0;
+  romWideBanks=false;
   setFlags(flags);
   reset();
 
@@ -1070,8 +1114,8 @@ int DivPlatformGP::init(DivEngine* p, int channels, int sugRate, const DivConfig
 void DivPlatformGP::reset() {
   gp.reset();
   gp.write8(0x3c,0xc0);
-  gp.write8(0x3d,27);
-  gp.setWaveRom(0,romImage);
+  gp.write8(0x3d,27|(romWideBanks?0x20:0));
+  installWaveRom();
   writeEffectProgram();
 
   voiceMask=0;

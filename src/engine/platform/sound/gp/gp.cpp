@@ -637,7 +637,13 @@ namespace gpLib
 		wave_address &= 0xfffff;
 
 		uint32_t newnibble = fetchRom((hiaddr << 20) | wave_address);
-		const int newnibble_sel = address_b4 ^ ((b6 || !nibble_cmp1) && okey);
+		// The nibble byte holds two blocks' exponents: the one for the block whose
+		// address has bit 4 set lives in the HIGH nibble, the other in the LOW
+		// (this is exactly how renderSamples lays them out in the wave ROM). The
+		// old expression inverted that in the steady state, so every delta was
+		// scaled by the neighbouring block's exponent and playback collapsed into
+		// noise.
+		const int newnibble_sel = address_b4;
 		newnibble = newnibble_sel ? (newnibble >> 4) & 15 : newnibble & 15;
 
 		uint32_t sub_phase = ram2[Phase] & 0x3fff;
@@ -706,9 +712,23 @@ namespace gpLib
 		// Each delta is scaled by the block's exponent nibble: the cached one
 		// while the tap is still in the cached block, the freshly fetched one
 		// otherwise.
+		// The exponent nibble for a position lives at byte (blockAddr>>5) of the
+		// bank, HIGH nibble when bit 4 of the block address is set - exactly how
+		// renderSamples lays the wave ROM out. Look it up per tap directly: the
+		// cached-nibble path (old_nibble/newnibble with the address-bump
+		// adjustments) selected the wrong nibble at block boundaries and turned
+		// the whole decode into noise.
+		const auto nibbleAt = [&](const uint32_t pos) -> uint32_t
+		{
+			const uint32_t blk = pos & 0xffff0;
+			const uint32_t nb = fetchRom((hiaddr << 20) | (blk >> 5));
+			return (blk & 0x10) ? ((nb >> 4) & 15) : (nb & 15);
+		};
+
 		const auto scaled = [&](const uint32_t tap)
 		{
-			const uint32_t select_nibble = nibble_cmp[tap] ? old_nibble : newnibble;
+			const uint32_t tapPos = (address + tap) & 0xfffff;
+			const uint32_t select_nibble = nibbleAt(tapPos);
 			const uint32_t shift = (10 - select_nibble) & 15;
 			return sar(samp[tap] * 2048, shift);
 		};
@@ -726,7 +746,8 @@ namespace gpLib
 		for(uint32_t tap = 0; tap < 3; ++tap)
 		{
 			int32_t step = multi(static_cast<uint32_t>(interp_lut[tap][interp_ratio] << 6), samp[tap]) >> 8;
-			const uint32_t select_nibble = nibble_cmp[tap] ? old_nibble : newnibble;
+			const uint32_t tapPos = (address + tap) & 0xfffff;
+			const uint32_t select_nibble = nibbleAt(tapPos);
 			const uint32_t shift = (10 - select_nibble) & 15;
 			step = sar(step * 2, shift);
 			interpolated = addclip20(interpolated, step >> 1, step & 1);
@@ -741,6 +762,21 @@ namespace gpLib
 		const int8_t fine = static_cast<int8_t>((filter >> 1) & 127);
 		int32_t v3;
 
+		// Chamberlin state-variable filter. With the loop written as
+		//   lp' = lp + f*bp;  v3 = in - lp' - q*bp;  bp' = bp + f*v3
+		// the recursion is stable iff f*(f+q) <= 2 and f*q < 2, i.e. the
+		// coefficients must live in [0,1]. The register range reaches
+		// coarse,q <= 127, so the coefficient is coarse/128 (was coarse/64,
+		// which put f and q in [0,2] and made the loop diverge into full-scale
+		// noise over most of the cutoff range - high cutoff + any damping was
+		// guaranteed noise). With f=coarse/128 and q=reg2_6/128 every setting
+		// of cutoff 0..255 x damping 0..127 is stable. The effective coefficient
+		// is f = ((level+1)>>1)/128 (the fine term carries level's bit 0), so
+		// the editor's cutoff display fs*asin(((level+1)>>1)/256)/pi matches
+		// the measured ring frequency - see test/gp/filter_freq.cpp.
+		const int32_t fshift = 7; // coefficient = value/128
+		const int32_t rshift = fshift - 1;
+
 		if(m_config.saturatingFilter)
 		{
 			// First-generation silicon keeps the filter inside the 20-bit
@@ -749,9 +785,9 @@ namespace gpLib
 			const int32_t mult2 = multi(reg1, fine);
 			const int32_t mult3 = multi(reg1, static_cast<int8_t>(reg2_6));
 
-			const uint32_t v2 = addclip20(reg3, mult1 >> 6, (mult1 >> 5) & 1);
+			const uint32_t v2 = addclip20(reg3, mult1 >> fshift, (mult1 >> rshift) & 1);
 			const uint32_t v1 = addclip20(v2, mult2 >> 13, (mult2 >> 12) & 1);
-			const uint32_t subvar = addclip20(v1, mult3 >> 6, (mult3 >> 5) & 1);
+			const uint32_t subvar = addclip20(v1, mult3 >> fshift, (mult3 >> rshift) & 1);
 
 			ram1[TvfLowpass] = v1;
 
@@ -759,7 +795,7 @@ namespace gpLib
 
 			const int32_t mult4 = multi(v3, coarse);
 			const int32_t mult5 = multi(v3, fine);
-			const uint32_t v4 = addclip20(reg1, mult4 >> 6, (mult4 >> 5) & 1);
+			const uint32_t v4 = addclip20(reg1, mult4 >> fshift, (mult4 >> rshift) & 1);
 			const uint32_t v5 = addclip20(v4, mult5 >> 13, (mult5 >> 12) & 1);
 
 			ram1[TvfBandpass] = v5;
@@ -772,9 +808,9 @@ namespace gpLib
 			const int32_t mult2 = reg1 * fine;
 			const int32_t mult3 = reg1 * static_cast<int8_t>(reg2_6);
 
-			const int32_t v2 = reg3 + (mult1 >> 6) + ((mult1 >> 5) & 1);
+			const int32_t v2 = reg3 + (mult1 >> fshift) + ((mult1 >> rshift) & 1);
 			const int32_t v1 = v2 + (mult2 >> 13) + ((mult2 >> 12) & 1);
-			const int32_t subvar = v1 + (mult3 >> 6) + ((mult3 >> 5) & 1);
+			const int32_t subvar = v1 + (mult3 >> fshift) + ((mult3 >> rshift) & 1);
 
 			ram1[TvfLowpass] = static_cast<uint32_t>(v1);
 
@@ -782,7 +818,7 @@ namespace gpLib
 
 			const int32_t mult4 = v3 * coarse;
 			const int32_t mult5 = v3 * fine;
-			const int32_t v4 = reg1 + (mult4 >> 6) + ((mult4 >> 5) & 1);
+			const int32_t v4 = reg1 + (mult4 >> fshift) + ((mult4 >> rshift) & 1);
 			const int32_t v5 = v4 + (mult5 >> 13) + ((mult5 >> 12) & 1);
 
 			ram1[TvfBandpass] = static_cast<uint32_t>(v5);

@@ -85,6 +85,9 @@ class DivPlatformGP: public DivDispatch {
     bool* sampleLoaded;
     bool* sampleIsLoop;
     size_t romLen;
+    // wave-ROM chip-select geometry: false = 512KiB selects (SC-55, 4MiB
+    // reachable), true = 2MiB selects (16MiB reachable); matches config 0x3d bit5
+    bool romWideBanks;
     DivMemoryComposition memCompo;
 
     // voice enable mask (registers 0x00-0x03)
@@ -146,6 +149,8 @@ class DivPlatformGP: public DivDispatch {
     bool isSampleLoaded(int index, int sample);
     const DivMemoryComposition* getMemCompo(int index);
     void renderSamples(int chipID);
+    // chop romImage into the chip selects the wave-ROM address decoder reads
+    void installWaveRom();
     void setFlags(const DivConfig& flags);
     int init(DivEngine* parent, int channels, int sugRate, const DivConfig& flags);
     void quit();

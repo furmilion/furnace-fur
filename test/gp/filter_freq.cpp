@@ -4,8 +4,8 @@
 // src/engine/platform/sound/gp/) to measure the cutoff/resonance frequency
 // the editor should display for a given envelope level:
 //   - impulse excitation, ring period from zero crossings (parabolic fit),
-//   - compared against fc = fs*asin(g/2)/pi (g = level/128, fs = 24e6/725)
-//     and the exact pole angle including damping q = damp/64.
+//   - compared against fc = fs*asin(g/2)/pi (g = ((level+1)>>1)/128, fs = 24e6/725)
+//     and the exact pole angle including damping q = damp/128.
 //
 // build & run:
 //   cd test/gp
@@ -77,13 +77,13 @@ static double measureRing(unsigned char level, unsigned char damp, bool sat, int
 }
 
 static double fcQ0(unsigned char level) {
-  double g=level/128.0;
+  double g=((level+1)>>1)/128.0; // SVF coefficient f
   if (g>2.0) g=2.0;
   return FS*asin(g/2.0)/M_PI;
 }
 
 static double fcPole(unsigned char level, unsigned char damp) {
-  double g=level/128.0, q=damp/64.0;
+  double g=level/256.0, q=damp/128.0;
   double r2=1.0-g*q;
   if (r2<=0) return -1;
   double c=(2.0-g*g-g*q)/(2.0*sqrt(r2));
@@ -106,7 +106,7 @@ int main() {
   fprintf(f,"level,damp,sat,ring_hz,crossings,f_q0_hz,f_pole_hz\n");
 
   // ---- full level sweep at damp=0, both silicon variants ------------------
-  printf("\ndamp=0 sweep (ring frequency vs fc = fs*asin(g/2)/pi):\n");
+  printf("\ndamp=0 sweep (ring frequency vs fc = fs*asin(g/2)/pi, g = ((level+1)>>1)/128):\n");
   printf("  lvl |  ring_mkI  ring_mkII   formula   err%%\n");
   double worst=0; int worstLv=0;
   for (int level=1;level<=255;level++) {
@@ -130,7 +130,7 @@ int main() {
   printf("worst ring-vs-formula error (levels 1..200) = %.2f%% at level %d\n",worst,worstLv);
 
   // ---- damping grid ------------------------------------------------------
-  printf("\ndamping sweep (ring Hz vs pole-angle formula with q = damp/64):\n");
+  printf("\ndamping sweep (ring Hz vs pole-angle formula with q = damp/128):\n");
   printf("  lvl damp |   ring_mkI   ring_mkII   pole(q)  q0_formula\n");
   const int levels[]={8,16,32,64,96,128,192};
   const int damps[]={0,32,64,77,96,127};
