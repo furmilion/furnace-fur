@@ -25,6 +25,117 @@
 #include <imgui.h>
 #include <klattsch/banks.hpp>
 
+// ---------------------------------------------------------------------------
+// GP effect-register editor: instead of raw hex words, every register is
+// shown as named sub-fields (name, word index, bit shift, mask, format).
+// The roles come from the effects microprogram (engine/platform/sound/gp/
+// gp_effects.cpp); the storage format is unchanged - the fields are packed
+// back into the same 16-bit words when edited.
+// ---------------------------------------------------------------------------
+enum GpFxFieldFmt {
+  GPFX_FMT_HEX8=0,
+  GPFX_FMT_HEX16=1,
+  GPFX_FMT_DEC=2,
+  GPFX_FMT_BIT=3
+};
+
+struct GpFxField {
+  const char* name;      // field name shown in the editor
+  int word;              // index within the group's word array
+  int shift;             // bit offset within the word
+  unsigned int mask;     // value mask after shifting
+  int fmt;               // GpFxFieldFmt
+  const char* tip;       // extra note (or NULL)
+};
+
+// Ram2[28] (FxA): reverb ERAM line bases, 14-bit addresses
+static const GpFxField gpFxFieldsA[]={
+  {"diffuser 1 output line (write)",0,0,0x3fff,GPFX_FMT_HEX16,"ERAM address"},
+  {"diffuser 1 line (read) / v3_2 (write)",1,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"diffuser 2 line (read) / v3_3 (write)",2,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"diffuser 3 line (read) / v3_4 (write)",3,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"comb 8 output line (write)",4,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"comb 8 state line (looped)",5,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"reverb out L: tap 1 address",6,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"reverb out R: tap 1 address",7,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"comb-delay 10 state line",8,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"comb-delay 10 input line",9,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"reverb out L: tap 2 address",10,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"reverb out R: tap 2 address",11,0,0x3fff,GPFX_FMT_HEX16,NULL}
+};
+
+// Ram2[29] (FxB): more line bases + the chorus input line
+static const GpFxField gpFxFieldsB[]={
+  {"damping A input line (comb 9 out)",0,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"comb 9 state line (looped)",1,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"reverb out L: tap 3 address",2,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"reverb out R: tap 3 address",3,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"comb-delay 11 state line",4,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"comb-delay 11 output line",5,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"reverb out L: tap 4 address",6,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"reverb out R: tap 4 address",7,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"damping B input line",8,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"chorus input line (send B)",9,0,0x3fff,GPFX_FMT_HEX16,NULL},
+  {"chorus tap 1 read address (LFO)",10,0,0x3fff,GPFX_FMT_HEX16,"rewritten every iteration by the LFO"},
+  {"chorus tap 2 read address (LFO)",11,0,0x3fff,GPFX_FMT_HEX16,"rewritten every iteration by the LFO"}
+};
+
+// Ram2[30] (Dac): effect coefficients
+static const GpFxField gpFxFieldsC[]={
+  {"effects envelope target [15:8]",0,8,0xff,GPFX_FMT_HEX8,"the envelope level ramps toward this value"},
+  {"effects envelope rate/shape [7:0]",0,0,0xff,GPFX_FMT_HEX8,NULL},
+  {"reverb input filter pole [15:8]",1,8,0xff,GPFX_FMT_HEX8,NULL},
+  {"reverb input filter input [7:0]",1,0,0xff,GPFX_FMT_HEX8,NULL},
+  {"reverb out L mix gain [15:8]",2,8,0xff,GPFX_FMT_HEX8,"0x40 = unity"},
+  {"reverb out L send return [7:0]",2,0,0xff,GPFX_FMT_HEX8,"feeds back into the send sums"},
+  {"reverb out R mix gain [15:8]",3,8,0xff,GPFX_FMT_HEX8,"0x40 = unity"},
+  {"reverb out R send return [7:0]",3,0,0xff,GPFX_FMT_HEX8,"feeds back into the send sums"},
+  {"diffuser input gain [15:8]",4,8,0xff,GPFX_FMT_HEX8,"0x40 = unity"},
+  {"diffuser allpass gain [7:0]",4,0,0xff,GPFX_FMT_HEX8,"bits 4-5 enable the feedforward path"},
+  {"allpass stage 4 gain [7:0]",5,0,0xff,GPFX_FMT_HEX8,"bits 4-5 enable the feedforward path"},
+  {"comb feedback [15:8]",6,8,0xff,GPFX_FMT_HEX8,NULL},
+  {"comb spread [7:0]",6,0,0xff,GPFX_FMT_HEX8,NULL},
+  {"damping A leak pole [15:8]",7,8,0xff,GPFX_FMT_HEX8,NULL},
+  {"damping A gain [7:0]",7,0,0xff,GPFX_FMT_HEX8,NULL},
+  {"damping B leak pole [15:8]",8,8,0xff,GPFX_FMT_HEX8,NULL},
+  {"damping B gain [7:0]",8,0,0xff,GPFX_FMT_HEX8,NULL},
+  {"reverb branch gain (env level high) [14:8]",9,8,0x7f,GPFX_FMT_HEX8,"driven by the effects envelope at runtime"},
+  {"envelope level fine [6:0]",9,0,0x7f,GPFX_FMT_HEX8,"driven by the effects envelope; bit 15 is cleared each call"},
+  {"DAC noise-shaper LFSR",10,0,0xffff,GPFX_FMT_HEX16,"read and written by the DAC noise shaper"},
+  {"unused word",11,0,0xffff,GPFX_FMT_HEX16,"not used by the effects section"}
+};
+
+// Ram2[31] (Lfo): chorus and its LFO pseudo-voice
+static const GpFxField gpFxFieldsL[]={
+  {"LFO rate (pitch increment)",0,0,0xffff,GPFX_FMT_DEC,"steps/s = rate * fs / 16384; pitch source channel is L7[4:0] (31 = itself)"},
+  {"chorus input filter pole [15:8]",1,8,0xff,GPFX_FMT_HEX8,NULL},
+  {"chorus input filter input [7:0]",1,0,0xff,GPFX_FMT_HEX8,NULL},
+  {"chorus tap 1 out A mix gain [15:8]",2,8,0xff,GPFX_FMT_HEX8,NULL},
+  {"chorus tap 1 out A send return [7:0]",2,0,0xff,GPFX_FMT_HEX8,NULL},
+  {"chorus tap 1 out B mix gain [15:8]",3,8,0xff,GPFX_FMT_HEX8,NULL},
+  {"chorus tap 1 out B send return [7:0]",3,0,0xff,GPFX_FMT_HEX8,NULL},
+  {"chorus tap 2 out A mix gain [15:8]",4,8,0xff,GPFX_FMT_HEX8,NULL},
+  {"chorus tap 2 out A send return [7:0]",4,0,0xff,GPFX_FMT_HEX8,NULL},
+  {"chorus tap 2 out B mix gain [15:8]",5,8,0xff,GPFX_FMT_HEX8,NULL},
+  {"chorus tap 2 out B send return [7:0]",5,0,0xff,GPFX_FMT_HEX8,NULL},
+  {"LFO control: IRQ enable [0]",6,0,1,GPFX_FMT_BIT,NULL},
+  {"LFO control: output tap [1]",6,1,1,GPFX_FMT_BIT,NULL},
+  {"LFO control: filter damping [14:8]",6,8,0x7f,GPFX_FMT_DEC,NULL},
+  {"LFO pitch source channel [4:0]",7,0,0x1f,GPFX_FMT_DEC,"31 = itself"},
+  {"LFO key on [5]",7,5,1,GPFX_FMT_BIT,"must be set for the LFO to run"},
+  {"LFO alt loop [6]",7,6,1,GPFX_FMT_BIT,NULL},
+  {"LFO reverse [7]",7,7,1,GPFX_FMT_BIT,NULL},
+  {"LFO bank [11:8]",7,8,0xf,GPFX_FMT_DEC,NULL},
+  {"LFO cached nibble [15:12]",7,12,0xf,GPFX_FMT_DEC,NULL},
+  {"LFO sub-phase [13:0]",8,0,0x3fff,GPFX_FMT_DEC,"also seeds the tv counter on the first iteration"},
+  {"LFO IRQ fired [14]",8,14,1,GPFX_FMT_BIT,NULL},
+  {"LFO loop direction [15]",8,15,1,GPFX_FMT_BIT,NULL},
+  {"chorus tap 1 crossfade gain (derived)",9,0,0xffff,GPFX_FMT_HEX16,"rewritten every iteration"},
+  {"chorus tap 2 crossfade gain (derived)",10,0,0xffff,GPFX_FMT_HEX16,"rewritten every iteration"},
+  {"LFO filter coarse cutoff [15:8]",11,8,0xff,GPFX_FMT_HEX8,"signed; the pseudo-voice SVF coefficient"},
+  {"LFO filter fine cutoff [7:1]",11,1,0x7f,GPFX_FMT_DEC,"fine term; bit 0 of the level carries the fine bit"}
+};
+
 bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& flags, unsigned short& systemChans, bool modifyOnChange, bool fromMenu) {
   bool altered=false;
   bool mustRender=false;
@@ -3211,98 +3322,61 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
           ImGui::TextColored(ImVec4(1.0f,1.0f,0.5f,1.0f),_("Registers: manual"));
         }
 
-        static const char* wnameA[12]={"A0","A1","A2","A3","A4","A5","A6","A7","A8","A9","A10","A11"};
-        static const char* wnameB[12]={"B0","B1","B2","B3","B4","B5","B6","B7","B8","B9","B10","B11"};
-        static const char* wnameC[12]={"C0","C1","C2","C3","C4","C5","C6","C7","C8","C9","C10","C11"};
-        static const char* wnameL[12]={"L0","L1","L2","L3","L4","L5","L6","L7","L8","L9","L10","L11"};
-        static const char* tipA[12]={
-          "diffuser 1 output line (write base, ERAM address)",
-          "diffuser 1 line (read base) / v3_2 write base",
-          "diffuser 2 line (read base) / v3_3 write base",
-          "diffuser 3 line (read base) / v3_4 write base",
-          "comb 8 output line (write base)",
-          "comb 8 state line (read/write, looped)",
-          "reverb out L: tap 1 ERAM address",
-          "reverb out R: tap 1 ERAM address",
-          "comb-delay 10 state line (read/write)",
-          "comb-delay 10 input line (read base)",
-          "reverb out L: tap 2 ERAM address",
-          "reverb out R: tap 2 ERAM address"};
-        static const char* tipB[12]={
-          "damping A input line (write base; comb 9 output)",
-          "comb 9 state line (read/write)",
-          "reverb out L: tap 3 ERAM address",
-          "reverb out R: tap 3 ERAM address",
-          "comb-delay 11 state line (read/write)",
-          "comb-delay 11 output line (read/write)",
-          "reverb out L: tap 4 ERAM address",
-          "reverb out R: tap 4 ERAM address",
-          "damping B input line (read base)",
-          "chorus input line (write base; filtered send B)",
-          "chorus tap 1 read address (LFO-driven, rewritten every iteration)",
-          "chorus tap 2 read address (LFO-driven, rewritten every iteration)"};
-        static const char* tipC[12]={
-          "effects envelope control ([7:0] rate/shape, [15:8] target)",
-          "reverb input filter ([15:8] pole, [7:0] input)",
-          "reverb out L ([15:8] mix gain, [7:0] send-return gain)",
-          "reverb out R ([15:8] mix gain, [7:0] send-return gain)",
-          "diffuser gains ([15:8] input gain, [7:0] allpass gain;\nbits 4-5 enable the feedforward path)",
-          "allpass stage 4 gain (same bit layout as C4)",
-          "comb ([15:8] feedback, [7:0] spread/low)",
-          "damping A ([15:8] leak pole, [7:0] gain)",
-          "damping B ([15:8] leak pole, [7:0] gain)",
-          "effects envelope level / reverb branch gain ([15:8])",
-          "DAC noise-shaper LFSR word",
-          "(unused by the effects section)"};
-        static const char* tipL[12]={
-          "LFO pseudo-voice pitch (sub-phase increment = LFO rate;\npitch source channel = L7 & 31, normally 31 = itself)",
-          "chorus input filter ([15:8] pole, [7:0] input)",
-          "chorus tap 1 output A ([15:8] mix gain, [7:0] send return)",
-          "chorus tap 1 output B ([15:8] mix gain, [7:0] send return)",
-          "chorus tap 2 output A ([15:8] mix gain, [7:0] send return)",
-          "chorus tap 2 output B ([15:8] mix gain, [7:0] send return)",
-          "LFO pseudo-voice control word (b1 output tap, [14:8] filter damping)",
-          "LFO address control ([4:0] pitch source channel, b5 key on -\nmust be set for the LFO to run, b6 alt loop, b7 reverse)",
-          "LFO phase ([13:0] sub-phase, b15 loop direction;\nalso seeds the tv counter on the first iteration)",
-          "derived: chorus tap 1 crossfade gain (rewritten every iteration)",
-          "derived: chorus tap 2 crossfade gain (rewritten every iteration)",
-          "LFO pseudo-voice filter coefficient"};
-
         bool edited=false;
-        const int wstep=1;
-        const int wstepf=0x100;
-        auto wordGrid=[&](const char* grp, const char* const* names, const char* const* tips, unsigned short* words)->bool {
+        auto fieldTable=[&](const char* id, char letter, const GpFxField* f, int count, unsigned short* words)->bool {
           bool changed=false;
-          // a real table (label column + value column per pair) so that
-          // longer names like A10/A11 cannot push their input out of line
-          // with the other cells
           float labelW=0.0f;
-          for (int i=0; i<12; i++) {
-            float w=ImGui::CalcTextSize(names[i]).x;
+          for (int i=0; i<count; i++) {
+            float w=ImGui::CalcTextSize(f[i].name).x;
             if (w>labelW) labelW=w;
           }
           labelW+=ImGui::GetStyle().ItemSpacing.x;
-          if (ImGui::BeginTable(grp,8,ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoSavedSettings)) {
-            for (int c=0; c<4; c++) {
-              ImGui::TableSetupColumn("##GPfxLabel",ImGuiTableColumnFlags_WidthFixed,labelW);
-              ImGui::TableSetupColumn("##GPfxValue",ImGuiTableColumnFlags_WidthFixed,108.0f*dpiScale);
-            }
-            for (int i=0; i<12; i++) {
-              if ((i&3)==0) ImGui::TableNextRow();
+          if (ImGui::BeginTable(id,2,ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoSavedSettings)) {
+            ImGui::TableSetupColumn("##GPfxFieldName",ImGuiTableColumnFlags_WidthFixed,labelW);
+            ImGui::TableSetupColumn("##GPfxFieldValue",ImGuiTableColumnFlags_WidthFixed,108.0f*dpiScale);
+            for (int i=0; i<count; i++) {
+              ImGui::TableNextRow();
               ImGui::TableNextColumn();
-              ImGui::PushID(grp);
+              ImGui::PushID(id);
               ImGui::PushID(i);
               ImGui::AlignTextToFramePadding();
-              ImGui::TextUnformatted(names[i]);
+              ImGui::TextUnformatted(f[i].name);
               ImGui::TableNextColumn();
-              unsigned short v=words[i];
-              ImGui::SetNextItemWidth(-FLT_MIN);
-              if (ImGui::InputScalar("##GPfxWord",ImGuiDataType_U16,&v,&wstep,&wstepf,"%04X")) {
-                words[i]=v;
+              unsigned int raw=words[f[i].word];
+              unsigned int val=(raw>>f[i].shift)&f[i].mask;
+              bool thisChanged=false;
+              if (f[i].fmt==GPFX_FMT_BIT) {
+                bool b=(val!=0);
+                if (ImGui::Checkbox("##GPfxBit",&b)) {
+                  val=b?1:0;
+                  thisChanged=true;
+                }
+              } else {
+                unsigned int v=val;
+                const char* fmt=(f[i].fmt==GPFX_FMT_HEX8)?"%02X":((f[i].fmt==GPFX_FMT_DEC)?"%d":"%04X");
+                const int st=1;
+                const int stf=(f[i].fmt==GPFX_FMT_HEX8)?0x10:0x100;
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::InputScalar("##GPfxSub",ImGuiDataType_U32,&v,&st,&stf,fmt)) {
+                  if (v>f[i].mask) v=f[i].mask;
+                  val=v;
+                  thisChanged=true;
+                } rightClickable
+              }
+              if (thisChanged) {
+                words[f[i].word]=(unsigned short)((raw&~((f[i].mask)<<f[i].shift))|((val&f[i].mask)<<f[i].shift));
                 changed=true;
-              } rightClickable
+              }
               if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s",tips[i]);
+                int bits=0;
+                for (unsigned int m=f[i].mask; m; m>>=1) bits++;
+                const char* sep=f[i].tip?"\n":"";
+                const char* note=f[i].tip?f[i].tip:"";
+                if (bits==1) {
+                  ImGui::SetTooltip("register word %c%d, bit %d%s%s",letter,f[i].word,f[i].shift,sep,note);
+                } else {
+                  ImGui::SetTooltip("register word %c%d, bits [%d:%d]%s%s",letter,f[i].word,f[i].shift+bits-1,f[i].shift,sep,note);
+                }
               }
               ImGui::PopID();
               ImGui::PopID();
@@ -3312,35 +3386,39 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
           return changed;
         };
 
-        ImGui::TextUnformatted(_("Reverb lines A (ERAM addresses):"));
-        if (wordGrid("A",wnameA,tipA,wa)) edited=true;
-        ImGui::TextUnformatted(_("Reverb lines B + chorus input (ERAM addresses):"));
-        if (wordGrid("B",wnameB,tipB,wb)) edited=true;
-        ImGui::TextUnformatted(_("Coefficients:"));
-        if (wordGrid("C",wnameC,tipC,wc)) edited=true;
-        ImGui::TextUnformatted(_("Chorus / LFO:"));
-        if (wordGrid("L",wnameL,tipL,wl)) edited=true;
+        if (ImGui::CollapsingHeader(_("Reverb lines A (ERAM addresses)"),ImGuiTreeNodeFlags_DefaultOpen)) {
+          if (fieldTable("A",'A',gpFxFieldsA,sizeof(gpFxFieldsA)/sizeof(gpFxFieldsA[0]),wa)) edited=true;
+        }
+        if (ImGui::CollapsingHeader(_("Reverb lines B + chorus input (ERAM addresses)"),ImGuiTreeNodeFlags_DefaultOpen)) {
+          if (fieldTable("B",'B',gpFxFieldsB,sizeof(gpFxFieldsB)/sizeof(gpFxFieldsB[0]),wb)) edited=true;
+        }
+        if (ImGui::CollapsingHeader(_("Coefficients"),ImGuiTreeNodeFlags_DefaultOpen)) {
+          if (fieldTable("C",'C',gpFxFieldsC,sizeof(gpFxFieldsC)/sizeof(gpFxFieldsC[0]),wc)) edited=true;
+        }
+        if (ImGui::CollapsingHeader(_("Chorus / LFO"),ImGuiTreeNodeFlags_DefaultOpen)) {
+          if (fieldTable("L",'L',gpFxFieldsL,sizeof(gpFxFieldsL)/sizeof(gpFxFieldsL[0]),wl)) edited=true;
+        }
 
-        ImGui::TextUnformatted(_("Chorus line (20-bit ERAM pointers):"));
-        {
-          static const char* lname[3]={"END","LOOP","CUR"};
+        if (ImGui::CollapsingHeader(_("Chorus line (20-bit ERAM pointers)"),ImGuiTreeNodeFlags_DefaultOpen)) {
+          static const char* lname[3]={
+            "chorus line END (sweep high end)",
+            "chorus line LOOP (sweep low end / loop point)",
+            "chorus line CUR (current position)"};
           static const char* ltip[3]={
-            "sweep high end (20-bit ERAM address)",
-            "sweep low end / loop point (20-bit ERAM address)",
-            "current sweep position (20-bit ERAM address)"};
+            "20-bit ERAM address",
+            "20-bit ERAM address",
+            "20-bit ERAM address"};
           float labelW=0.0f;
           for (int i=0; i<3; i++) {
             float w=ImGui::CalcTextSize(lname[i]).x;
             if (w>labelW) labelW=w;
           }
           labelW+=ImGui::GetStyle().ItemSpacing.x;
-          if (ImGui::BeginTable("GPfxLineTable",6,ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoSavedSettings)) {
-            for (int c=0; c<3; c++) {
-              ImGui::TableSetupColumn("##GPfxLineLabel",ImGuiTableColumnFlags_WidthFixed,labelW);
-              ImGui::TableSetupColumn("##GPfxLineValue",ImGuiTableColumnFlags_WidthFixed,108.0f*dpiScale);
-            }
-            ImGui::TableNextRow();
+          if (ImGui::BeginTable("GPfxLineTable",2,ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoSavedSettings)) {
+            ImGui::TableSetupColumn("##GPfxLineName",ImGuiTableColumnFlags_WidthFixed,labelW);
+            ImGui::TableSetupColumn("##GPfxLineValue",ImGuiTableColumnFlags_WidthFixed,108.0f*dpiScale);
             for (int i=0; i<3; i++) {
+              ImGui::TableNextRow();
               ImGui::TableNextColumn();
               ImGui::PushID("LINE");
               ImGui::PushID(i);
@@ -3348,8 +3426,10 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
               ImGui::TextUnformatted(lname[i]);
               ImGui::TableNextColumn();
               unsigned int v=wn[i];
+              const int st=1;
+              const int stf=0x100;
               ImGui::SetNextItemWidth(-FLT_MIN);
-              if (ImGui::InputScalar("##GPfxLineWord",ImGuiDataType_U32,&v,&wstep,&wstepf,"%05X")) {
+              if (ImGui::InputScalar("##GPfxLineWord",ImGuiDataType_U32,&v,&st,&stf,"%05X")) {
                 if (v>0xfffff) v=0xfffff;
                 wn[i]=v;
                 edited=true;
