@@ -168,6 +168,25 @@ full-byte scale the ratio comes out 3.9-4.0.
 * Sends: `DivInstrumentGP.sendA/sendB` (слайдеры в редакторе инструмента,
   0..255, единица = 128) + макросы Ex4 "Send A (reverb)" /
   Ex5 "Send B (chorus)". Фича инструмента GP теперь v4.
-* Проверки: `python3 mkkeyon.py fx` -> keyonfx.fur; рендер + `chkfx.py`
-  (звук отличается от sends-off и не взрывается). fxsim.py гарантирует
-  затухание реверба для всех углов параметров.
+* Проверки (все фикстуры — тихие GP-голоса, сравнение с baseline `quiet`):
+
+      python3 mkkeyon.py quiet fx macro phase
+      ./build/furnace -console -nostatus -nocontrols -audio pipe \
+        -output out.wav -outformat s16 -loops 1 test/gp/<fixture>.fur
+      python3 chkfx.py out.wav quiet.wav
+
+  `fx` (сены инструмента), `macro` (одношаговый макрос Ex4 [64] при сенах 0 —
+  регрессия «первый шаг макроса ничего не делал») и `phase` (макрос Phase
+  Reset [0,1] по кругу — семпл перезапускается) обязаны отличаться от
+  `quiet` и не клиппаться. fxsim.py гарантирует затухание реверба для всех
+  углов параметров.
+
+## Регрессии макросов (после правок keyOnChip)
+
+* Первый шаг макросов Send A/B: `keyOnChip` писал SENDS=0 ПОСЛЕ применения
+  макросов в `tick()` и обнулял первый шаг. Исправлено: `keyOnChip`
+  переписывает сены через `writeSends(ch)` (значения инструмента/макроса).
+  Без фикса `chkfx.py keyonmacro.wav quiet.wav` даёт diff ~0 (FAIL).
+* Макрос Phase Reset подключён (как в c140): значение 1 при активном канале
+  обнуляет позицию семпла (AddrCurrent := AddrStart) и пишет Phase=0.
+* Макрос Waveform для GP скрыт в редакторе (волновых таблиц у GP нет).

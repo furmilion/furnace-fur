@@ -10,3 +10,5 @@ smoke.fur
 keyon*.fur
 panLR.fur
 *.csv
+__pycache__/
+quiet.fur

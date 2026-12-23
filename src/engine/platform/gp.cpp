@@ -181,7 +181,10 @@ void DivPlatformGP::keyOnChip(int ch) {
   }
   writeRam2(ch,GP_R2_ADDRCTL,addrCtl);
   writeRam2(ch,GP_R2_PHASE,0);
-  writeRam2(ch,GP_R2_SENDS,0);
+  // re-assert the current sends (instrument value or the macro's first step —
+  // the macro tick runs before keyOnChip in the same tick, and used to be
+  // clobbered here, which made the first macro step a no-op)
+  writeSends(ch);
 
   // TV envelopes from the instrument (DivInstrumentGP).
   // Vol1 carries the volume envelope (multi-stage), Vol2 the tracker volume.
@@ -535,6 +538,17 @@ void DivPlatformGP::tick(bool sysTick) {
       int sv=chan[i].std.ex5.val&255;
       chan[i].sendB=sv;
       writeSends(i);
+    }
+
+    // Phase Reset macro: restart the sample phase (play pointer back to the
+    // top and the fractional sub-phase to zero) without re-triggering the
+    // envelopes - same semantics as the C140 phase reset.
+    if (chan[i].std.phaseReset.had) {
+      if (chan[i].std.phaseReset.val==1 && chan[i].active) {
+        chan[i].audPos=0;
+        chan[i].setPos=true;
+        writeRam2(i,GP_R2_PHASE,0);
+      }
     }
   }
 

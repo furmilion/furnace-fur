@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Check the GP DSP effects hook-up (test/gp).
+"""Check a GP fixture render against a baseline render.
 
-Usage: python3 chkfx.py fx.wav smoke.wav
-
-fx.wav   = render of a fixture with Send A/B = 255 (mkkeyon.py fx)
-smoke.wav = render with sends off (mkkeyon.py smoke)
+Usage: python3 chkfx.py test.wav baseline.wav
 
 PASS when:
-  * the two renders differ (the sends reach the DSP and it processes them);
-  * the fx render is bounded (peak < 0.99 FS, RMS < 0.5 FS): the reverb
-    feedbacks must not blow up for the default effect program.
+  * the two renders DIFFER (the feature under test reached the chip);
+  * the test render is bounded (peak < 0.99 FS, RMS < 0.5 FS): nothing
+    may blow up for the default effect program.
+
+Typical use (fixtures from mkkeyon.py, all quiet GP voices):
+  quiet   - baseline, no send/phase macros
+  fx      - instrument Send A/B         vs quiet
+  macro   - single-step Ex4 macro [64]  vs quiet (first-step regression)
+  phase   - Phase Reset macro [0,1]     vs quiet
 """
 import sys, struct, math, wave
 
@@ -37,18 +40,12 @@ def main():
     print('renders too short'); return 2
   peak = max(abs(x) for x in a)
   r = rms(a)
-  # difference energy in 0.5s windows
-  win = 33103
-  diffs = []
-  for k in range(0, n - win, win):
-    d = [a[i] - b[i] for i in range(k, k + win)]
-    diffs.append(rms(d))
   drms = rms([a[i] - b[i] for i in range(0, n, 16)])
   ok = True
-  print('fx: peak=%d rms=%.1f  (fs=32767)' % (peak, r))
+  print('test: peak=%d rms=%.1f  (fs=32767)' % (peak, r))
   ok &= peak < 32767 * 0.99
   ok &= r < 32767 * 0.5
-  print('fx-smoke diff rms=%.1f  windowed: %s' % (drms, ' '.join('%.0f' % d for d in diffs)))
+  print('test-baseline diff rms=%.1f' % drms)
   ok &= drms > 50.0
   print('CHKFX', 'PASS' if ok else 'FAIL')
   return 0 if ok else 1

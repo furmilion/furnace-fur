@@ -46,11 +46,15 @@ def gpFeature(cutInit,volInit=255,volLevel=255,sendA=0,sendB=0):
 
 # macro feature: u16 headerLen=8, then macros and a 0xFF terminator.
 # macro = [type][len][loop][rel][mode][open|wordSize][delay][speed] + values.
-# type 12 = pan left, 13 = pan right; wordSize 0 = u8 unsigned.
+# type 12 = pan left, 13 = pan right, 14 = phase reset, 15 = Ex4 (Send A),
+# 16 = Ex5 (Send B); wordSize 0 = u8 unsigned.
+def macN(t,vals,loop=255,rel=255):
+  return bytes([t,len(vals),loop,rel,0,0,0,1]+[v&255 for v in vals])
 def maFeature(panL,panR):
-  def mac(t,val):
-    return bytes([t,1,255,255,0,0,0,1,val&255])
-  payload=struct.pack('<H',8)+mac(12,panL)+mac(13,panR)+b'\xff'
+  payload=struct.pack('<H',8)+macN(12,[panL])+macN(13,[panR])+b'\xff'
+  return b'MA'+struct.pack('<H',len(payload))+payload
+def maExtra(*macros):
+  payload=struct.pack('<H',8)+b''.join(macros)+b'\xff'
   return b'MA'+struct.pack('<H',len(payload))+payload
 
 def rebuildIns(payload,gpChunk,insType=None):
@@ -98,10 +102,24 @@ def main():
       # instruments are GP type so the pan macros run at their 0..255 scale
       gpChunk=gpFeature(255,volInit=32,volLevel=32)+maFeature(64,255)
       insType=68 # DIV_INS_GP
+    elif mode=='quiet':
+      # baseline for chkfx: quiet GP voices, no send/phase macros
+      gpChunk=gpFeature(255,volInit=16,volLevel=16)
+      insType=68 # DIV_INS_GP
     elif mode=='fx':
-      # quiet voice + unity DSP sends: the reverb/chorus section must
-      # process it without blowing up (chkfx.py checks bounded + different)
-      gpChunk=gpFeature(255,volInit=32,volLevel=32,sendA=128,sendB=128)
+      # quiet voices + instrument DSP sends (chkfx: differs from quiet)
+      gpChunk=gpFeature(255,volInit=16,volLevel=16,sendA=64,sendB=64)
+      insType=68 # DIV_INS_GP
+    elif mode=='macro':
+      # single-step Ex4 macro [64] with instrument sends at 0: the FIRST
+      # step must reach the DSP (regression: keyOnChip used to zero the
+      # sends register after the macro tick and made step 1 a no-op)
+      gpChunk=gpFeature(255,volInit=16,volLevel=16)+maExtra(macN(15,[64]))
+      insType=68 # DIV_INS_GP
+    elif mode=='phase':
+      # Phase Reset macro [0,1] looping: every other tick restarts the
+      # sample - the render must stutter (differ from quiet)
+      gpChunk=gpFeature(255,volInit=16,volLevel=16)+maExtra(macN(14,[0,1],loop=0))
       insType=68 # DIV_INS_GP
     else:
       gpChunk=gpFeature(int(mode))
@@ -125,7 +143,7 @@ def main():
     for i,off in enumerate(newOffsets):
       struct.pack_into('<I',data,pidx+5+i*4,off)
 
-  out=os.path.join(OUT,{'smoke':'smoke.fur','pan':'panLR.fur'}.get(mode,f'keyon{mode}.fur'))
+  out=os.path.join(OUT,{'smoke':'smoke.fur','pan':'panLR.fur','quiet':'quiet.fur'}.get(mode,f'keyon{mode}.fur'))
   open(out,'wb').write(data)
   print('wrote',out,len(data),'bytes')
 
