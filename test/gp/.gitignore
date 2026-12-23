@@ -12,3 +12,6 @@ panLR.fur
 *.csv
 __pycache__/
 quiet.fur
+sc55mon
+nuked-sc55/build/
+__pycache__/

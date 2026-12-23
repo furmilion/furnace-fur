@@ -61,6 +61,7 @@
  */
 
 #include "gp.h"
+#include "sound/gp/gp_presets.h"
 #include "../engine.h"
 #include "../../ta-log.h"
 #include <string.h>
@@ -368,6 +369,22 @@ void DivPlatformGP::writeSends(int ch) {
 // so the comb feedback maps to 16..48, the damping pole to 0..24 and the
 // effects-envelope mix gain is fixed at 0.5 (target 64).
 void DivPlatformGP::writeEffectProgram() {
+  // GS effect-type presets captured from real SC-55 ROMs (gp_presets.h).
+  // Either both types are set (preset program) or both are Custom (the
+  // chip-config sliders below compute the program).
+  if (fxReverbType>0 || fxChorusType>0) {
+    const GpFxPreset* pre=gpFxPreset(fxReverbType>0?fxReverbType-1:0,fxChorusType>0?fxChorusType-1:0);
+    if (pre) {
+      for (int i=0; i<12; i++) writeRam2(28,i,pre->fxa[i]);
+      for (int i=0; i<10; i++) writeRam2(29,i,pre->fxb[i]);
+      for (int i=0; i<10; i++) writeRam2(30,i,pre->dac[i]);
+      for (int i=0; i<11; i++) writeRam2(31,i,pre->lfo[i]);
+      writeRam1(31,GP_R1_END,pre->line[0]);
+      writeRam1(31,GP_R1_LOOP,pre->line[1]);
+      writeRam1(31,GP_R1_CUR,pre->line[2]);
+      return;
+    }
+  }
   const int time=CLAMP(fxTime,0,255);
   const int damp=CLAMP(fxDamp,0,127);
   const int rev=CLAMP(fxReverb,0,255);
@@ -1014,6 +1031,8 @@ void DivPlatformGP::setFlags(const DivConfig& flags) {
   fxChorusRate=flags.getInt("fxChorusRate",400);
   fxChorusDepth=flags.getInt("fxChorusDepth",128);
   fxChorusLevel=flags.getInt("fxChorusLevel",160);
+  fxReverbType=flags.getInt("fxReverbType",0);
+  fxChorusType=flags.getInt("fxChorusType",0);
   writeEffectProgram();
 
   rate=(int)(gp.dacRate()+0.5);

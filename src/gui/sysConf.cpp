@@ -3140,6 +3140,31 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
       ImGui::Separator();
       ImGui::Text(_("Effects (reverb/chorus):"));
       ImGui::Indent();
+      {
+        int fxReverbType=flags.getInt("fxReverbType",0);
+        int fxChorusType=flags.getInt("fxChorusType",0);
+        static const char* revTypeNames[]={"Custom (sliders below)","Room 1","Room 2","Hall 1","Hall 2","Plate","Delay","Pan Delay","Off"};
+        static const char* chTypeNames[]={"Custom (sliders below)","Chorus 1","Chorus 2","Chorus 3","Chorus 4","Flanger","Short Delay","SD Feedback","Off"};
+        ImGui::Text(_("Reverb type:"));
+        if (ImGui::Combo("##GPfxReverbType",&fxReverbType,revTypeNames,9)) {
+          altered=true;
+          mustRender=true;
+        } rightClickable
+        ImGui::Text(_("Chorus type:"));
+        if (ImGui::Combo("##GPfxChorusType",&fxChorusType,chTypeNames,9)) {
+          altered=true;
+          mustRender=true;
+        } rightClickable
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip(_("Effect types captured from the real SC-55 (GS reverb/chorus macros).\nCustom = the manual sliders below."));
+        }
+        if (altered) {
+          e->lockSave([&]() {
+            flags.set("fxReverbType",fxReverbType);
+            flags.set("fxChorusType",fxChorusType);
+          });
+        }
+      }
       ImGui::Text(_("Reverb time:"));
       if (CWSliderInt("##GPfxTime",&fxTime,0,255)) {
         if (fxTime<0) fxTime=0;

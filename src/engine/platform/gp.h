@@ -111,6 +111,7 @@ class DivPlatformGP: public DivDispatch {
     // global effect program (reverb/chorus) written from chip flags
     void writeEffectProgram();
     int fxTime, fxDamp, fxReverb, fxChorusRate, fxChorusDepth, fxChorusLevel;
+    int fxReverbType, fxChorusType; // GS effect macros: 0=Custom (sliders), 1..8 = preset
     void advanceVolChain(int ch);
     void advanceCutChain(int ch);
     void stepEnvelopes();

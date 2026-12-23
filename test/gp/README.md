@@ -190,3 +190,35 @@ full-byte scale the ratio comes out 3.9-4.0.
 * Макрос Phase Reset подключён (как в c140): значение 1 при активном канале
   обнуляет позицию семпла (AddrCurrent := AddrStart) и пишет Phase=0.
 * Макрос Waveform для GP скрыт в редакторе (волновых таблиц у GP нет).
+
+## Пресеты эффектов из настоящего SC-55 (nuked-sc55)
+
+Реальные коэффициенты реверба/хоруса живут в прошивке MCU, но вытаскивать
+их реверсом не нужно: `test/gp/nuked-sc55/` — headless-обёртка над
+Nuked-SC55 (vendored, GPLv2; наш GP-чип — его же кремний). `sc55mon`
+загружает комплект ПЗУ модуля, прогоняет эмуляцию и мониторит регистры
+эффектов GP-чипа (Ram2[28..31] = FxA/FxB/Dac/Lfo, Ram1[31] = линия хоруса):
+после каждого GS-макроса реверба/хоруса (SysEx 40 01 30 / 40 01 38)
+снимается снимок регистров.
+
+Сборка и запуск (SDL не нужен — sdl_shim/):
+
+    sh test/gp/nuked-sc55/build.sh
+    ./test/gp/nuked-sc55/sc55mon <romdir> --model mk2 --out dump.csv
+
+Комплекты ПЗУ (имена файлов, кладутся в <romdir>):
+- SC-55mk2: rom1.bin, rom2.bin, waverom1.bin, waverom2.bin, rom_sm.bin
+- SC-55mk1: sc55_rom1.bin, sc55_rom2.bin, sc55_waverom1.bin, sc55_waverom2.bin, sc55_waverom3.bin
+- SC-55ST: rom1.bin, rom2_st.bin, waverom1.bin, waverom2.bin, rom_sm.bin
+- CM-300: cm300_*, SCB-55: scb55_*, SC-155: sc155_*, JV-880: jv880_*
+
+Дамп -> таблица пресетов Furnace (8 реверб-макросов x 8 чорус-макросов):
+
+    python3 test/gp/nuked-sc55/sc55presets.py dump.csv \
+      > src/engine/platform/sound/gp/gp_fx_presets.inc
+
+После этого в конфиге чипа становятся активны "Reverb type"/"Chorus type"
+(GS-имена: Room 1/2, Hall 1/2, Plate, Delay, Pan Delay / Chorus 1-4,
+Flanger, Short Delay, SD Feedback); "Custom" — ручные слайдеры ниже.
+Пока дампа нет, gp_fx_presets.inc помечен как not captured и движок
+считает программу по слайдерам (текущее поведение).
