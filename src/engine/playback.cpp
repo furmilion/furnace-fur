@@ -341,7 +341,9 @@ const char* cmdName[]={
   "KLATTSCH_BW_SCALE",
   "KLATTSCH_FORMANT_SHIFT",
 
-  "TEST_REG"
+  "TEST_REG",
+  "GP_REVERB_SEND",
+  "GP_CHORUS_SEND"
 };
 
 // fail build if you forgot to update the array

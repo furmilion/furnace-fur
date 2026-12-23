@@ -2849,11 +2849,20 @@ void DivEngine::registerSystems() {
     }
   );
 
+  // Roland GP effect handlers. IDs 11xx/12xx follow the QSound convention
+  // (11xx sets the per-channel send into the chip's effect section) and the
+  // SC-55's adjacent CC91 (reverb send) / CC93 (chorus send).
+  EffectHandlerMap gpEffectHandlerMap={
+      {0x11, {DIV_CMD_GP_REVERB_SEND, _("11xx: Set reverb send level (00 to FF)")}},
+      {0x12, {DIV_CMD_GP_CHORUS_SEND, _("12xx: Set chorus send level (00 to FF)")}},
+  };
+
   sysDefs[DIV_SYSTEM_GP]=new DivSysDef(
     _("Roland GP"), NULL, 0xea, 0, 28, 1, 28,
     false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_FCE_DPCM), 0, 0,
     _("the Toshiba TC24SC201AF tone generator at the heart of the Roland SC-55 family.\n28 channels of DPCM sample playback with a filter and a reverb/chorus section."),
-    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_GP,DIV_INS_AMIGA>)
+    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_GP,DIV_INS_AMIGA>),
+    gpEffectHandlerMap
   );
 
   sysDefs[DIV_SYSTEM_DUMMY]=new DivSysDef(

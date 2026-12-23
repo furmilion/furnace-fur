@@ -566,9 +566,17 @@ int DivPlatformGP::dispatch(DivCommand c) {
       DivInstrument* ins=parent->getIns(chan[c.chan].ins,DIV_INS_AMIGA);
       chan[c.chan].macroVolMul=(ins->type==DIV_INS_AMIGA)?64:255;
       chan[c.chan].macroPanMul=(ins->type==DIV_INS_AMIGA)?127:255;
-      chan[c.chan].sendA=ins->gp.sendA;
-      chan[c.chan].sendB=ins->gp.sendB;
-      writeSends(c.chan);
+      // sends: the instrument's Send A/B are applied on instrument change
+      // (see DIV_CMD_INSTRUMENT). as a compatibility fallback for songs whose
+      // first note never wrote an instrument column, they are also applied on
+      // the first note-on. once anything has set the sends (instrument change,
+      // 11xx/12xx pattern effect or macro), note-on leaves them alone.
+      if (!chan[c.chan].sendsSet) {
+        chan[c.chan].sendA=ins->gp.sendA;
+        chan[c.chan].sendB=ins->gp.sendB;
+        chan[c.chan].sendsSet=true;
+        writeSends(c.chan);
+      }
       if (c.value!=DIV_NOTE_NULL) {
         chan[c.chan].sample=ins->amiga.getSample(c.value);
         chan[c.chan].pitchTable=samplePitchTable.get(chan[c.chan].sample);
@@ -620,6 +628,15 @@ int DivPlatformGP::dispatch(DivCommand c) {
     case DIV_CMD_INSTRUMENT:
       if (chan[c.chan].ins!=c.value || c.value2==1) {
         chan[c.chan].insChanged=true;
+        // an instrument change brings its own Send A/B levels. this used to
+        // happen on every note-on instead; note-on no longer resets the
+        // sends so that the 11xx/12xx pattern effects persist across notes
+        // (like the SC-55's CC91/CC93, the sends are part-level controllers).
+        DivInstrument* ins=parent->getIns(c.value,DIV_INS_AMIGA);
+        chan[c.chan].sendA=ins->gp.sendA;
+        chan[c.chan].sendB=ins->gp.sendB;
+        chan[c.chan].sendsSet=true;
+        writeSends(c.chan);
       }
       chan[c.chan].ins=c.value;
       break;
@@ -627,6 +644,18 @@ int DivPlatformGP::dispatch(DivCommand c) {
       chan[c.chan].panL=c.value;
       chan[c.chan].panR=c.value2;
       writePan(c.chan);
+      break;
+    case DIV_CMD_GP_REVERB_SEND:
+      // 11xx: set Send A (reverb) level, full byte 0..255 (register = >>1)
+      chan[c.chan].sendA=c.value&255;
+      chan[c.chan].sendsSet=true;
+      writeSends(c.chan);
+      break;
+    case DIV_CMD_GP_CHORUS_SEND:
+      // 12xx: set Send B (chorus) level, full byte 0..255 (register = >>1)
+      chan[c.chan].sendB=c.value&255;
+      chan[c.chan].sendsSet=true;
+      writeSends(c.chan);
       break;
     case DIV_CMD_PITCH:
       chan[c.chan].pitch=c.value;

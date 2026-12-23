@@ -31,6 +31,11 @@ class DivPlatformGP: public DivDispatch {
       int panL, panR;
       // DSP effect sends (0..255, unity 128): bus A = reverb, bus B = chorus
       int sendA, sendB;
+      // whether the send levels have been initialized. the instrument's Send
+      // A/B are applied on instrument change and (for compatibility) on the
+      // first note-on; once a pattern effect (11xx/12xx) or a macro has set
+      // them, note-on no longer resets them.
+      bool sendsSet;
       bool setPos;
       int macroVolMul;
       // pan macros run at 0..255 (the pan registers are a full byte per ear);
@@ -55,6 +60,7 @@ class DivPlatformGP: public DivDispatch {
         panR(128),
         sendA(0),
         sendB(0),
+        sendsSet(false),
         setPos(false),
         macroVolMul(255),
         macroPanMul(255),
