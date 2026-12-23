@@ -3273,24 +3273,41 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
         const int wstepf=0x100;
         auto wordGrid=[&](const char* grp, const char* const* names, const char* const* tips, unsigned short* words)->bool {
           bool changed=false;
+          // a real table (label column + value column per pair) so that
+          // longer names like A10/A11 cannot push their input out of line
+          // with the other cells
+          float labelW=0.0f;
           for (int i=0; i<12; i++) {
-            if ((i&3)!=0) ImGui::SameLine();
-            ImGui::PushID(grp);
-            ImGui::PushID(i);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(names[i]);
-            ImGui::SameLine();
-            unsigned short v=words[i];
-            ImGui::SetNextItemWidth(72.0f*dpiScale);
-            if (ImGui::InputScalar("##GPfxWord",ImGuiDataType_U16,&v,&wstep,&wstepf,"%04X")) {
-              words[i]=v;
-              changed=true;
-            } rightClickable
-            if (ImGui::IsItemHovered()) {
-              ImGui::SetTooltip("%s",tips[i]);
+            float w=ImGui::CalcTextSize(names[i]).x;
+            if (w>labelW) labelW=w;
+          }
+          labelW+=ImGui::GetStyle().ItemSpacing.x;
+          if (ImGui::BeginTable(grp,8,ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoSavedSettings)) {
+            for (int c=0; c<4; c++) {
+              ImGui::TableSetupColumn("##GPfxLabel",ImGuiTableColumnFlags_WidthFixed,labelW);
+              ImGui::TableSetupColumn("##GPfxValue",ImGuiTableColumnFlags_WidthFixed,72.0f*dpiScale);
             }
-            ImGui::PopID();
-            ImGui::PopID();
+            for (int i=0; i<12; i++) {
+              if ((i&3)==0) ImGui::TableNextRow();
+              ImGui::TableNextColumn();
+              ImGui::PushID(grp);
+              ImGui::PushID(i);
+              ImGui::AlignTextToFramePadding();
+              ImGui::TextUnformatted(names[i]);
+              ImGui::TableNextColumn();
+              unsigned short v=words[i];
+              ImGui::SetNextItemWidth(-FLT_MIN);
+              if (ImGui::InputScalar("##GPfxWord",ImGuiDataType_U16,&v,&wstep,&wstepf,"%04X")) {
+                words[i]=v;
+                changed=true;
+              } rightClickable
+              if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s",tips[i]);
+              }
+              ImGui::PopID();
+              ImGui::PopID();
+            }
+            ImGui::EndTable();
           }
           return changed;
         };
@@ -3311,25 +3328,39 @@ bool FurnaceGUI::drawSysConf(int chan, int sysPos, DivSystem type, DivConfig& fl
             "sweep high end (20-bit ERAM address)",
             "sweep low end / loop point (20-bit ERAM address)",
             "current sweep position (20-bit ERAM address)"};
+          float labelW=0.0f;
           for (int i=0; i<3; i++) {
-            if (i!=0) ImGui::SameLine();
-            ImGui::PushID("LINE");
-            ImGui::PushID(i);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(lname[i]);
-            ImGui::SameLine();
-            unsigned int v=wn[i];
-            ImGui::SetNextItemWidth(96.0f*dpiScale);
-            if (ImGui::InputScalar("##GPfxLineWord",ImGuiDataType_U32,&v,&wstep,&wstepf,"%05X")) {
-              if (v>0xfffff) v=0xfffff;
-              wn[i]=v;
-              edited=true;
-            } rightClickable
-            if (ImGui::IsItemHovered()) {
-              ImGui::SetTooltip("%s",ltip[i]);
+            float w=ImGui::CalcTextSize(lname[i]).x;
+            if (w>labelW) labelW=w;
+          }
+          labelW+=ImGui::GetStyle().ItemSpacing.x;
+          if (ImGui::BeginTable("GPfxLineTable",6,ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoSavedSettings)) {
+            for (int c=0; c<3; c++) {
+              ImGui::TableSetupColumn("##GPfxLineLabel",ImGuiTableColumnFlags_WidthFixed,labelW);
+              ImGui::TableSetupColumn("##GPfxLineValue",ImGuiTableColumnFlags_WidthFixed,96.0f*dpiScale);
             }
-            ImGui::PopID();
-            ImGui::PopID();
+            ImGui::TableNextRow();
+            for (int i=0; i<3; i++) {
+              ImGui::TableNextColumn();
+              ImGui::PushID("LINE");
+              ImGui::PushID(i);
+              ImGui::AlignTextToFramePadding();
+              ImGui::TextUnformatted(lname[i]);
+              ImGui::TableNextColumn();
+              unsigned int v=wn[i];
+              ImGui::SetNextItemWidth(-FLT_MIN);
+              if (ImGui::InputScalar("##GPfxLineWord",ImGuiDataType_U32,&v,&wstep,&wstepf,"%05X")) {
+                if (v>0xfffff) v=0xfffff;
+                wn[i]=v;
+                edited=true;
+              } rightClickable
+              if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s",ltip[i]);
+              }
+              ImGui::PopID();
+              ImGui::PopID();
+            }
+            ImGui::EndTable();
           }
         }
 
