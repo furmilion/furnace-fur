@@ -16,3 +16,7 @@ sc55mon
 nuked-sc55/build/
 __pycache__/
 !nuked-sc55/dumps/*.csv
+probe_gpdefault
+probe_loop
+probe_tv
+probe_chip
