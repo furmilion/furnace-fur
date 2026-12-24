@@ -534,15 +534,22 @@ struct DivInstrumentGP {
   DivInstrumentGP():
     volInit(0),
     relEnable(false),
-    cutInit(1),
+    cutInit(0),
     cutDamp(77),
     cutHighpass(true),
     sendA(0),
     sendB(0) {
-    // defaults reproduce the fixed v0 mix: snap to 127, filter wide open
+    // defaults reproduce the fixed v0 mix: snap to 127, filter wide open.
+    // The cutoff default is 0 (not 1): the filter's default tap is HIGHPASS,
+    // and for a highpass the cutoff direction is inverted - 0 Hz passes
+    // everything including DC, while the previous default of 1 is ~45 Hz and
+    // removed the DC component (measured on a looped DC sample, gain 0.2495,
+    // audioHiPass=0: cutoff 1 -> mean 7.0, cutoff 0 -> mean 2996.0). Keeping
+    // the DC intact matters when inspecting the loop-DC behaviour of the
+    // FCE-DPCM encoder, so a fresh instrument must not filter it away.
     vol.point.push_back(DivInstrumentGPPoint(127,0xba));
     rel.point.push_back(DivInstrumentGPPoint(0,0x40));
-    cut.point.push_back(DivInstrumentGPPoint(1,0xba));
+    cut.point.push_back(DivInstrumentGPPoint(0,0xba));
   }
 };
 

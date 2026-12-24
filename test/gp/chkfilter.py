@@ -60,7 +60,9 @@ def chain_bytes(points):
 def build_fur(path, rows, sample='noise', secs=2.0,
               volInit=200, volChain=((255,0xba),),
               cutInit=255, cutChain=(),
-              cutDamp=127, cutHighpass=0, sendA=0, sendB=0):
+              cutDamp=127, cutHighpass=0, sendA=0, sendB=0,
+              loopStart=-1, loopEnd=-1, sampleRate=SR, pcmData=None,
+              gpRaw=None, smRaw=None, extraSamples=None):
   # rows: list of dicts {'note':bool,'fx':[(id,val),...]}; row 0 carries the
   # note+ins+vol when 'note' is true. missing entries are empty rows.
   hdr=b'-Furnace module-'+struct.pack('<HHI',244,0,32)+b'\x00'*8
@@ -73,7 +75,8 @@ def build_fur(path, rows, sample='noise', secs=2.0,
   inf2+=b'\x01'+struct.pack('<I',1)+struct.pack('<I',0)
   inf2+=b'\x02'+struct.pack('<I',1)+struct.pack('<I',0)
   inf2+=b'\x04'+struct.pack('<I',1)+struct.pack('<I',0)
-  inf2+=b'\x06'+struct.pack('<I',1)+struct.pack('<I',0)
+  nSmp=1+(len(extraSamples) if extraSamples else 0)
+  inf2+=b'\x06'+struct.pack('<I',nSmp)+b'\x00'*4*nSmp
   inf2+=b'\x07'+struct.pack('<I',1)+struct.pack('<I',0)+b'\x00'
   sng2=struct.pack('<f',50.0)+struct.pack('<BB',1,0)+struct.pack('<HH',32,1)
   sng2+=struct.pack('<BB',4,16)+struct.pack('<HH',150,150)+struct.pack('<B',1)
@@ -88,14 +91,21 @@ def build_fur(path, rows, sample='noise', secs=2.0,
   gpfeat=bytes([4,volInit&255])+chain_bytes(volChain)+bytes([0])+chain_bytes(())+ \
          bytes([cutInit&255])+chain_bytes(cutChain)+ \
          bytes([cutDamp&255,cutHighpass&1,sendA&255,sendB&255])
-  smfeat=struct.pack('<HBB',0,2,0)
+  if gpRaw is not None: gpfeat=bytes(gpRaw)
+  smfeat=struct.pack('<HBB',0,2,0) if smRaw is None else bytes(smRaw)
   ins2=struct.pack('<HBB',260,68,0)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+b'EN'
   N=int(SR*secs)
-  smp2=cstr('noise')+struct.pack('<III',N,SR,SR)+bytes([16,0,0,0])
-  smp2+=struct.pack('<ii',-1,-1)
+  if pcmData is not None:
+    data=np.asarray(pcmData,dtype=np.int16); N=len(data)
+    smp2=cstr('pcm')+struct.pack('<III',N,sampleRate,sampleRate)+bytes([16,0,0,0])
+  else:
+    data=np.zeros(N,dtype=np.int16)
+    smp2=cstr(sample)+struct.pack('<III',N,sampleRate,sampleRate)+bytes([16,0,0,0])
+  smp2+=struct.pack('<ii',loopStart,loopEnd)
   for i in range(4): smp2+=struct.pack('<I',0xffffffff)
-  data=np.zeros(N,dtype=np.int16)
-  if sample=='noise':
+  if pcmData is not None:
+    pass
+  elif sample=='noise':
     rng=np.random.RandomState(1234)
     data[:]=rng.randint(-20000,20000,N).astype(np.int16)
   elif sample=='click':
@@ -104,6 +114,18 @@ def build_fur(path, rows, sample='noise', secs=2.0,
     t=np.arange(N)/SR
     data[:]=(15000*(2*((t*220.0)%1.0)-1)).astype(np.int16)
   smp2+=data.tobytes()
+  # extraSamples: list of (pcm ndarray, loopStart, loopEnd, sampleRate) appended
+  # as further SMP2 chunks - used to reproduce multi-sample wave-ROM layouts
+  # (the exponent-nibble collision bug needs at least two samples).
+  extra=b''
+  if extraSamples:
+    for k,(epcm,els,ele,erate) in enumerate(extraSamples):
+      ed=np.asarray(epcm,dtype=np.int16)
+      e=cstr('pcm%d'%k)+struct.pack('<III',len(ed),erate,erate)+bytes([16,0,0,0])
+      e+=struct.pack('<ii',els,ele)
+      for i in range(4): e+=struct.pack('<I',0xffffffff)
+      e+=ed.tobytes()
+      extra+=chunk(b'SMP2',e)
   NOTE=108
   pat=b''
   n=0
@@ -139,6 +161,16 @@ def build_fur(path, rows, sample='noise', secs=2.0,
   flag_pos=len(out); out+=chunk(b'FLAG',flag)
   ins2_pos=len(out); out+=chunk(b'INS2',ins2)
   smp2_pos=len(out); out+=chunk(b'SMP2',smp2)
+  extra_pos=[]
+  if extraSamples:
+    for k,(epcm,els,ele,erate) in enumerate(extraSamples):
+      ed=np.asarray(epcm,dtype=np.int16)
+      e=cstr('pcm%d'%k)+struct.pack('<III',len(ed),erate,erate)+bytes([16,0,0,0])
+      e+=struct.pack('<ii',els,ele)
+      for i in range(4): e+=struct.pack('<I',0xffffffff)
+      e+=ed.tobytes()
+      extra_pos.append(len(out))
+      out+=chunk(b'SMP2',e)
   patn_pos=len(out); out+=chunk(b'PATN',patn)
   body=bytes(out[inf2_pos+8:inf2_pos+8+len(inf2)])
   def find_ptr(marks):
@@ -147,15 +179,18 @@ def build_fur(path, rows, sample='noise', secs=2.0,
   patch(find_ptr(b'\x01\x01\x00\x00\x00'),sng2_pos)
   patch(find_ptr(b'\x02\x01\x00\x00\x00'),flag_pos)
   patch(find_ptr(b'\x04\x01\x00\x00\x00'),ins2_pos)
-  patch(find_ptr(b'\x06\x01\x00\x00\x00'),smp2_pos)
+  so=find_ptr(b'\x06'+struct.pack('<I',nSmp))
+  patch(so,smp2_pos)
+  for k,ep in enumerate(extra_pos):
+    patch(so+4+4*k,ep)
   patch(find_ptr(b'\x07\x01\x00\x00\x00'),patn_pos)
   open(path,'wb').write(out)
 
-def render(fur,wav):
+def render(fur,wav,env=None):
   if os.path.exists(wav): os.remove(wav)
   subprocess.run([FURNACE,'-console','-nostatus','-nocontrols','-audio','pipe',
                   '-output',wav,'-outformat','s16','-loops','1',fur],
-                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env)
   assert os.path.exists(wav), 'no render'
 
 def read_wav(path):

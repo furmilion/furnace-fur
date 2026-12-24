@@ -48,7 +48,11 @@
  *                jumps to AddrLoop exactly. For one-shot samples AddrLoop is
  *                set to AddrEnd so the voice parks on a zero delta.
  * Loop regions must accumulate to exactly 0 over [loopStart, loopEnd) or the
- * accumulator drifts on every pass; the encoder enforces this.
+ * accumulator drifts on every pass. The encoder enforces this for both the
+ * stored delta sum and the chip's folded accumulator step (each loop block
+ * runs at an even scale, see fceEncode in sample.cpp), and DivSample::render
+ * inserts a one-sample seam intro so the first loop pass enters the loop in
+ * the same state as every wrap-around.
  *
  * Reverse (AddrControl b7) and ping-pong (b6) playback:
  *   the hardware walks the address backwards and simply ADDS the deltas it
@@ -1134,11 +1138,6 @@ void DivPlatformGP::renderSamples(int chipID) {
     bool reverse=(s->loopMode==DIV_SAMPLE_LOOP_BACKWARD);
     bool pingpong=(s->loopMode==DIV_SAMPLE_LOOP_PINGPONG);
 
-    // one-shot: park on a 16-position zero-delta guard block - after the
-    // data when played forward, before it when played in reverse.
-    unsigned int guard=looped?0:16;
-    unsigned int total=deltaCount+guard;
-
     // Placement rule: a sample is placed into a bank only if its WHOLE stream
     // (deltas + guard block) fits that bank's data area [0x8000, 0x100000).
     // The play pointer is 20-bit and the bank is latched per voice at key-on,
@@ -1146,34 +1145,67 @@ void DivPlatformGP::renderSamples(int chipID) {
     // from the wrong bank - it is never crammed into a bank that cannot hold
     // it in full. Instead it goes to the next bank, and if no bank can hold
     // it (larger than any bank's data area) it is skipped with a warning.
+    //
+    // EVERY stream starts on a 16-byte block boundary, and so does the guard
+    // block. The chip's per-block exponent nibble lives at ROM byte
+    // (blockAddr>>5), low nibble when bit 4 of the block address is clear and
+    // high nibble otherwise, so two blocks collide exactly when their addresses
+    // are congruent modulo 32 - i.e. when they are NOT on a 16-byte grid.
+    // Measured (the reported "accumulating DC" bug): with two samples in one
+    // module, sample 0 had 65 deltas and sample 1 started at 0x8041, so sample
+    // 1's block 0 and sample 0's block 4 BOTH wrote the low nibble of ROM byte
+    // 0x402. The chip then read exponent 6 instead of 5 for sample 0's last
+    // block, that block contributed twice as much as intended on every loop
+    // pass (+2048 measured), and the loop DC accumulated without bound. On a
+    // 16-byte grid the address -> (nibble byte, half) map is injective
+    // (verified: 0 collisions over 4096 blocks), so aligned streams can never
+    // share a nibble.
+    size_t alignedPos=((size_t)bankPos+15)&~(size_t)15;
+    size_t total;
+    if (looped) {
+      total=(size_t)deltaCount;
+    } else if (reverse) {
+      // guard block sits just before the data (the data starts 16 bytes in)
+      total=(size_t)deltaCount+16;
+    } else {
+      // forward one-shot: the guard block starts at the next block boundary
+      // after the data, so its scale-1 exponent cannot land on the last data
+      // block's nibble (same collision, within a single sample)
+      total=(((size_t)deltaCount+15)&~(size_t)15)+16;
+    }
     if (total>FCE_BANK_DATA) {
       // larger than any bank's data area - it can never be placed
-      logW("GP: sample %d (%u bytes) does not fit in one wave ROM bank, skipping!",i,total);
+      logW("GP: sample %d (%u bytes) does not fit in one wave ROM bank, skipping!",i,(unsigned int)total);
       sampleOff[i]=0;
       continue;
     }
-    if (bankPos+total>FCE_BANK_DATA) {
+    if (alignedPos+total>FCE_BANK_DATA) {
       bank++;
-      bankPos=0;
+      alignedPos=0;
     }
     if (bank>=16) {
       logW("out of GP wave ROM for sample %d!",i);
       break;
     }
     // explicit guarantee (never place where there is not enough room)
-    if (FCE_DATA_BASE+bankPos+total>FCE_BANK_SIZE) {
+    if (FCE_DATA_BASE+alignedPos+total>FCE_BANK_SIZE) {
       logW("GP: sample %d does not fit in wave ROM bank %u, skipping!",i,bank);
       sampleOff[i]=0;
       continue;
     }
+    bankPos=alignedPos;
     // Narrow (512KiB select) mode can only address FCE banks 0..3 (4MiB).
     // Anything beyond that needs the chip's 2MiB-select mode, where all 16
     // banks are reachable.
     if (bank>=4) romWideBanks=true;
 
     unsigned int bankBase=bank*FCE_BANK_SIZE;
-    unsigned int dataAddr=(unsigned int)(FCE_DATA_BASE+bankPos);
-    unsigned int streamAddr=dataAddr+(reverse&&!looped?16:0);
+    unsigned int dataAddr=(unsigned int)(FCE_DATA_BASE+bankPos);   // 16-aligned
+    unsigned int streamAddr=dataAddr+(reverse&&!looped?16:0);      // 16-aligned
+    // where the one-shot guard block (zero deltas, scale-1 exponent) lives:
+    // reverse keeps it just before the data; forward puts it at the next
+    // block boundary after the data.
+    unsigned int guardAddr=(!looped && !reverse)?(((streamAddr+deltaCount)+15)&~15u):dataAddr;
 
     // deltas; reverse playback walks the address backwards and adds, so the
     // stream is stored sign-inverted to retrace the waveform
@@ -1195,9 +1227,11 @@ void DivPlatformGP::renderSamples(int chipID) {
         }
       }
     }
-    // guard block: zero deltas with a scale-1 exponent (15)
+    // guard block: zero deltas with a scale-1 exponent (15). Its nibble is
+    // written at guardAddr, which is block-aligned, so it can never overwrite
+    // a data block's exponent.
     if (!looped) {
-      unsigned int gAddr=reverse?dataAddr:(streamAddr+deltaCount);
+      unsigned int gAddr=guardAddr;
       unsigned int gNib=gAddr>>5;
       if (gNib>=FCE_EXP_BASE && gNib<FCE_DATA_BASE) {
         if (gAddr&0x10) {
@@ -1212,23 +1246,35 @@ void DivPlatformGP::renderSamples(int chipID) {
     // AddrControl bits 11:8)
     unsigned int absBase=bankBase+streamAddr;
     if (looped) {
-      // whole-sample loops carry a one-sample seam-predecessor intro in the
-      // stream (see DivSample::render) - the loop proper starts at 1 then
+      // Streams encoded by DivSample::render carry a one-sample seam intro
+      // in front of the loop (see fceEncode's caller in sample.cpp): the
+      // loop proper starts one position after the sample's loopStart. The
+      // stream length tells the two conventions apart - with the seam the
+      // delta count is loopEnd+1, without it (pre-stored FCE-DPCM data
+      // written by older builds, or streams laid out by hand) it is loopEnd.
+      // For whole-sample loops both readings agree (loopStart 0 -> 1).
       unsigned int ls=(unsigned int)s->loopStart;
-      if (ls==0 && deltaCount>1) ls=1;
+      if (deltaCount==(unsigned int)s->loopEnd+1) {
+        ls=ls+1;
+      } else if (ls==0 && deltaCount>1) {
+        ls=1;
+      }
       if (!reverse) {
         sampleOff[i]=absBase;
         sampleEndOff[i]=absBase+deltaCount-1;
         sampleLoopOff[i]=absBase+ls;
       } else {
         // walk down from the top of the loop, restart there after hitting
-        // the loop start
+        // the loop start (the seam convention shifts the low end the same
+        // way as the forward loop address)
         sampleOff[i]=absBase+deltaCount-1;
-        sampleEndOff[i]=absBase+(unsigned int)s->loopStart;
+        sampleEndOff[i]=absBase+ls;
         sampleLoopOff[i]=absBase+deltaCount-1;
       }
     } else {
-      unsigned int park=reverse?(bankBase+dataAddr):(absBase+deltaCount+15);
+      // park inside the guard block (zero deltas, scale 1) so a finished
+      // one-shot voice contributes nothing - not even a DC step
+      unsigned int park=bankBase+guardAddr;
       sampleOff[i]=reverse?(absBase+deltaCount-1):absBase;
       sampleEndOff[i]=park;
       sampleLoopOff[i]=park;

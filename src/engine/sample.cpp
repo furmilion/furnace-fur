@@ -22,6 +22,7 @@
 #include "../fileutils.h"
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 #ifdef HAVE_SNDFILE
 #include "sfWrapper.h"
 #endif
@@ -1310,6 +1311,21 @@ signed char adpcmKTable[16]={
 // position back to loopStart) lives AT loopStart, so the loop sum is exactly
 // zero and the hardware can jump there forever. This matches the chip's
 // "jump lands exactly on AddrLoop" behavior.
+//
+// The chip's DPCM step is: accum += inc(delta*scale), where
+// inc(x) = (x>>1)+(x&1) (its addclip20 fold - see renderVoice in
+// platform/sound/gp/gp.cpp). The delta sum of a loop pass is therefore
+// doubled in the accumulator and each term rounded, so the plain delta sum
+// being 0 is NOT enough for a seamless loop: the sum of the folded terms
+// must be 0 as well. Keeping every loop block at an even scale (>= 2) makes
+// every term even, inc(x) = x/2 exactly, and both sums close together -
+// the stored stream decodes to the sample and the chip's accumulator comes
+// back to exactly where it started on every pass. Blocks that would have to
+// quantize at scale 1 are bumped to 2 (their deltas are small; the doubled
+// step is inaudible), and the loop region is closed at its natural scales
+// instead of the old forced scale-1 "closure block" (which could not close
+// loud loops at all and destroyed the block it landed on - the source of
+// the accumulated DC the user reported with a saw-wave loop).
 // ---------------------------------------------------------------------------
 
 static inline int fceScaleToNibble(int scale) {
@@ -1330,8 +1346,15 @@ static inline int fceNibbleToScale(int nib) {
 
 // `targets` = desired accumulator values (one per stored position).
 // Quantization is error-feedback (bounded tracking error) with per-16-sample
-// block scales; the loop sum of the encoded stream is closed exactly using a
-// fine-granularity block (scale 1) inside the loop.
+// block scales; for looped streams the loop region is closed so that BOTH
+//   sum(delta*scale)        (what fceDecode plays back) and
+//   sum(inc(delta*scale))   (what the chip's DPCM accumulator adds per pass)
+// are exactly 0 over [loopStart, count).
+static inline int fceFoldInc(int64_t x) {
+  // the chip's addclip20(accum, x>>1, x&1) step: x>>1 plus the carry bit.
+  // Arithmetic shift: this is floor((x+1)/2) for negative x too.
+  return (int)((x>>1)+(x&1));
+}
 static void fceEncode(const int* targets, unsigned int count, bool looped,
                       unsigned int loopStart,
                       std::vector<unsigned char>& deltas,
@@ -1344,15 +1367,23 @@ static void fceEncode(const int* targets, unsigned int count, bool looped,
   unsigned int blocks=(count+15)>>4;
   deltas.assign(count,0);
   nibbles.assign(blocks,0);
+  bool loopRegion=looped && loopStart<count;
 
   // 1. ideal deltas
+  // targets[] already carries the one-sample seam intro for looped streams
+  // (inserted at the sample's loopStart by the caller), and loopStart here is
+  // the index of the FIRST DELTA OF THE LOOP - the slot that receives the
+  // wrap step (from the last loop position back to the loop's entry value).
+  // ideal[0] is always the key-on start: the accumulator begins at 0, so the
+  // first delta must build the first target, whatever the loop layout is.
   std::vector<int> ideal(count,0);
-  if (looped && loopStart<count) {
+  if (loopRegion) {
     ideal[0]=targets[0]; // key-on start (accum 0 -> targets[0])
     for (unsigned int i=1; i<count; i++) ideal[i]=targets[i]-targets[i-1];
-    // wrap step: plays at loopStart on every loop iteration
+    // wrap step: plays at loopStart (the loop's first delta) on every
+    // loop iteration, bringing the accumulator from the last loop position
+    // back to the seam value.
     ideal[loopStart]=targets[loopStart]-targets[count-1];
-    if (loopStart==0) ideal[0]=targets[0]-targets[count-1];
   } else {
     ideal[0]=targets[0]; // key-on start (accum 0 -> targets[0])
     for (unsigned int i=1; i<count; i++) ideal[i]=targets[i]-targets[i-1];
@@ -1376,27 +1407,19 @@ static void fceEncode(const int* targets, unsigned int count, bool looped,
     scale[b]=s;
   }
 
-  // 3. looped: guarantee one scale-1 block fully inside the loop region so
-  // the loop sum can be closed with unit granularity (its deltas are usually
-  // tiny anyway - quiet/flat regions quantize losslessly at scale 1).
-  unsigned int closureBase=0;
-  bool haveClosure=false;
-  if (looped && loopStart<count) {
-    int best=-1;
-    unsigned int lb=(loopStart+15)/16;      // first block fully inside loop
-    unsigned int le=(count-1)/16;           // last block (always inside)
-    for (unsigned int b=lb; b<=le; b++) {
-      if (best<0 || blockMax[b]<blockMax[best]) best=(int)b;
+  // 3. looped: every block that touches the loop region must have an EVEN
+  // scale (>= 2) so each delta*scale is even and the chip's folded
+  // increment is exactly half of it - then closing the plain loop sum to 0
+  // closes the chip's accumulator sum too. Also re-check that no loop delta
+  // would rail at +/-127 at its scale (the old forced scale-1 closure block
+  // did exactly that and destroyed the block it landed on); doubling the
+  // scale of an over-driven loop block costs at most one extra bit of
+  // quantization error and only happens when it is really needed.
+  if (loopRegion) {
+    for (unsigned int b=loopStart>>4; b<blocks; b++) {
+      if (scale[b]<2) scale[b]=2;
+      while (scale[b]<2048 && blockMax[b]>127*scale[b]) scale[b]<<=1;
     }
-    if (best<0) {
-      // tiny loop: fall back to the (partial) loopStart block
-      best=(int)(loopStart/16);
-    }
-    scale[best]=1;
-    closureBase=(unsigned int)best*16;
-    haveClosure=true;
-    // re-check: scale-1 may clamp large deltas in that block; that only
-    // distorts the quietest block of the loop - acceptable.
   }
 
   // 4. error-feedback quantization
@@ -1404,7 +1427,7 @@ static void fceEncode(const int* targets, unsigned int count, bool looped,
     int e=0;
     for (unsigned int i=0; i<count; i++) {
       unsigned int b=i>>4;
-      if (looped && i==loopStart && loopStart>0) e=0; // fresh state at loop entry
+      if (looped && i==loopStart && loopStart>0) e=0; // fresh state at loop entry (wrap slot = the seam)
       int s=scale[b];
       int x=ideal[i]+e;
       int q;
@@ -1417,21 +1440,51 @@ static void fceEncode(const int* targets, unsigned int count, bool looped,
     }
   }
 
-  // 5. close the loop sum exactly via the scale-1 closure block
-  if (looped && haveClosure && count>loopStart) {
+  // 5. close the loop sums exactly, at the blocks' natural scales. The
+  // closed region is [loopStart, count): measured directly in the engine (a
+  // per-tap trace of the chip's DPCM loop on a looped saw), the first pass
+  // consumes positions 0..count-1 and every loop pass consumes
+  // [loopStart .. count-1] - the chip's AddrLoop register points exactly at
+  // the loop's first delta (the seam slot's successor in the target array,
+  // where the wrap step lives). The loop sum is
+  // a multiple of the smallest loop scale, so it can be walked to 0 with +/-1
+  // delta steps on the finest blocks; every step changes the decoded sum by
+  // scale and the chip's folded sum by scale/2 (even), so both land on
+  // exactly 0 together. Sweeps run until both sums are 0 (bounded; a loop
+  // with no headroom left cannot be closed further).
+  if (loopRegion && count>loopStart) {
     int64_t sum=0;
+    int64_t csum=0;
     for (unsigned int i=loopStart; i<count; i++) {
-      sum+=(int64_t)scale[i>>4]*(signed char)deltas[i];
+      int64_t d=(int64_t)scale[i>>4]*(signed char)deltas[i];
+      sum+=d;
+      csum+=fceFoldInc(d);
     }
-    unsigned int cbase=closureBase;
-    if (cbase<loopStart) cbase=loopStart; // partial-block fallback
-    for (unsigned int i=cbase; i<count && i<cbase+16 && sum!=0; i++) {
-      if (i<loopStart) continue;
-      signed char q=(signed char)deltas[i];
-      int64_t step=scale[i>>4]; // = 1 on the closure block
-      if (sum>0 && q>-127) { q--; sum-=step; }
-      else if (sum<0 && q<127) { q++; sum+=step; }
-      deltas[i]=(unsigned char)(q&0xff);
+    for (int sweep=0; sweep<8 && (sum!=0 || csum!=0); sweep++) {
+      for (unsigned int i=loopStart; i<count && (sum!=0 || csum!=0); i++) {
+        signed char q=(signed char)deltas[i];
+        int64_t step=scale[i>>4];
+        int64_t d0=step*q;
+        int64_t inc0=fceFoldInc(d0);
+        // prefer moving in the direction that reduces both sums
+        for (int dir=-1; dir<=1; dir+=2) {
+          int64_t q2=(int64_t)q+dir;
+          if (q2<-127 || q2>127) continue;
+          int64_t d1=step*q2;
+          int64_t inc1=fceFoldInc(d1);
+          int64_t nsum=sum+(d1-d0);
+          int64_t ncsum=csum+(inc1-inc0);
+          // accept if it does not make either sum worse and improves the
+          // total; the strict-improvement test guarantees termination.
+          if ((llabs(nsum)+llabs(ncsum))<(llabs(sum)+llabs(csum)) ||
+              (nsum==0 && ncsum==0)) {
+            deltas[i]=(unsigned char)(q2&0xff);
+            sum=nsum;
+            csum=ncsum;
+            break;
+          }
+        }
+      }
     }
   }
 
@@ -1709,28 +1762,53 @@ void DivSample::render(unsigned int formatMask) {
       bool fceLooped=isLoopable();
       unsigned int fceCount=fceLooped?(unsigned int)loopEnd:((samples+15)&~15u);
       if (fceCount<1) fceCount=1;
-      // A whole-sample loop (loopStart 0) has no intro to key on through, and
-      // the delta at loop start would have to serve both as key-on step and as
-      // the wrap step from the end of the loop - which silently shifts the
-      // first loop pass by the last sample value. Prepend one sample holding
-      // the seam predecessor (the last loop sample) as a one-sample intro and
-      // start the loop at 1 instead; the renderSamples side mirrors this.
-      bool fcePad=fceLooped && loopStart==0;
-      if (fcePad) fceCount++;
+      // A looped stream's first pass enters the loop at loopStart, but the
+      // wrap step stored there is the step from the END of the loop - which
+      // silently shifts the whole first pass by (target[loopStart-1] -
+      // target[loopEnd-1]): a constant DC offset that no loop-sum closure can
+      // remove (measured: saw, loop 16..64 rendered a constant -11517 offset).
+      // Insert one seam sample holding the seam predecessor (the last loop
+      // sample) at index loopStart, so the wrap step has its own slot and the
+      // loop proper starts one position later (loopStart+1); renderSamples
+      // mirrors this in the chip's AddrLoop register. This applies to every
+      // looped sample, not just whole-sample loops (loopStart 0, which used
+      // to be the only case handled here).
+      bool fceSeam=fceLooped && loopStart>=0 && loopStart<loopEnd;
+      // fceEncode's loopStart parameter is the index of the loop's FIRST
+      // DELTA: after the seam sample has been inserted at loopStart, the loop
+      // proper starts at loopStart+1, and the wrap step lives in exactly that
+      // first loop delta. The chip's AddrLoop register mirrors this.
+      unsigned int fceLoopStart=fceLooped?(unsigned int)loopStart:0;
+      if (fceSeam) fceLoopStart++;
+      if (fceSeam) fceCount++;
       if (!initInternal(DIV_SAMPLE_DEPTH_FCE_DPCM,fceCount)) return;
       std::vector<int> fceTargets(fceCount);
-      unsigned int fceOff=fcePad?1:0;
-      if (fcePad) {
+      if (fceSeam) {
+        // seam AT loopStart (the wrap step's own slot); loop proper starts at
+        // loopStart+1, so the loop's first delta plays from the seam value and
+        // its last delta returns to it - the entry state matches every wrap.
         unsigned int src=(loopEnd>0)?(unsigned int)loopEnd-1:0;
         if (src>=samples) src=samples>0?samples-1:0;
-        fceTargets[0]=((int)data16[src])*4;
-      }
-      for (unsigned int j=0; j<fceCount-fceOff; j++) {
-        unsigned int src=j<samples?j:(samples>0?samples-1:0);
-        fceTargets[j+fceOff]=((int)data16[src])*4;
+        // the seam SAMPLE goes at the sample's own loopStart position; only
+        // fceEncode's loopStart (the loop's first delta) is one past it.
+        unsigned int ls=(unsigned int)loopStart;
+        for (unsigned int j=0; j<ls && j<fceCount; j++) {
+          unsigned int sj=j<samples?j:(samples>0?samples-1:0);
+          fceTargets[j]=((int)data16[sj])*4;
+        }
+        fceTargets[ls]=((int)data16[src])*4;
+        for (unsigned int j=ls+1; j<fceCount; j++) {
+          unsigned int sj=(j-1)<samples?(j-1):(samples>0?samples-1:0);
+          fceTargets[j]=((int)data16[sj])*4;
+        }
+      } else {
+        for (unsigned int j=0; j<fceCount; j++) {
+          unsigned int src=j<samples?j:(samples>0?samples-1:0);
+          fceTargets[j]=((int)data16[src])*4;
+        }
       }
       std::vector<unsigned char> fceDeltas, fceNibbles;
-      fceEncode(fceTargets.data(),fceCount,fceLooped,fcePad?1:(fceLooped?(unsigned int)loopStart:0),fceDeltas,fceNibbles);
+      fceEncode(fceTargets.data(),fceCount,fceLooped,fceLoopStart,fceDeltas,fceNibbles);
       unsigned int fceBlocks=(fceCount+15)>>4;
       lengthFCE=4+fceCount+fceBlocks;
       dataFCE[0]=fceCount&0xff;
