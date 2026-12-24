@@ -1256,8 +1256,8 @@ void DivPlatformGP::setFlags(const DivConfig& flags) {
   gpLib::GpConfig cfg;
   switch (flags.getInt("clockSel",0)) {
     case 1: // SC-55mkI (first-gen silicon)
-      cfg.chipClockHz=24000000;
-      cfg.saturatingFilter=true;
+      cfg.chipClockHz=20000000;   // is for some reason clocked at 20mhz instead of 24
+      cfg.saturatingFilter=true;  // interestingly CPUs of mk1 and mk2 were clocked at half the rate of the sound chip
       break;
     default: // SC-55mkII
       cfg.chipClockHz=24000000;
