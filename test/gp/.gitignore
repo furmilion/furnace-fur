@@ -20,3 +20,6 @@ probe_gpdefault
 probe_loop
 probe_tv
 probe_chip
+probe_svfres
+probe_svfhold
+probe_svfset
