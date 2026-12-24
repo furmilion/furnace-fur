@@ -343,7 +343,13 @@ const char* cmdName[]={
 
   "TEST_REG",
   "GP_REVERB_SEND",
-  "GP_CHORUS_SEND"
+  "GP_CHORUS_SEND",
+  "GP_CUTOFF",
+  "GP_DAMPING",
+  "GP_CUTOFF_RAMP_SPEED",
+  "GP_CUTOFF_RAMP_TARGET",
+  "GP_VOLUME_RAMP_SPEED",
+  "GP_VOLUME_RAMP_TARGET"
 };
 
 // fail build if you forgot to update the array

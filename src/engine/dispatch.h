@@ -353,6 +353,12 @@ enum DivDispatchCmds {
   DIV_CMD_TEST_REG, // (register, value)
   DIV_CMD_GP_REVERB_SEND, // (value) Roland GP: set reverb (Send A) level
   DIV_CMD_GP_CHORUS_SEND, // (value) Roland GP: set chorus (Send B) level
+  DIV_CMD_GP_CUTOFF, // (value) Roland GP: set filter cutoff level
+  DIV_CMD_GP_DAMPING, // (value) Roland GP: set filter damping and type
+  DIV_CMD_GP_CUTOFF_RAMP_SPEED, // (value) Roland GP: set filter ramp speed
+  DIV_CMD_GP_CUTOFF_RAMP_TARGET, // (value) Roland GP: set filter ramp target
+  DIV_CMD_GP_VOLUME_RAMP_SPEED, // (value) Roland GP: set volume ramp speed
+  DIV_CMD_GP_VOLUME_RAMP_TARGET, // (value) Roland GP: set volume ramp target
 
   DIV_CMD_MAX
 };

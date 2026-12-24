@@ -36,6 +36,14 @@ class DivPlatformGP: public DivDispatch {
       // first note-on; once a pattern effect (11xx/12xx) or a macro has set
       // them, note-on no longer resets them.
       bool sendsSet;
+      // TV ramp state driven by the 13xx-18xx pattern effects: the pattern
+      // can take over the cutoff/volume sweep within a note. key-on resets
+      // all of it and re-applies the instrument's filter and envelopes, so
+      // the effects last until the next note.
+      bool cutRampManual; // the pattern owns the cutoff ramp (chain stopped)
+      bool cutRampArmed; // 15xx armed a ramp from idle: the next 16xx sweeps
+      bool volRampManual; // same pair for the volume (Vol1) ramp
+      bool volRampArmed;
       bool setPos;
       int macroVolMul;
       // pan macros run at 0..255 (the pan registers are a full byte per ear);
@@ -52,6 +60,10 @@ class DivPlatformGP: public DivDispatch {
       // voicePass), so the instrument's initial levels are re-asserted once
       // that iteration has passed (see stepEnvelopes)
       bool envInitPending;
+      // pattern-driven (13xx-18xx) ramp state: the sweep rate the last
+      // 15xx/17xx armed with, kept here because the chip register is pinned
+      // to the instant rate whenever a ramp is at rest (see gp.cpp)
+      unsigned char cutRampRate, volRampRate;
       Channel(bool linear=true):
         SharedChannel(127,linear),
         sample(-1),
@@ -61,6 +73,10 @@ class DivPlatformGP: public DivDispatch {
         sendA(0),
         sendB(0),
         sendsSet(false),
+        cutRampManual(false),
+        cutRampArmed(false),
+        volRampManual(false),
+        volRampArmed(false),
         setPos(false),
         macroVolMul(255),
         macroPanMul(255),
@@ -73,7 +89,7 @@ class DivPlatformGP: public DivDispatch {
         envSettleBand(1),
         cutSettleBand(1),
         inRelease(false),
-        envInitPending(false) {}
+        envInitPending(false), cutRampRate(0), volRampRate(0) {}
     };
     Channel chan[28];
     DivDispatchOscBuffer* oscBuf[28];

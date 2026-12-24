@@ -199,6 +199,14 @@ void DivPlatformGP::keyOnChip(int ch) {
   chan[ch].relPos=0;
   chan[ch].cutPos=0;
   chan[ch].inRelease=false;
+  // the pattern's 13xx-18xx ramp state lasts until the next note: the
+  // instrument re-takes control of the filter and the envelopes here
+  chan[ch].cutRampManual=false;
+  chan[ch].cutRampArmed=false;
+  chan[ch].volRampManual=false;
+  chan[ch].volRampArmed=false;
+  chan[ch].cutRampRate=0;
+  chan[ch].volRampRate=0;
   writeRam2(ch,GP_R2_VOL1LEVEL,(unsigned short)(ins->gp.volInit<<7));
   writeRam2(ch,GP_R2_CUTOFFLEVEL,(unsigned short)(ins->gp.cutInit<<7));
   // The chip's key-on iteration is an inactive pass: it zeroes the TV
@@ -233,6 +241,14 @@ void DivPlatformGP::keyOnChip(int ch) {
 
 void DivPlatformGP::keyOffChip(int ch) {
   DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
+  // the note is over: the pattern's ramp state ends with it (the cutoff
+  // ramp stops tracking once the voice is inactive, see calcTv)
+  chan[ch].cutRampManual=false;
+  chan[ch].cutRampArmed=false;
+  chan[ch].volRampManual=false;
+  chan[ch].volRampArmed=false;
+  chan[ch].cutRampRate=0;
+  chan[ch].volRampRate=0;
   if (ins->gp.relEnable && !ins->gp.rel.point.empty()) {
     // release: run the release stage chain; keep the voice keyed on so the
     // DPCM keeps advancing under the fade
@@ -319,11 +335,36 @@ void DivPlatformGP::stepEnvelopes() {
     }
     if (chan[i].envTargetLevel>=0) {
       int level=r.ram2[i][GP_R2_VOL1LEVEL]&0x7fff;
-      if (abs(level-chan[i].envTargetLevel)<=chan[i].envSettleBand) advanceVolChain(i);
+      if (abs(level-chan[i].envTargetLevel)<=chan[i].envSettleBand) {
+        if (chan[i].volRampManual) {
+          // a pattern-driven volume sweep reached its target: hold the
+          // level instead of advancing the instrument's chain. pin the
+          // ramp register to the instant rate - with an exponential-family
+          // rate the shaped branch can collapse the level to zero exactly
+          // at its target (chip quirk, see probe_tv.cpp), so the resting
+          // state must always be the linear instant rate.
+          writeRam2(i,GP_R2_VOL1,(unsigned short)(((chan[i].envTargetLevel>>7)&255)<<8|GP_ENV_RATE_INSTANT));
+          chan[i].volRampManual=false;
+          chan[i].envTargetLevel=-1;
+        } else {
+          advanceVolChain(i);
+        }
+      }
     }
     if (chan[i].cutTargetLevel>=0) {
       int level=r.ram2[i][GP_R2_CUTOFFLEVEL]&0x7fff;
-      if (abs(level-chan[i].cutTargetLevel)<=chan[i].cutSettleBand) advanceCutChain(i);
+      if (abs(level-chan[i].cutTargetLevel)<=chan[i].cutSettleBand) {
+        if (chan[i].cutRampManual) {
+          // a pattern-driven filter sweep reached its target: hold the
+          // level instead of advancing the instrument's chain (same pin as
+          // the volume ramp above).
+          writeRam2(i,GP_R2_CUTOFF,(unsigned short)(((chan[i].cutTargetLevel>>7)&255)<<8|GP_ENV_RATE_INSTANT));
+          chan[i].cutRampManual=false;
+          chan[i].cutTargetLevel=-1;
+        } else {
+          advanceCutChain(i);
+        }
+      }
     }
   }
 }
@@ -657,6 +698,174 @@ int DivPlatformGP::dispatch(DivCommand c) {
       chan[c.chan].sendsSet=true;
       writeSends(c.chan);
       break;
+    case DIV_CMD_GP_CUTOFF: {
+      // 13xx: set the cutoff level directly (00 to FF -> level << 7, the same
+      // scale as the instrument's Initial slider). any running sweep and the
+      // instrument's cutoff chain stop for the rest of this note. the ramp
+      // register is pinned at the instant rate so nothing drifts.
+      unsigned char level=c.value&255;
+      chan[c.chan].cutRampManual=false;
+      chan[c.chan].cutRampArmed=false;
+      chan[c.chan].cutTargetLevel=-1;
+      writeRam2(c.chan,GP_R2_CUTOFFLEVEL,(unsigned short)(level<<7));
+      writeRam2(c.chan,GP_R2_CUTOFF,(unsigned short)((level<<8)|GP_ENV_RATE_INSTANT));
+      break;
+    }
+    case DIV_CMD_GP_DAMPING: {
+      // 14xx: bits 6:0 = TVF damping (0 = self-oscillation at the cutoff
+      // frequency, 127 = heavy damping) - raw, like the instrument's Damping
+      // slider; bit 7 = output tap (0 = lowpass, 1 = highpass). Control
+      // bits 14:8 hold the damping, bit 1 the tap (bit 0 stays clear, as in
+      // keyOnChip).
+      unsigned char v=c.value&255;
+      writeRam2(c.chan,GP_R2_CTRL,(unsigned short)(((v&0x7f)<<8)|((v>>7)?2:0)));
+      break;
+    }
+    case DIV_CMD_GP_CUTOFF_RAMP_SPEED: {
+      // 15xx: set the filter ramp speed. while a ramp is running it is
+      // re-timed toward its current target; from idle the sweep is armed
+      // (the speed is remembered and the level pinned at the instant rate,
+      // so arming is inaudible and the next 16xx starts a real sweep).
+      //
+      // chip quirk (measured, see test/gp/probe_tv.cpp): with an
+      // exponential-family rate byte the ramp's shaped branch can land on
+      // sum2_l=0x8000 when the level sits exactly at its target, and the
+      // 15-bit mask then collapses the level to zero - silence. so the
+      // register is only ever left with an exponential rate while a sweep
+      // is actually moving; at rest it is pinned to the instant rate 0xBA
+      // (linear branch, the level simply holds).
+      unsigned char rate=c.value&255;
+      const gpLib::GP::Regs& r=gp.regs();
+      chan[c.chan].cutRampRate=rate;
+      if (chan[c.chan].cutTargetLevel>=0) {
+        int level=r.ram2[c.chan][GP_R2_CUTOFFLEVEL]&0x7fff;
+        int target=(r.ram2[c.chan][GP_R2_CUTOFF]>>8)&255;
+        if (abs(level-(target<<7))<=gpSettleBand(rate)) {
+          // already there: hold instead of re-timing a finished sweep
+          chan[c.chan].cutRampManual=false;
+          chan[c.chan].cutRampArmed=false;
+          chan[c.chan].cutTargetLevel=-1;
+          writeRam2(c.chan,GP_R2_CUTOFF,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+        } else {
+          chan[c.chan].cutRampManual=true;
+          chan[c.chan].cutRampArmed=false;
+          chan[c.chan].cutSettleBand=gpSettleBand(rate);
+          writeRam2(c.chan,GP_R2_CUTOFF,(unsigned short)((target<<8)|rate));
+        }
+      } else {
+        int level=r.ram2[c.chan][GP_R2_CUTOFFLEVEL]&0x7fff;
+        unsigned char target=(unsigned char)((level>>7)&255);
+        chan[c.chan].cutRampManual=false;
+        chan[c.chan].cutRampArmed=true;
+        writeRam2(c.chan,GP_R2_CUTOFF,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+      }
+      break;
+    }
+    case DIV_CMD_GP_CUTOFF_RAMP_TARGET: {
+      // 16xx: set the filter ramp target. while a ramp is running (the
+      // instrument's envelope, an armed or a manual sweep) the running
+      // sweep's target is changed and it continues at its current speed;
+      // when idle the cutoff level is set directly.
+      unsigned char target=c.value&255;
+      const gpLib::GP::Regs& r=gp.regs();
+      if (chan[c.chan].cutTargetLevel>=0 || chan[c.chan].cutRampArmed) {
+        int level=r.ram2[c.chan][GP_R2_CUTOFFLEVEL]&0x7fff;
+        unsigned char rate;
+        if (chan[c.chan].cutRampManual || chan[c.chan].cutRampArmed) {
+          rate=chan[c.chan].cutRampRate;
+        } else {
+          // the instrument's own envelope is running: keep its stage rate
+          rate=r.ram2[c.chan][GP_R2_CUTOFF]&255;
+        }
+        if (abs(level-(target<<7))<=gpSettleBand(rate)) {
+          // the new target is where we already are: pin and stop
+          chan[c.chan].cutRampManual=false;
+          chan[c.chan].cutRampArmed=false;
+          chan[c.chan].cutTargetLevel=-1;
+          writeRam2(c.chan,GP_R2_CUTOFFLEVEL,(unsigned short)(target<<7));
+          writeRam2(c.chan,GP_R2_CUTOFF,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+        } else {
+          chan[c.chan].cutRampManual=true;
+          chan[c.chan].cutRampArmed=false;
+          chan[c.chan].cutTargetLevel=target<<7;
+          chan[c.chan].cutSettleBand=gpSettleBand(rate);
+          writeRam2(c.chan,GP_R2_CUTOFF,(unsigned short)((target<<8)|rate));
+        }
+      } else {
+        chan[c.chan].cutRampManual=false;
+        chan[c.chan].cutRampArmed=false;
+        chan[c.chan].cutTargetLevel=-1;
+        writeRam2(c.chan,GP_R2_CUTOFFLEVEL,(unsigned short)(target<<7));
+        writeRam2(c.chan,GP_R2_CUTOFF,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+      }
+      break;
+    }
+    case DIV_CMD_GP_VOLUME_RAMP_SPEED: {
+      // 17xx: set the volume ramp speed. this drives Vol1 - the instrument's
+      // volume envelope (volInit and its stage chain); Vol2 is the tracker
+      // volume and stays with the volume column / 0Axy. same rules as 15xx.
+      unsigned char rate=c.value&255;
+      const gpLib::GP::Regs& r=gp.regs();
+      chan[c.chan].volRampRate=rate;
+      if (chan[c.chan].envTargetLevel>=0) {
+        int level=r.ram2[c.chan][GP_R2_VOL1LEVEL]&0x7fff;
+        int target=(r.ram2[c.chan][GP_R2_VOL1]>>8)&255;
+        if (abs(level-(target<<7))<=gpSettleBand(rate)) {
+          chan[c.chan].volRampManual=false;
+          chan[c.chan].volRampArmed=false;
+          chan[c.chan].envTargetLevel=-1;
+          writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+        } else {
+          chan[c.chan].volRampManual=true;
+          chan[c.chan].volRampArmed=false;
+          chan[c.chan].envSettleBand=gpSettleBand(rate);
+          writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|rate));
+        }
+      } else {
+        int level=r.ram2[c.chan][GP_R2_VOL1LEVEL]&0x7fff;
+        unsigned char target=(unsigned char)((level>>7)&255);
+        chan[c.chan].volRampManual=false;
+        chan[c.chan].volRampArmed=true;
+        writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+      }
+      break;
+    }
+    case DIV_CMD_GP_VOLUME_RAMP_TARGET: {
+      // 18xx: set the volume ramp target (Vol1). sweeps while a ramp is
+      // running, sets the level directly when idle. same rules as 16xx.
+      unsigned char target=c.value&255;
+      const gpLib::GP::Regs& r=gp.regs();
+      if (chan[c.chan].envTargetLevel>=0 || chan[c.chan].volRampArmed) {
+        int level=r.ram2[c.chan][GP_R2_VOL1LEVEL]&0x7fff;
+        unsigned char rate;
+        if (chan[c.chan].volRampManual || chan[c.chan].volRampArmed) {
+          rate=chan[c.chan].volRampRate;
+        } else {
+          // the instrument's own envelope is running: keep its stage rate
+          rate=r.ram2[c.chan][GP_R2_VOL1]&255;
+        }
+        if (abs(level-(target<<7))<=gpSettleBand(rate)) {
+          chan[c.chan].volRampManual=false;
+          chan[c.chan].volRampArmed=false;
+          chan[c.chan].envTargetLevel=-1;
+          writeRam2(c.chan,GP_R2_VOL1LEVEL,(unsigned short)(target<<7));
+          writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+        } else {
+          chan[c.chan].volRampManual=true;
+          chan[c.chan].volRampArmed=false;
+          chan[c.chan].envTargetLevel=target<<7;
+          chan[c.chan].envSettleBand=gpSettleBand(rate);
+          writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|rate));
+        }
+      } else {
+        chan[c.chan].volRampManual=false;
+        chan[c.chan].volRampArmed=false;
+        chan[c.chan].envTargetLevel=-1;
+        writeRam2(c.chan,GP_R2_VOL1LEVEL,(unsigned short)(target<<7));
+        writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+      }
+      break;
+    }
     case DIV_CMD_PITCH:
       chan[c.chan].pitch=c.value;
       chan[c.chan].freqChanged=true;

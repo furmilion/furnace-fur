@@ -2852,9 +2852,18 @@ void DivEngine::registerSystems() {
   // Roland GP effect handlers. IDs 11xx/12xx follow the QSound convention
   // (11xx sets the per-channel send into the chip's effect section) and the
   // SC-55's adjacent CC91 (reverb send) / CC93 (chorus send).
+  // 13xx-18xx are the per-voice TVF controls (the C64 in this tracker uses
+  // 13xx for resonance and 14xx for the filter mode; here 13xx is the cutoff
+  // level and 14xx carries the damping and the lowpass/highpass tap bit).
   EffectHandlerMap gpEffectHandlerMap={
       {0x11, {DIV_CMD_GP_REVERB_SEND, _("11xx: Set reverb send level (00 to FF)")}},
       {0x12, {DIV_CMD_GP_CHORUS_SEND, _("12xx: Set chorus send level (00 to FF)")}},
+      {0x13, {DIV_CMD_GP_CUTOFF, _("13xx: Set filter cutoff level (00 to FF)")}},
+      {0x14, {DIV_CMD_GP_DAMPING, _("14xx: Set filter damping (0 to 7F, 0 = self-oscillation) and type (bit 7: 0 = lowpass; 1 = highpass)")}},
+      {0x15, {DIV_CMD_GP_CUTOFF_RAMP_SPEED, _("15xx: Set filter ramp speed (00 to FF)")}},
+      {0x16, {DIV_CMD_GP_CUTOFF_RAMP_TARGET, _("16xx: Set filter ramp target (00 to FF; sweeps while a ramp is running, sets directly when idle)")}},
+      {0x17, {DIV_CMD_GP_VOLUME_RAMP_SPEED, _("17xx: Set volume ramp speed (00 to FF)")}},
+      {0x18, {DIV_CMD_GP_VOLUME_RAMP_TARGET, _("18xx: Set volume ramp target (00 to FF; sweeps while a ramp is running, sets directly when idle)")}},
   };
 
   sysDefs[DIV_SYSTEM_GP]=new DivSysDef(
