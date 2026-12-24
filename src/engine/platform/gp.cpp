@@ -413,18 +413,25 @@ void DivPlatformGP::writeSends(int ch) {
 //   hi/64 + mix*(lo_d/64)/(1-f0/64)/(1-hi/64) < ~0.85
 // so the comb feedback maps to 16..48, the damping pole to 0..24 and the
 // effects-envelope mix gain is fixed at 0.5 (target 64).
-void DivPlatformGP::writeEffectProgram() {
+// The effect program this module asks for, in the engine's precedence
+// order: manual register words (chip config) > captured SC-55 preset >
+// words computed from the legacy sliders. Split out of writeEffectProgram()
+// so onSongLoop() can restore single bytes of it without recomputing the
+// precedence rules.
+void DivPlatformGP::computeEffectProgram(unsigned short* wa, unsigned short* wb, unsigned short* wc, unsigned short* wl, unsigned int* wl3) {
+  for (int i=0; i<12; i++) {
+    wa[i]=0; wb[i]=0; wc[i]=0; wl[i]=0;
+  }
+  for (int i=0; i<3; i++) wl3[i]=0;
   // Manual effect-register mode (chip config): the words below are written
   // to the chip verbatim, taking precedence over presets and sliders. This
   // exposes every coefficient of the effects microprogram directly.
   if (fxManualActive) {
-    for (int i=0; i<12; i++) writeRam2(28,i,fxWordA[i]);
-    for (int i=0; i<12; i++) writeRam2(29,i,fxWordB[i]);
-    for (int i=0; i<12; i++) writeRam2(30,i,fxWordC[i]);
-    for (int i=0; i<12; i++) writeRam2(31,i,fxWordL[i]);
-    writeRam1(31,GP_R1_END,fxWordLine[0]&0xfffff);
-    writeRam1(31,GP_R1_LOOP,fxWordLine[1]&0xfffff);
-    writeRam1(31,GP_R1_CUR,fxWordLine[2]&0xfffff);
+    for (int i=0; i<12; i++) wa[i]=fxWordA[i];
+    for (int i=0; i<12; i++) wb[i]=fxWordB[i];
+    for (int i=0; i<12; i++) wc[i]=fxWordC[i];
+    for (int i=0; i<12; i++) wl[i]=fxWordL[i];
+    for (int i=0; i<3; i++) wl3[i]=fxWordLine[i]&0xfffff;
     return;
   }
   // GS effect-type presets captured from real SC-55 ROMs (gp_presets.h).
@@ -438,22 +445,24 @@ void DivPlatformGP::writeEffectProgram() {
       // (0x3C/0x3D/0x3E) - writing them reconfigures the chip (and word 14
       // zeroes config_reg_3c/3d, killing the output), which is why the
       // captured firmware dumps keep them at 0.
-      for (int i=0; i<12; i++) writeRam2(28,i,pre->fxa[i]);
-      for (int i=0; i<12; i++) writeRam2(29,i,pre->fxb[i]);
-      for (int i=0; i<12; i++) writeRam2(30,i,pre->dac[i]);
-      for (int i=0; i<12; i++) writeRam2(31,i,pre->lfo[i]);
-      writeRam1(31,GP_R1_END,pre->line[0]);
-      writeRam1(31,GP_R1_LOOP,pre->line[1]);
-      writeRam1(31,GP_R1_CUR,pre->line[2]);
+      for (int i=0; i<12; i++) wa[i]=pre->fxa[i];
+      for (int i=0; i<12; i++) wb[i]=pre->fxb[i];
+      for (int i=0; i<12; i++) wc[i]=pre->dac[i];
+      for (int i=0; i<12; i++) wl[i]=pre->lfo[i];
+      for (int i=0; i<3; i++) wl3[i]=pre->line[i];
       return;
     }
   }
   // Legacy "Custom" mode: compute the program from the chip-config sliders.
   // gpFxComputeWords() keeps the exact original formulas, so modules saved
   // before the register editor sound identical.
+  gpFxComputeWords(fxTime,fxDamp,fxReverb,fxChorusRate,fxChorusDepth,fxChorusLevel,wa,wb,wc,wl,wl3);
+}
+
+void DivPlatformGP::writeEffectProgram() {
   unsigned short wa[12], wb[12], wc[12], wl[12];
   unsigned int wl3[3];
-  gpFxComputeWords(fxTime,fxDamp,fxReverb,fxChorusRate,fxChorusDepth,fxChorusLevel,wa,wb,wc,wl,wl3);
+  computeEffectProgram(wa,wb,wc,wl,wl3);
   for (int i=0; i<12; i++) writeRam2(28,i,wa[i]);
   for (int i=0; i<12; i++) writeRam2(29,i,wb[i]);
   for (int i=0; i<12; i++) writeRam2(30,i,wc[i]);
@@ -461,6 +470,132 @@ void DivPlatformGP::writeEffectProgram() {
   writeRam1(31,GP_R1_END,wl3[0]);
   writeRam1(31,GP_R1_LOOP,wl3[1]);
   writeRam1(31,GP_R1_CUR,wl3[2]);
+  // the chip now holds exactly the module's program: nothing to restore
+  memset(dspDirty,0,sizeof(dspDirty));
+}
+
+// The song loops back to the first order. DivEngine::reset() is NOT called on
+// this path (only playSub() resets the dispatches), so anything the pattern
+// wrote through 19xx/1Axx would leak into the next pass and the module would
+// sound different every time around. Put the poked bytes back the way the
+// module wants them and rewind the register latch.
+//
+// Only the bytes that were actually written are touched: rewriting the whole
+// program here would move the chorus line's CUR register, and jumping the
+// running sweep position is audible. (The 11xx/12xx sends are deliberately
+// left alone - they behave like the SC-55's CC91/CC93 and survive the loop,
+// measured in test/gp/chkdsp.py.)
+void DivPlatformGP::onSongLoop() {
+  bool any=false;
+  for (int i=0; i<105; i++) {
+    if (dspDirty[i]) { any=true; break; }
+  }
+  if (!any) {
+    dspRegSel=0;
+    return;
+  }
+  unsigned short wa[12], wb[12], wc[12], wl[12];
+  unsigned int wl3[3];
+  computeEffectProgram(wa,wb,wc,wl,wl3);
+  for (int idx=0; idx<105; idx++) {
+    if (!dspDirty[idx]) continue;
+    dspDirty[idx]=false;
+    if (idx<0x60) {
+      const int grp=28+(idx/0x18);
+      const int w=(idx%0x18)>>1;
+      const int hi=idx&1;
+      unsigned short want=0;
+      switch (grp) {
+        case 28: want=wa[w]; break;
+        case 29: want=wb[w]; break;
+        case 30: want=wc[w]; break;
+        default: want=wl[w]; break;
+      }
+      const unsigned short cur=gp.regs().ram2[grp][w];
+      const unsigned short nv=hi?(unsigned short)((cur&0x00ff)|(want&0xff00))
+                                :(unsigned short)((cur&0xff00)|(want&0x00ff));
+      writeRam2(grp,w,nv);
+    } else {
+      const int li=idx-0x60;
+      static const int lineSlot[3]={GP_R1_END,GP_R1_LOOP,GP_R1_CUR};
+      const int slot=lineSlot[li/3];
+      const int byteIdx=li%3;
+      const unsigned int want=wl3[li/3]&0xfffff;
+      const unsigned int cur=gp.regs().ram1[31][slot]&0xfffff;
+      unsigned int nv;
+      if (byteIdx==0) {
+        nv=(cur&~0x000ffu)|(want&0x000ffu);
+      } else if (byteIdx==1) {
+        nv=(cur&~0x0ff00u)|(want&0x0ff00u);
+      } else {
+        nv=(cur&~0xf0000u)|(want&0xf0000u);
+      }
+      writeRam1(31,slot,nv&0xfffff);
+    }
+  }
+  dspRegSel=0;
+}
+
+// One byte of the DSP effect program's register file, addressed by the
+// 19xx pattern effect and written by 1Axx. The index enumerates BYTES, not
+// words: a pattern effect carries a single byte while the DSP registers are
+// 16-bit (Ram2) or 20-bit (Ram1), so writing one takes two commands.
+//
+//   index  register                contents
+//   00..17 Ram2[28] (fxa)          words 0..11, low byte then high byte
+//   18..2F Ram2[29] (fxb)          words 0..11
+//   30..47 Ram2[30] (dac)          words 0..11
+//   48..5F Ram2[31] (lfo)          words 0..11
+//   60..62 Ram1[31] chorus line    END  bits 7:0 / 15:8 / 19:16
+//   63..65 Ram1[31] chorus line    LOOP bits 7:0 / 15:8 / 19:16
+//   66..68 Ram1[31] chorus line    CUR  bits 7:0 / 15:8 / 19:16
+//   69..FF reserved                the write does nothing
+//
+// Even index = bits 7:0 of the word, odd index = bits 15:8 (little-endian,
+// like the chip's own bus order).
+//
+// Only words 0..11 of each group are reachable. "Words" 12..15 alias the
+// chip's config/select registers at 0x3C/0x3D/0x3E - writing those
+// reconfigures the chip (word 14 zeroes config_reg_3c/3d and kills the
+// output), which is why the captured SC-55 presets leave them at 0 and why
+// they are deliberately not exposed here.
+//
+// Three of the reachable words are recomputed by the effects microprogram on
+// every iteration, so a write to them is gone again within one chip cycle
+// (measured, see test/gp/README.md): fxb words 10/11 (the chorus tap read
+// addresses, rewritten by chorusLfo()), lfo words 9/10 (the chorus crossfade
+// gains) and dac word 9 (the effects channel's own envelope level).
+void DivPlatformGP::writeDspRegByte(int idx, unsigned char val) {
+  const gpLib::GP::Regs& r=gp.regs();
+  if (idx>=0 && idx<105) dspDirty[idx]=true;
+  if (idx<0x60) {
+    const int grp=28+(idx/0x18);      // 28..31
+    const int w=(idx%0x18)>>1;        // word 0..11
+    const int hi=idx&1;               // 0 = low byte, 1 = high byte
+    if (w>11) return;
+    const unsigned short cur=r.ram2[grp][w];
+    const unsigned short nv=hi?(unsigned short)((cur&0x00ff)|((unsigned short)val<<8))
+                              :(unsigned short)((cur&0xff00)|val);
+    writeRam2(grp,w,nv);
+    return;
+  }
+  // Ram1[31] holds the chorus line's three 20-bit registers. Slots 1 and 3
+  // are the running mix sums and stay untouched.
+  const int li=idx-0x60;
+  if (li>=9) return;                  // 69..FF reserved
+  static const int lineSlot[3]={GP_R1_END,GP_R1_LOOP,GP_R1_CUR};
+  const int slot=lineSlot[li/3];
+  const int byteIdx=li%3;
+  const unsigned int cur=r.ram1[31][slot]&0xfffff;
+  unsigned int nv;
+  if (byteIdx==0) {
+    nv=(cur&~0x000ffu)|val;
+  } else if (byteIdx==1) {
+    nv=(cur&~0x0ff00u)|((unsigned int)val<<8);
+  } else {
+    nv=(cur&~0xf0000u)|(((unsigned int)val&0x0fu)<<16);
+  }
+  writeRam1(31,slot,nv&0xfffff);
 }
 
 void DivPlatformGP::acquire(short** buf, size_t len) {
@@ -870,6 +1005,20 @@ int DivPlatformGP::dispatch(DivCommand c) {
       }
       break;
     }
+    case DIV_CMD_GP_DSP_REG_SEL:
+      // 19xx: select the DSP effect program register byte that 1Axx writes.
+      // The latch is chip-wide, like a chip manager's address register: the
+      // DSP section is shared by all 28 voices, so the channel the effect is
+      // written on does not matter.
+      dspRegSel=c.value&0xff;
+      break;
+    case DIV_CMD_GP_DSP_REG_VAL:
+      // 1Axx: write the value to the selected register byte. It takes effect
+      // on the chip's next iteration (the effects microprogram reads these
+      // registers every cycle) and lasts until the song restarts or loops -
+      // reset() rewrites the whole effect program from the module's flags.
+      writeDspRegByte(dspRegSel,(unsigned char)(c.value&0xff));
+      break;
     case DIV_CMD_PITCH:
       chan[c.chan].pitch=c.value;
       chan[c.chan].freqChanged=true;
@@ -1383,6 +1532,12 @@ void DivPlatformGP::reset() {
   gp.write8(0x3d,27|(romWideBanks?0x20:0));
   installWaveRom();
   writeEffectProgram();
+
+  // the 19xx register latch starts at the first fxa byte; the effect program
+  // itself was just rewritten from the module's flags, so anything a previous
+  // pass of the song wrote through 1Axx is gone (same runtime-only rule as
+  // the 11xx/12xx sends)
+  dspRegSel=0;
 
   voiceMask=0;
 

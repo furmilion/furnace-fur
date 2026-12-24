@@ -62,7 +62,8 @@ def build_fur(path, rows, sample='noise', secs=2.0,
               cutInit=255, cutChain=(),
               cutDamp=127, cutHighpass=0, sendA=0, sendB=0,
               loopStart=-1, loopEnd=-1, sampleRate=SR, pcmData=None,
-              gpRaw=None, smRaw=None, extraSamples=None):
+              gpRaw=None, smRaw=None, extraSamples=None,
+              rawFlags=None, extraPats=None):
   # rows: list of dicts {'note':bool,'fx':[(id,val),...]}; row 0 carries the
   # note+ins+vol when 'note' is true. missing entries are empty rows.
   hdr=b'-Furnace module-'+struct.pack('<HHI',244,0,32)+b'\x00'*8
@@ -77,7 +78,8 @@ def build_fur(path, rows, sample='noise', secs=2.0,
   inf2+=b'\x04'+struct.pack('<I',1)+struct.pack('<I',0)
   nSmp=1+(len(extraSamples) if extraSamples else 0)
   inf2+=b'\x06'+struct.pack('<I',nSmp)+b'\x00'*4*nSmp
-  inf2+=b'\x07'+struct.pack('<I',1)+struct.pack('<I',0)+b'\x00'
+  nPat=1+(len(extraPats) if extraPats else 0)
+  inf2+=b'\x07'+struct.pack('<I',nPat)+b'\x00'*4*nPat+b'\x00'
   sng2=struct.pack('<f',50.0)+struct.pack('<BB',1,0)+struct.pack('<HH',32,1)
   sng2+=struct.pack('<BB',4,16)+struct.pack('<HH',150,150)+struct.pack('<B',1)
   for i in range(16): sng2+=struct.pack('<H',6)
@@ -86,7 +88,7 @@ def build_fur(path, rows, sample='noise', secs=2.0,
   for i in range(28): sng2+=cstr('')
   for i in range(28): sng2+=cstr('')
   for i in range(28): sng2+=struct.pack('<I',0)
-  flag=cstr('clockSel=0\n')
+  flag=cstr(rawFlags if rawFlags is not None else 'clockSel=0\n')
   def feat(tag,payload): return tag+struct.pack('<H',len(payload))+payload
   gpfeat=bytes([4,volInit&255])+chain_bytes(volChain)+bytes([0])+chain_bytes(())+ \
          bytes([cutInit&255])+chain_bytes(cutChain)+ \
@@ -127,9 +129,10 @@ def build_fur(path, rows, sample='noise', secs=2.0,
       e+=ed.tobytes()
       extra+=chunk(b'SMP2',e)
   NOTE=108
-  pat=b''
-  n=0
-  for spec in rows:
+  def build_pat(rows, chan):
+   pat=b''
+   n=0
+   for spec in rows:
     note=spec.get('note',False); fx=spec.get('fx',[])
     assert len(fx)<=2
     mask=0; b=b''
@@ -154,7 +157,12 @@ def build_fur(path, rows, sample='noise', secs=2.0,
       else:
         pat+=bytes([0,0])
     n+=1
-  patn=struct.pack('<BBH',0,2,0)+cstr('')+pat+b'\xff'
+   return struct.pack('<BBH',0,chan,0)+cstr('')+pat+b'\xff'
+  patn=build_pat(rows,2)
+  extraPatn=[]
+  if extraPats:
+    for chan,prows in extraPats:
+      extraPatn.append(build_pat(prows,chan))
   out=bytearray(hdr)
   inf2_pos=len(out); out+=chunk(b'INF2',inf2)
   sng2_pos=len(out); out+=chunk(b'SNG2',sng2)
@@ -172,6 +180,10 @@ def build_fur(path, rows, sample='noise', secs=2.0,
       extra_pos.append(len(out))
       out+=chunk(b'SMP2',e)
   patn_pos=len(out); out+=chunk(b'PATN',patn)
+  extraPatn_pos=[]
+  for ep in extraPatn:
+    extraPatn_pos.append(len(out))
+    out+=chunk(b'PATN',ep)
   body=bytes(out[inf2_pos+8:inf2_pos+8+len(inf2)])
   def find_ptr(marks):
     i=body.find(marks); assert i>=0; return i+1+4
@@ -183,7 +195,10 @@ def build_fur(path, rows, sample='noise', secs=2.0,
   patch(so,smp2_pos)
   for k,ep in enumerate(extra_pos):
     patch(so+4+4*k,ep)
-  patch(find_ptr(b'\x07\x01\x00\x00\x00'),patn_pos)
+  po=find_ptr(b'\x07'+struct.pack('<I',nPat))
+  patch(po,patn_pos)
+  for k,ep in enumerate(extraPatn_pos):
+    patch(po+4+4*k,ep)
   open(path,'wb').write(out)
 
 def render(fur,wav,env=None):

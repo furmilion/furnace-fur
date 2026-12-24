@@ -143,6 +143,17 @@ class DivPlatformGP: public DivDispatch {
     bool fxManualActive; // word lists were present and parsed -> words below are live
     unsigned short fxWordA[12], fxWordB[12], fxWordC[12], fxWordL[12];
     unsigned int fxWordLine[3];
+    // 19xx/1Axx pattern effects: the DSP effect program's registers can be
+    // written from the pattern. dspRegSel is the register byte selected by
+    // the last 19xx (chip-wide, like a chip manager's address latch) and
+    // writeDspRegByte() pokes one byte of the register file below.
+    int dspRegSel;
+    void writeDspRegByte(int idx, unsigned char val);
+    // which register bytes the pattern has poked through 1Axx since the
+    // program was last written from the module's flags; onSongLoop() puts
+    // exactly those back (see gp.cpp)
+    bool dspDirty[105];
+    void computeEffectProgram(unsigned short* wa, unsigned short* wb, unsigned short* wc, unsigned short* wl, unsigned int* wl3);
     void advanceVolChain(int ch);
     void advanceCutChain(int ch);
     void stepEnvelopes();
@@ -155,6 +166,7 @@ class DivPlatformGP: public DivDispatch {
     unsigned short getPan(int chan);
     DivDispatchOscBuffer* getOscBuffer(int chan);
     void reset();
+    void onSongLoop();
     void forceIns();
     void tick(bool sysTick=true);
     void muteChannel(int ch, bool mute);

@@ -2864,6 +2864,8 @@ void DivEngine::registerSystems() {
       {0x16, {DIV_CMD_GP_CUTOFF_RAMP_TARGET, _("16xx: Set filter ramp target (00 to FF; sweeps while a ramp is running, sets directly when idle)")}},
       {0x17, {DIV_CMD_GP_VOLUME_RAMP_SPEED, _("17xx: Set volume ramp speed (00 to FF)")}},
       {0x18, {DIV_CMD_GP_VOLUME_RAMP_TARGET, _("18xx: Set volume ramp target (00 to FF; sweeps while a ramp is running, sets directly when idle)")}},
+      {0x19, {DIV_CMD_GP_DSP_REG_SEL, _("19xx: Select DSP effect register byte (00-17 fxa, 18-2F fxb, 30-47 dac, 48-5F lfo, 60-68 chorus line)")}},
+      {0x1A, {DIV_CMD_GP_DSP_REG_VAL, _("1Axx: Write value to the selected DSP effect register byte (even index = low byte, odd = high byte)")}},
   };
 
   sysDefs[DIV_SYSTEM_GP]=new DivSysDef(
