@@ -23,3 +23,6 @@ probe_chip
 probe_svfres
 probe_svfhold
 probe_svfset
+gpsave.inc
+probe_gpsave
+panLR.wav

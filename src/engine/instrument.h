@@ -509,12 +509,21 @@ struct DivInstrumentGPEnvelope {
 struct DivInstrumentGP {
   // volume level at key-on; the volume envelope then walks its stages.
   unsigned char volInit;
+  // whether the volume envelope is in use. when false the vol chain is never
+  // started and Vol1 just holds volInit, so the Volume Ramp Speed / Volume
+  // Ramp Target macros drive the ramp instead. defaults to true so modules
+  // written before this flag existed keep their envelopes.
+  bool volEnvEnable;
   DivInstrumentGPEnvelope vol;
   // release: run this stage chain on note-off instead of a hard cut.
   bool relEnable;
   DivInstrumentGPEnvelope rel;
   // filter level at key-on (doubles as the SVF coefficient).
   unsigned char cutInit;
+  // whether the cutoff envelope is in use. when false the cut chain is never
+  // started and the cutoff just holds cutInit, so the Cutoff / Resonance
+  // macros drive the filter instead. defaults to true, like volEnvEnable.
+  bool cutEnvEnable;
   DivInstrumentGPEnvelope cut;
   // TVF damping (Control bits 14:8): feedback 1/Q - 0 = none (the filter
   // self-oscillates at the cutoff frequency), 77 = light, 127 = Q 0.5
@@ -533,8 +542,10 @@ struct DivInstrumentGP {
 
   DivInstrumentGP():
     volInit(0),
+    volEnvEnable(true),
     relEnable(false),
     cutInit(0),
+    cutEnvEnable(true),
     cutDamp(77),
     cutHighpass(true),
     sendA(0),

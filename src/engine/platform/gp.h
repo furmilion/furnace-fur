@@ -64,6 +64,12 @@ class DivPlatformGP: public DivDispatch {
       // 15xx/17xx armed with, kept here because the chip register is pinned
       // to the instant rate whenever a ramp is at rest (see gp.cpp)
       unsigned char cutRampRate, volRampRate;
+      // the TV levels to hold while the corresponding envelope is disabled
+      // (the "Use envelope" checkbox off): seeded from the instrument's init
+      // level at key-on and then driven by the Cutoff / Volume Ramp Target
+      // macros. stepEnvelopes re-asserts these after the chip's key-on
+      // iteration zeroes the level registers.
+      unsigned char cutHold, volHold;
       Channel(bool linear=true):
         SharedChannel(127,linear),
         sample(-1),
@@ -89,7 +95,8 @@ class DivPlatformGP: public DivDispatch {
         envSettleBand(1),
         cutSettleBand(1),
         inRelease(false),
-        envInitPending(false), cutRampRate(0), volRampRate(0) {}
+        envInitPending(false), cutRampRate(0), volRampRate(0),
+        cutHold(0), volHold(0) {}
     };
     Channel chan[28];
     DivDispatchOscBuffer* oscBuf[28];
@@ -133,6 +140,14 @@ class DivPlatformGP: public DivDispatch {
     void writeVol(int ch);
     void writePan(int ch);
     void writeSends(int ch);
+    // the filter / volume ramp controls shared by the 13xx-18xx pattern
+    // effects and the Cutoff, Resonance, Volume Ramp Speed and Volume Ramp
+    // Target macros, so both paths behave identically
+    void setCutoffLevel(int ch, unsigned char level);    // 13xx / Cutoff macro
+    void setDamping(int ch, unsigned char damp, int tap); // 14xx / Resonance macro
+    void setVolRampSpeed(int ch, unsigned char rate);    // 17xx / Volume Ramp Speed macro
+    void setVolRampTarget(int ch, unsigned char target); // 18xx / Volume Ramp Target macro
+    void applyFilterMacros(int ch);
     // global effect program (reverb/chorus) written from chip flags
     void writeEffectProgram();
     int fxTime, fxDamp, fxReverb, fxChorusRate, fxChorusDepth, fxChorusLevel;

@@ -638,7 +638,7 @@ bool DivInstrumentGB::operator==(const DivInstrumentGB& other) {
 }
 
 bool DivInstrumentGP::operator==(const DivInstrumentGP& other) {
-  if (!( _C(volInit) && _C(relEnable) && _C(cutInit) && _C(cutDamp) && _C(cutHighpass) && _C(sendA) && _C(sendB) )) return false;
+  if (!( _C(volInit) && _C(volEnvEnable) && _C(relEnable) && _C(cutInit) && _C(cutEnvEnable) && _C(cutDamp) && _C(cutHighpass) && _C(sendA) && _C(sendB) )) return false;
   if (vol.point.size()!=other.vol.point.size()) return false;
   if (rel.point.size()!=other.rel.point.size()) return false;
   if (cut.point.size()!=other.cut.point.size()) return false;
@@ -1340,7 +1340,7 @@ void DivInstrument::writeFeatureGP(SafeWriter* w) {
     }
   };
 
-  w->writeC(4); // version
+  w->writeC(5); // version
   w->writeC(gp.volInit);
   writeChain(gp.vol);
   w->writeC(gp.relEnable?1:0);
@@ -1351,6 +1351,10 @@ void DivInstrument::writeFeatureGP(SafeWriter* w) {
   w->writeC(gp.cutHighpass?1:0);
   w->writeC(gp.sendA);
   w->writeC(gp.sendB);
+  // v5: the two "Use envelope" flags. written last so older readers stop
+  // before them and keep the default (envelope in use).
+  w->writeC(gp.volEnvEnable?1:0);
+  w->writeC(gp.cutEnvEnable?1:0);
 
   FEATURE_END;
 }
@@ -2728,6 +2732,10 @@ void DivInstrument::readFeatureGB(SafeReader& reader, short version) {
 
 void DivInstrument::readFeatureGP(SafeReader& reader, short version) {
   READ_FEAT_BEGIN;
+  // until proven otherwise by the v5 bytes below, both envelopes are in use -
+  // that is what every module written before v5 meant.
+  gp.volEnvEnable=true;
+  gp.cutEnvEnable=true;
 
   if (featLen==8) {
     // legacy layout: init/target/rate + cut init/target/rate + release
@@ -2787,6 +2795,10 @@ void DivInstrument::readFeatureGP(SafeReader& reader, short version) {
     if (featVersion>=4 && reader.tell()<endOfFeat) {
       gp.sendA=reader.readC();
       gp.sendB=reader.readC();
+    }
+    if (featVersion>=5 && reader.tell()<endOfFeat) {
+      gp.volEnvEnable=(reader.readC()&1);
+      gp.cutEnvEnable=(reader.readC()&1);
     }
     // never allow empty chains
     if (gp.vol.point.empty()) gp.vol.point.push_back(DivInstrumentGPPoint(127,0xba));

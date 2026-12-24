@@ -213,13 +213,25 @@ void DivPlatformGP::keyOnChip(int ch) {
   chan[ch].volRampRate=0;
   writeRam2(ch,GP_R2_VOL1LEVEL,(unsigned short)(ins->gp.volInit<<7));
   writeRam2(ch,GP_R2_CUTOFFLEVEL,(unsigned short)(ins->gp.cutInit<<7));
+  // levels to hold while the envelopes are off (see the "Use envelope"
+  // checkboxes); the Cutoff / Volume Ramp Target macros overwrite these
+  chan[ch].cutHold=ins->gp.cutInit;
+  chan[ch].volHold=ins->gp.volInit;
   // The chip's key-on iteration is an inactive pass: it zeroes the TV
   // volume levels and its cutoff envelope step rewrites the cutoff level
   // register (see gpLib voicePass/calcTv), so the initial levels written
   // above would be lost. stepEnvelopes re-asserts them once that iteration
   // has run (it is detected via the AddrControl key latch).
   chan[ch].envInitPending=true;
-  if (!ins->gp.vol.point.empty()) {
+  if (!ins->gp.volEnvEnable) {
+    // volume envelope switched off: Vol1 holds the initial level and its
+    // ramp register is pinned at the instant rate (the level simply stays,
+    // measured in test/gp/probe_svfhold.cpp), so the Volume Ramp Speed and
+    // Volume Ramp Target macros own the volume ramp from here on.
+    chan[ch].envTargetLevel=-1;
+    chan[ch].envSettleBand=1;
+    writeRam2(ch,GP_R2_VOL1,(unsigned short)((ins->gp.volInit<<8)|GP_ENV_RATE_INSTANT));
+  } else if (!ins->gp.vol.point.empty()) {
     const DivInstrumentGPPoint& p=ins->gp.vol.point[0];
     chan[ch].envTargetLevel=p.level<<7;
     chan[ch].envSettleBand=gpSettleBand(p.rate);
@@ -227,7 +239,13 @@ void DivPlatformGP::keyOnChip(int ch) {
   } else {
     chan[ch].envTargetLevel=-1;
   }
-  if (!ins->gp.cut.point.empty()) {
+  if (!ins->gp.cutEnvEnable) {
+    // cutoff envelope switched off: same as above for the filter - the
+    // cutoff holds cutInit and the Cutoff / Resonance macros drive it.
+    chan[ch].cutTargetLevel=-1;
+    chan[ch].cutSettleBand=1;
+    writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((ins->gp.cutInit<<8)|GP_ENV_RATE_INSTANT));
+  } else if (!ins->gp.cut.point.empty()) {
     const DivInstrumentGPPoint& p=ins->gp.cut.point[0];
     chan[ch].cutTargetLevel=p.level<<7;
     chan[ch].cutSettleBand=gpSettleBand(p.rate);
@@ -328,9 +346,11 @@ void DivPlatformGP::stepEnvelopes() {
       // rewrites the cutoff level register, so the values written at
       // key-on are lost. The AddrControl key latch tells us when that
       // iteration has actually run; until then the writes are idempotent.
-      DivInstrument* ins=parent->getIns(chan[i].ins,DIV_INS_GP);
-      writeRam2(i,GP_R2_VOL1LEVEL,(unsigned short)(ins->gp.volInit<<7));
-      writeRam2(i,GP_R2_CUTOFFLEVEL,(unsigned short)(ins->gp.cutInit<<7));
+      // re-assert whatever the channel is holding: the instrument's init
+      // level, or the level the Cutoff / Volume Ramp Target macro wrote
+      // while the envelope is switched off (cutHold/volHold above)
+      writeRam2(i,GP_R2_VOL1LEVEL,(unsigned short)(chan[i].volHold<<7));
+      writeRam2(i,GP_R2_CUTOFFLEVEL,(unsigned short)(chan[i].cutHold<<7));
       if (r.ram2[i][GP_R2_ADDRCTL]&0x20) {
         // key-on iteration passed: the ramps start from the levels above
         chan[i].envInitPending=false;
@@ -404,6 +424,145 @@ void DivPlatformGP::writeSends(int ch) {
     sends=(((unsigned short)(chan[ch].sendA>>1))<<8)|((unsigned short)(chan[ch].sendB>>1));
   }
   writeRam2(ch,GP_R2_SENDS,sends);
+}
+
+// ---- filter / volume ramp controls ------------------------------------
+// shared by the 13xx-18xx pattern effects and the Cutoff / Resonance /
+// Volume Ramp Speed / Volume Ramp Target macros, so a macro step and the
+// matching pattern effect do exactly the same thing.
+
+void DivPlatformGP::setCutoffLevel(int ch, unsigned char level) {
+  // 13xx: set the cutoff level directly (00 to FF -> level << 7, the same
+  // scale as the instrument's Initial slider). any running sweep and the
+  // instrument's cutoff chain stop for the rest of this note. the ramp
+  // register is pinned at the instant rate so nothing drifts.
+  chan[ch].cutRampManual=false;
+  chan[ch].cutRampArmed=false;
+  chan[ch].cutTargetLevel=-1;
+  chan[ch].cutHold=level;
+  writeRam2(ch,GP_R2_CUTOFFLEVEL,(unsigned short)(level<<7));
+  writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((level<<8)|GP_ENV_RATE_INSTANT));
+}
+
+void DivPlatformGP::setDamping(int ch, unsigned char damp, int tap) {
+  // 14xx: bits 6:0 = TVF damping (0 = self-oscillation at the cutoff
+  // frequency, 127 = heavy damping) - raw, like the instrument's Damping
+  // slider; bit 7 = output tap (0 = lowpass, 1 = highpass). Control
+  // bits 14:8 hold the damping, bit 1 the tap (bit 0 stays clear, as in
+  // keyOnChip). tap < 0 keeps whatever tap the instrument (or a previous
+  // 14xx) selected - that is what the Resonance macro passes, since its
+  // 0..127 scale is raw damping only and says nothing about the tap.
+  if (tap<0) {
+    const gpLib::GP::Regs& r=gp.regs();
+    tap=(r.ram2[ch][GP_R2_CTRL]&2)?1:0;
+  }
+  writeRam2(ch,GP_R2_CTRL,(unsigned short)(((damp&0x7f)<<8)|(tap?2:0)));
+}
+
+void DivPlatformGP::setVolRampSpeed(int ch, unsigned char rate) {
+  // 17xx: set the volume ramp speed. this drives Vol1 - the instrument's
+  // volume envelope (volInit and its stage chain); Vol2 is the tracker
+  // volume and stays with the volume column / 0Axy. same rules as 15xx.
+  const gpLib::GP::Regs& r=gp.regs();
+  chan[ch].volRampRate=rate;
+  if (chan[ch].envTargetLevel>=0) {
+    int level=r.ram2[ch][GP_R2_VOL1LEVEL]&0x7fff;
+    int target=(r.ram2[ch][GP_R2_VOL1]>>8)&255;
+    if (abs(level-(target<<7))<=gpSettleBand(rate)) {
+      chan[ch].volRampManual=false;
+      chan[ch].volRampArmed=false;
+      chan[ch].envTargetLevel=-1;
+      writeRam2(ch,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+    } else {
+      chan[ch].volRampManual=true;
+      chan[ch].volRampArmed=false;
+      chan[ch].envSettleBand=gpSettleBand(rate);
+      writeRam2(ch,GP_R2_VOL1,(unsigned short)((target<<8)|rate));
+    }
+  } else {
+    int level=r.ram2[ch][GP_R2_VOL1LEVEL]&0x7fff;
+    unsigned char target=(unsigned char)((level>>7)&255);
+    chan[ch].volRampManual=false;
+    chan[ch].volRampArmed=true;
+    writeRam2(ch,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+  }
+}
+
+void DivPlatformGP::setVolRampTarget(int ch, unsigned char target) {
+  // 18xx: set the volume ramp target (Vol1). sweeps while a ramp is
+  // running, sets the level directly when idle. same rules as 16xx.
+  //
+  // volHold is only updated in the branches that actually WRITE the level:
+  // it is what stepEnvelopes re-asserts while the chip's key-on iteration
+  // is still wiping the level registers, and it must therefore hold the
+  // level the ramp STARTS from, not its target - pinning the target there
+  // would make every macro-driven volume ramp jump to full on its first
+  // frame (measured: the Volume Ramp Speed macro had no audible effect at
+  // all until this was fixed, see test/gp/chkmacros.py S7).
+  const gpLib::GP::Regs& r=gp.regs();
+  if (chan[ch].envTargetLevel>=0 || chan[ch].volRampArmed) {
+    int level=r.ram2[ch][GP_R2_VOL1LEVEL]&0x7fff;
+    unsigned char rate;
+    if (chan[ch].volRampManual || chan[ch].volRampArmed) {
+      rate=chan[ch].volRampRate;
+    } else {
+      // the instrument's own envelope is running: keep its stage rate
+      rate=r.ram2[ch][GP_R2_VOL1]&255;
+    }
+    if (abs(level-(target<<7))<=gpSettleBand(rate)) {
+      chan[ch].volRampManual=false;
+      chan[ch].volRampArmed=false;
+      chan[ch].envTargetLevel=-1;
+      chan[ch].volHold=target;
+      writeRam2(ch,GP_R2_VOL1LEVEL,(unsigned short)(target<<7));
+      writeRam2(ch,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+    } else {
+      chan[ch].volRampManual=true;
+      chan[ch].volRampArmed=false;
+      chan[ch].envTargetLevel=target<<7;
+      chan[ch].envSettleBand=gpSettleBand(rate);
+      writeRam2(ch,GP_R2_VOL1,(unsigned short)((target<<8)|rate));
+    }
+  } else {
+    chan[ch].volRampManual=false;
+    chan[ch].volRampArmed=false;
+    chan[ch].envTargetLevel=-1;
+    chan[ch].volHold=target;
+    writeRam2(ch,GP_R2_VOL1LEVEL,(unsigned short)(target<<7));
+    writeRam2(ch,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
+  }
+}
+
+// The Cutoff / Resonance macros drive the filter only while the cutoff
+// envelope is switched off, and the Volume Ramp Speed / Volume Ramp Target
+// macros only while the volume envelope is switched off. With the envelope
+// in use it owns those registers and the macros are ignored (that is what
+// the "Use envelope" checkbox in the instrument means).
+void DivPlatformGP::applyFilterMacros(int ch) {
+  DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
+  if (!ins->gp.cutEnvEnable) {
+    if (chan[ch].std.alg.had) {
+      setCutoffLevel(ch,(unsigned char)(chan[ch].std.alg.val&255));
+    }
+    if (chan[ch].std.ex2.had) {
+      setDamping(ch,(unsigned char)(chan[ch].std.ex2.val&127),-1);
+    }
+  }
+  if (!ins->gp.volEnvEnable) {
+    // speed BEFORE target, on purpose: setVolRampSpeed arms the ramp from
+    // idle (the level is pinned at the instant rate, so arming is
+    // inaudible) and setVolRampTarget then sweeps to its value at that
+    // speed - which is the whole point of having both macros. the other
+    // order would make the target jump instantly and the speed would never
+    // be heard. with no speed macro present the target still sets the
+    // level directly, exactly like 18xx does when idle.
+    if (chan[ch].std.ex6.had) {
+      setVolRampSpeed(ch,(unsigned char)(chan[ch].std.ex6.val&255));
+    }
+    if (chan[ch].std.ex7.had) {
+      setVolRampTarget(ch,(unsigned char)(chan[ch].std.ex7.val&255));
+    }
+  }
 }
 
 // The DSP effect program: ERAM delay layout + coefficients for the
@@ -737,6 +896,11 @@ void DivPlatformGP::tick(bool sysTick) {
       }
       chan[i].setPos=false;
     }
+    // the filter / volume ramp macros are applied AFTER the key-on handling:
+    // keyOnChip writes the instrument's own filter and volume levels, so
+    // running them earlier (like the volume/pan/send macros above) would
+    // make their first step on a note row a no-op.
+    applyFilterMacros(i);
   }
 }
 
@@ -837,27 +1001,16 @@ int DivPlatformGP::dispatch(DivCommand c) {
       chan[c.chan].sendsSet=true;
       writeSends(c.chan);
       break;
-    case DIV_CMD_GP_CUTOFF: {
-      // 13xx: set the cutoff level directly (00 to FF -> level << 7, the same
-      // scale as the instrument's Initial slider). any running sweep and the
-      // instrument's cutoff chain stop for the rest of this note. the ramp
-      // register is pinned at the instant rate so nothing drifts.
-      unsigned char level=c.value&255;
-      chan[c.chan].cutRampManual=false;
-      chan[c.chan].cutRampArmed=false;
-      chan[c.chan].cutTargetLevel=-1;
-      writeRam2(c.chan,GP_R2_CUTOFFLEVEL,(unsigned short)(level<<7));
-      writeRam2(c.chan,GP_R2_CUTOFF,(unsigned short)((level<<8)|GP_ENV_RATE_INSTANT));
+    case DIV_CMD_GP_CUTOFF:
+      // 13xx: set the cutoff level directly (see setCutoffLevel, shared with
+      // the Cutoff macro)
+      setCutoffLevel(c.chan,(unsigned char)(c.value&255));
       break;
-    }
     case DIV_CMD_GP_DAMPING: {
-      // 14xx: bits 6:0 = TVF damping (0 = self-oscillation at the cutoff
-      // frequency, 127 = heavy damping) - raw, like the instrument's Damping
-      // slider; bit 7 = output tap (0 = lowpass, 1 = highpass). Control
-      // bits 14:8 hold the damping, bit 1 the tap (bit 0 stays clear, as in
-      // keyOnChip).
+      // 14xx: bits 6:0 = raw TVF damping, bit 7 = output tap (see
+      // setDamping, shared with the Resonance macro)
       unsigned char v=c.value&255;
-      writeRam2(c.chan,GP_R2_CTRL,(unsigned short)(((v&0x7f)<<8)|((v>>7)?2:0)));
+      setDamping(c.chan,(unsigned char)(v&0x7f),(v>>7)?1:0);
       break;
     }
     case DIV_CMD_GP_CUTOFF_RAMP_SPEED: {
@@ -939,72 +1092,16 @@ int DivPlatformGP::dispatch(DivCommand c) {
       }
       break;
     }
-    case DIV_CMD_GP_VOLUME_RAMP_SPEED: {
-      // 17xx: set the volume ramp speed. this drives Vol1 - the instrument's
-      // volume envelope (volInit and its stage chain); Vol2 is the tracker
-      // volume and stays with the volume column / 0Axy. same rules as 15xx.
-      unsigned char rate=c.value&255;
-      const gpLib::GP::Regs& r=gp.regs();
-      chan[c.chan].volRampRate=rate;
-      if (chan[c.chan].envTargetLevel>=0) {
-        int level=r.ram2[c.chan][GP_R2_VOL1LEVEL]&0x7fff;
-        int target=(r.ram2[c.chan][GP_R2_VOL1]>>8)&255;
-        if (abs(level-(target<<7))<=gpSettleBand(rate)) {
-          chan[c.chan].volRampManual=false;
-          chan[c.chan].volRampArmed=false;
-          chan[c.chan].envTargetLevel=-1;
-          writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
-        } else {
-          chan[c.chan].volRampManual=true;
-          chan[c.chan].volRampArmed=false;
-          chan[c.chan].envSettleBand=gpSettleBand(rate);
-          writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|rate));
-        }
-      } else {
-        int level=r.ram2[c.chan][GP_R2_VOL1LEVEL]&0x7fff;
-        unsigned char target=(unsigned char)((level>>7)&255);
-        chan[c.chan].volRampManual=false;
-        chan[c.chan].volRampArmed=true;
-        writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
-      }
+    case DIV_CMD_GP_VOLUME_RAMP_SPEED:
+      // 17xx: set the volume ramp speed (see setVolRampSpeed, shared with
+      // the Volume Ramp Speed macro)
+      setVolRampSpeed(c.chan,(unsigned char)(c.value&255));
       break;
-    }
-    case DIV_CMD_GP_VOLUME_RAMP_TARGET: {
-      // 18xx: set the volume ramp target (Vol1). sweeps while a ramp is
-      // running, sets the level directly when idle. same rules as 16xx.
-      unsigned char target=c.value&255;
-      const gpLib::GP::Regs& r=gp.regs();
-      if (chan[c.chan].envTargetLevel>=0 || chan[c.chan].volRampArmed) {
-        int level=r.ram2[c.chan][GP_R2_VOL1LEVEL]&0x7fff;
-        unsigned char rate;
-        if (chan[c.chan].volRampManual || chan[c.chan].volRampArmed) {
-          rate=chan[c.chan].volRampRate;
-        } else {
-          // the instrument's own envelope is running: keep its stage rate
-          rate=r.ram2[c.chan][GP_R2_VOL1]&255;
-        }
-        if (abs(level-(target<<7))<=gpSettleBand(rate)) {
-          chan[c.chan].volRampManual=false;
-          chan[c.chan].volRampArmed=false;
-          chan[c.chan].envTargetLevel=-1;
-          writeRam2(c.chan,GP_R2_VOL1LEVEL,(unsigned short)(target<<7));
-          writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
-        } else {
-          chan[c.chan].volRampManual=true;
-          chan[c.chan].volRampArmed=false;
-          chan[c.chan].envTargetLevel=target<<7;
-          chan[c.chan].envSettleBand=gpSettleBand(rate);
-          writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|rate));
-        }
-      } else {
-        chan[c.chan].volRampManual=false;
-        chan[c.chan].volRampArmed=false;
-        chan[c.chan].envTargetLevel=-1;
-        writeRam2(c.chan,GP_R2_VOL1LEVEL,(unsigned short)(target<<7));
-        writeRam2(c.chan,GP_R2_VOL1,(unsigned short)((target<<8)|GP_ENV_RATE_INSTANT));
-      }
+    case DIV_CMD_GP_VOLUME_RAMP_TARGET:
+      // 18xx: set the volume ramp target (see setVolRampTarget, shared with
+      // the Volume Ramp Target macro)
+      setVolRampTarget(c.chan,(unsigned char)(c.value&255));
       break;
-    }
     case DIV_CMD_GP_DSP_REG_SEL:
       // 19xx: select the DSP effect program register byte that 1Axx writes.
       // The latch is chip-wide, like a chip manager's address register: the

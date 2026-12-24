@@ -737,7 +737,12 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
         P(CWSliderScalar("##GPVolInit",ImGuiDataType_U8,&gp.volInit,&_ZERO,&gpMax255)) rightClickable
         ImGui::SetItemTooltip("%s",_("the volume envelope starts from this level (0-255; 255 is full volume)"));
 
+        ImGui::Spacing();
+        P(ImGui::Checkbox(_("Use envelope"),&gp.volEnvEnable))
+        ImGui::SetItemTooltip("%s",_("when off the volume envelope chain is not run at all:\nthe volume simply holds the Initial level, and the\nVolume Ramp Speed / Volume Ramp Target macros drive the ramp instead"));
+        ImGui::BeginDisabled(!gp.volEnvEnable);
         stageList(gp.vol,selVol,"GPVolStages",true,gp.volInit);
+        ImGui::EndDisabled();
 
         ImGui::Spacing();
         ImGui::TextDisabled("%s",_("Release (on note-off)"));
@@ -765,7 +770,11 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
           ImGui::TextDisabled("%s",hz);
         }
 
+        P(ImGui::Checkbox(_("Use envelope"),&gp.cutEnvEnable))
+        ImGui::SetItemTooltip("%s",_("when off the filter envelope chain is not run at all:\nthe cutoff simply holds the Initial level, and the\nCutoff / Resonance macros drive the filter instead"));
+        ImGui::BeginDisabled(!gp.cutEnvEnable);
         stageList(gp.cut,selCut,"GPCutStages",true,gp.cutInit,true);
+        ImGui::EndDisabled();
 
         ImGui::AlignTextToFramePadding();
         ImGui::Text("%s",_("Damping"));

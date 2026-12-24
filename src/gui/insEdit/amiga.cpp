@@ -48,8 +48,19 @@ void FurnaceGUI::insEditGenericSample(DivInstrument* ins, int volMacroMax, int p
     if (ins->type==DIV_INS_GP) {
       macroList.push_back(FurnaceGUIMacroDesc(_("Send A (reverb)"),&ins->std.ex4Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
       macroList.push_back(FurnaceGUIMacroDesc(_("Send B (chorus)"),&ins->std.ex5Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+      // filter and volume ramp macros. each pair is only in charge while the
+      // matching envelope is switched off in the Roland GP tab ("Use
+      // envelope"): with the envelope on it owns those registers and the
+      // macro is ignored.
+      macroList.push_back(FurnaceGUIMacroDesc(_("Cutoff"),&ins->std.algMacro,0,255,160,uiColors[GUI_COLOR_MACRO_FILTER]));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Resonance"),&ins->std.ex2Macro,0,127,160,uiColors[GUI_COLOR_MACRO_FILTER]));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Volume Ramp Speed"),&ins->std.ex6Macro,0,255,160,uiColors[GUI_COLOR_MACRO_ENVELOPE]));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Volume Ramp Target"),&ins->std.ex7Macro,0,255,160,uiColors[GUI_COLOR_MACRO_ENVELOPE]));
     }
 
+    if (ins->type==DIV_INS_GP) {
+      ImGui::TextDisabled("%s",_("Cutoff and Resonance act only while the filter's \"Use envelope\" is off;\nVolume Ramp Speed and Volume Ramp Target only while the volume's is off (Roland GP tab)"));
+    }
     drawMacros(macroList,macroEditStateMacros,ins);
     ImGui::EndTabItem();
   }
