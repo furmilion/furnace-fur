@@ -65,6 +65,7 @@ the following instrument types are available:
 - [PV-1000](pv1000.md) - for use with Casio PV-1000.
 - [QSound](qsound.md) - for use with QSound sample chip.
 - [RF5C68](rf5c68.md) - for use with RF5C68 sample chip.
+- [Roland GP](gp.md) - for use with Roland GP, the Toshiba TC24SC201AF tone generator of the Roland SC-55 family.
 - [SAA1099](saa.md) - for use with Philips SAA1099 PSG sound source.
 - [SegaPCM](segapcm.md) - for use with SegaPCM sample chip.
 - [Seta/Allumer X1-010](x1_010.md) - for use with Wavetable portion in Seta/Allumer X1-010.
