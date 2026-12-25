@@ -1340,7 +1340,7 @@ void DivInstrument::writeFeatureGP(SafeWriter* w) {
     }
   };
 
-  w->writeC(5); // version
+  w->writeC(6); // version
   w->writeC(gp.volInit);
   writeChain(gp.vol);
   w->writeC(gp.relEnable?1:0);
@@ -1355,6 +1355,8 @@ void DivInstrument::writeFeatureGP(SafeWriter* w) {
   // before them and keep the default (envelope in use).
   w->writeC(gp.volEnvEnable?1:0);
   w->writeC(gp.cutEnvEnable?1:0);
+  // v6: the Cutoff macro scale flag
+  w->writeC(gp.cutMacroWide?1:0);
 
   FEATURE_END;
 }
@@ -2736,6 +2738,11 @@ void DivInstrument::readFeatureGP(SafeReader& reader, short version) {
   // that is what every module written before v5 meant.
   gp.volEnvEnable=true;
   gp.cutEnvEnable=true;
+  // until the v6 byte below says otherwise, the Cutoff macro is the legacy
+  // 0..255 level scale - that is what every module written before v6 meant,
+  // and it keeps old songs sounding exactly the same. (The constructor's
+  // default for a NEW instrument is true; loading overrides it here.)
+  gp.cutMacroWide=false;
 
   if (featLen==8) {
     // legacy layout: init/target/rate + cut init/target/rate + release
@@ -2796,9 +2803,14 @@ void DivInstrument::readFeatureGP(SafeReader& reader, short version) {
       gp.sendA=reader.readC();
       gp.sendB=reader.readC();
     }
+    // read in the order writeFeatureGP writes: v5 (the two "Use envelope"
+    // flags) comes BEFORE v6 (the Cutoff macro scale flag)
     if (featVersion>=5 && reader.tell()<endOfFeat) {
       gp.volEnvEnable=(reader.readC()&1);
       gp.cutEnvEnable=(reader.readC()&1);
+    }
+    if (featVersion>=6 && reader.tell()<endOfFeat) {
+      gp.cutMacroWide=(reader.readC()&1);
     }
     // never allow empty chains
     if (gp.vol.point.empty()) gp.vol.point.push_back(DivInstrumentGPPoint(127,0xba));

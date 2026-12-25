@@ -59,6 +59,8 @@ def build_fur(path, rows, sample='saw', secs=3.0,
               relEnable=1, relChain=((0,0xf0),), relLoop=(255,255),
               cutInit=255, cutChain=((255,0xba),),
               cutDamp=127, cutHighpass=0, sendA=0, sendB=0,
+              cutMacroWide=False, cutEnvEnable=True, volEnvEnable=True,
+              maRaw=None,
               loopStart=-1, loopEnd=-1, sampleRate=SR, pcmData=None,
               relLevelAtEnd=None):
   # rows: list of dicts. 'note' is None, True (a real note), or the raw
@@ -89,13 +91,15 @@ def build_fur(path, rows, sample='saw', secs=3.0,
   # GP feature, v5 (see DivInstrument::writeFeatureGP):
   # ver, volInit, vol chain, relEnable, rel chain, cutInit, cut chain,
   # cutDamp, cutHighpass, sendA, sendB, volEnvEnable, cutEnvEnable
-  gpfeat=(bytes([5,volInit&255])+chain_bytes(volChain)+
+  gpfeat=(bytes([6,volInit&255])+chain_bytes(volChain)+
           bytes([1 if relEnable else 0])+chain_bytes(relChain,relLoop[0],relLoop[1])+
           bytes([cutInit&255])+chain_bytes(cutChain)+
           bytes([cutDamp&255,cutHighpass&1,sendA&255,sendB&255])+
-          bytes([1,1]))
+          bytes([1 if volEnvEnable else 0,1 if cutEnvEnable else 0])+
+          bytes([1 if cutMacroWide else 0]))
+  machunk = (b'MA'+struct.pack('<H',len(maRaw))+maRaw) if maRaw else b'' 
   smfeat=struct.pack('<HBB',0,2,0)
-  ins2=struct.pack('<HBB',260,68,0)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+b'EN'
+  ins2=struct.pack('<HBB',260,68,0)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+machunk+b'EN'
   N=int(SR*secs)
   if pcmData is not None:
     data=np.asarray(pcmData,dtype=np.int16); N=len(data)

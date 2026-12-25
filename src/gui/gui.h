@@ -1509,8 +1509,11 @@ struct FurnaceGUIMacroDesc {
   void* hoverFuncUser;
   bool isArp;
   bool isPitch;
+  // extra help shown when hovering the macro's name. NULL = show only the
+  // macro index, as before.
+  const char* tooltip;
 
-  FurnaceGUIMacroDesc(const char* name, DivInstrumentMacro* m, int macroMin, int macroMax, float macroHeight, ImVec4 col=ImVec4(1.0f,1.0f,1.0f,1.0f), bool block=false, const char* mName=NULL, void (*hf)(int,float,void*)=NULL, bool bitfield=false, const char** bfVal=NULL, bool bit30Special=false, void* hfu=NULL, bool isArp=false, bool isPitch=false):
+  FurnaceGUIMacroDesc(const char* name, DivInstrumentMacro* m, int macroMin, int macroMax, float macroHeight, ImVec4 col=ImVec4(1.0f,1.0f,1.0f,1.0f), bool block=false, const char* mName=NULL, void (*hf)(int,float,void*)=NULL, bool bitfield=false, const char** bfVal=NULL, bool bit30Special=false, void* hfu=NULL, bool isArp=false, bool isPitch=false, const char* tip=NULL):
     ins(NULL),
     macro(m),
     height(macroHeight),
@@ -1524,7 +1527,8 @@ struct FurnaceGUIMacroDesc {
     hoverFunc(hf),
     hoverFuncUser(hfu),
     isArp(isArp),
-    isPitch(isPitch) {
+    isPitch(isPitch),
+    tooltip(tip) {
     // MSVC -> hell
     this->min=macroMin;
     this->max=macroMax;

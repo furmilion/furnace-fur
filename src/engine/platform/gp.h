@@ -72,7 +72,15 @@ class DivPlatformGP: public DivDispatch {
       // level at key-on and then driven by the Cutoff / Volume Ramp Target
       // macros. stepEnvelopes re-asserts these after the chip's key-on
       // iteration zeroes the level registers.
+      // the TV levels to hold while the corresponding envelope is disabled.
+      // cutHoldReg is the RAW TvCutoffLevel register value (0..32640) so the
+      // fine coefficient bits survive; volHold stays a 0..255 level byte
+      unsigned short cutHoldReg;
       unsigned char cutHold, volHold;
+      // true while the widened Cutoff macro owns the cutoff registers: the
+      // fine coefficient bits only survive at rate 0x00 (HOLD, target 255),
+      // so nothing else may write the ramp register while this is set
+      bool cutIndexHeld;
     // ramp tracking for the anti-glitch pin: the level seen on the previous
     // stepEnvelopes() call, so the ramp's own step size is known and the pin
     // can land one chip iteration BEFORE the level crosses its target
@@ -103,7 +111,7 @@ class DivPlatformGP: public DivDispatch {
         cutSettleBand(1),
         inRelease(false),
         envInitPending(false), cutRampRate(0), volRampRate(0),
-        cutHold(0), volHold(0) {}
+        cutHoldReg(0), cutHold(0), volHold(0), cutIndexHeld(false) {}
     };
     Channel chan[28];
     DivDispatchOscBuffer* oscBuf[28];
@@ -153,7 +161,9 @@ class DivPlatformGP: public DivDispatch {
     // the filter / volume ramp controls shared by the 13xx-18xx pattern
     // effects and the Cutoff, Resonance, Volume Ramp Speed and Volume Ramp
     // Target macros, so both paths behave identically
-    void setCutoffLevel(int ch, unsigned char level);    // 13xx / Cutoff macro
+    void setCutoffLevel(int ch, unsigned char level);    // 13xx / legacy Cutoff macro
+    void setCutoffIndex(int ch, int index);
+  void writeCutoffIndexReg(int ch);              // full Cutoff macro (0..8192)
     void setDamping(int ch, unsigned char damp, int tap); // 14xx / Resonance macro
     void setVolRampSpeed(int ch, unsigned char rate);    // 17xx / Volume Ramp Speed macro
     void setVolRampTarget(int ch, unsigned char target); // 18xx / Volume Ramp Target macro

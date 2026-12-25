@@ -238,6 +238,8 @@ void DivPlatformGP::keyOnChip(int ch) {
   // levels to hold while the envelopes are off (see the "Use envelope"
   // checkboxes); the Cutoff / Volume Ramp Target macros overwrite these
   chan[ch].cutHold=ins->gp.cutInit;
+  chan[ch].cutHoldReg=(unsigned short)((ins->gp.cutInit<<7)&0x7fff);
+  chan[ch].cutIndexHeld=false;
   chan[ch].volHold=ins->gp.volInit;
   // The chip's key-on iteration is an inactive pass: it zeroes the TV
   // volume levels and its cutoff envelope step rewrites the cutoff level
@@ -467,7 +469,16 @@ void DivPlatformGP::stepEnvelopes() {
       // level, or the level the Cutoff / Volume Ramp Target macro wrote
       // while the envelope is switched off (cutHold/volHold above)
       writeRam2(i,GP_R2_VOL1LEVEL,(unsigned short)(chan[i].volHold<<7));
-      writeRam2(i,GP_R2_CUTOFFLEVEL,(unsigned short)(chan[i].cutHold<<7));
+      // re-assert the RAW cutoff register: with the widened Cutoff macro the
+      // fine coefficient bits live in there and cutHold<<7 would wipe them.
+      // the RATE register has to be re-asserted too - key-on leaves the
+      // instant rate 0xBA in it, and that rate rewrites the level register
+      // to target<<7 on every chip iteration, destroying the fine bits
+      if (chan[i].cutIndexHeld) {
+        writeCutoffIndexReg(i);
+      } else {
+        writeRam2(i,GP_R2_CUTOFFLEVEL,chan[i].cutHoldReg);
+      }
       if (r.ram2[i][GP_R2_ADDRCTL]&0x20) {
         // key-on iteration passed: the ramps start from the levels above
         chan[i].envInitPending=false;
@@ -558,7 +569,38 @@ void DivPlatformGP::writeSends(int ch) {
 // Volume Ramp Speed / Volume Ramp Target macros, so a macro step and the
 // matching pattern effect do exactly the same thing.
 
+// TvCutoffLevel register value for a coefficient index n (0..8192).
+//
+// The frozen chip decodes the 15-bit level register as (gpLib::GP
+// renderVoice, src/engine/platform/sound/gp/gp.cpp:760-763)
+//     coarse = (int8_t)(reg >> 8)        fine = (reg >> 1) & 127
+// and the SVF loop uses coarse/128 + fine/8192, so the coefficient is
+//     f = coarse/128 + fine/8192 = (64*coarse + fine)/8192
+// i.e. the single integer n = 64*coarse + fine decides the cutoff. That is why
+// the 32768 register values only express 8256 distinct cutoffs, and why
+// (coarse=k, fine=64) and (coarse=k+1, fine=0) are the same setting. coarse is
+// an int8_t, so it must stay in 0..127; above n=8191 that forces coarse=127
+// with fine>63. Measured in test/gp/probe_cutoffres.cpp.
+static unsigned short gpCutoffRegForIndex(int n) {
+  if (n<0) n=0;
+  if (n>8192) n=8192;
+  int coarse=n/64;
+  int fine=n%64;
+  if (coarse>127) { coarse=127; fine=n-64*127; }
+  return (unsigned short)((coarse<<8)|(fine<<1));
+}
+
+// The inverse: which coefficient index a register value carries.
+static int gpCutoffIndexForReg(unsigned int reg) {
+  reg&=0x7fff;
+  int coarse=(int)((reg>>8)&0xff);
+  int fine=(int)((reg>>1)&127);
+  if (coarse>127) coarse=127;
+  return 64*coarse+fine;
+}
+
 void DivPlatformGP::setCutoffLevel(int ch, unsigned char level) {
+  chan[ch].cutIndexHeld=false;
   // 13xx: set the cutoff level directly (00 to FF -> level << 7, the same
   // scale as the instrument's Initial slider). any running sweep and the
   // instrument's cutoff chain stop for the rest of this note. the ramp
@@ -567,8 +609,47 @@ void DivPlatformGP::setCutoffLevel(int ch, unsigned char level) {
   chan[ch].cutRampArmed=false;
   chan[ch].cutTargetLevel=-1;
   chan[ch].cutHold=level;
-  writeRam2(ch,GP_R2_CUTOFFLEVEL,(unsigned short)(level<<7));
+  chan[ch].cutHoldReg=(unsigned short)((level<<7)&0x7fff);
+  writeRam2(ch,GP_R2_CUTOFFLEVEL,(unsigned short)((level<<7)&0x7fff));
   writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((level<<8)|GP_ENV_RATE_INSTANT));
+}
+
+// The widened Cutoff macro: the value IS the coefficient index n (0..8192),
+// so the whole fine resolution of the TVF becomes reachable.
+//
+// This cannot use the instant rate: with rate 0xBA calcTv() rewrites the level
+// register to target<<7 on every chip iteration and the fine bits are lost -
+// which is exactly why the old 0..255 macro only ever reached 129 distinct
+// cutoff frequencies. Rate 0x00 is the HOLD, and it holds a direct poke of the
+// register including the fine bits, but only while levelcur <= target<<7. The
+// target byte is 8 bits, so 255 is the ceiling and target 255 gives a ceiling
+// of 32640. Measured (test/gp/probe_cutoffres.cpp and the ceiling probes):
+// 32640 is held by 256 of 256 rate bytes, and NO rate byte holds anything
+// above it, so n = 0..8192 (8193 distinct cutoffs) is the real maximum even
+// though the register itself expresses 8256.
+void DivPlatformGP::setCutoffIndex(int ch, int index) {
+  chan[ch].cutRampManual=false;
+  chan[ch].cutRampArmed=false;
+  chan[ch].cutTargetLevel=-1;
+  unsigned short reg=gpCutoffRegForIndex(index);
+  chan[ch].cutHoldReg=reg;
+  chan[ch].cutHold=(unsigned char)((reg>>7)&255);
+  chan[ch].cutIndexHeld=true;
+  // target 255 + rate 0x00: hold whatever we poke, with the highest ceiling
+  // the 8-bit target byte can give (255<<7 = 32640)
+  writeCutoffIndexReg(ch);
+}
+
+// Write the pair of registers that makes the fine cutoff coefficient bits
+// stick. The rate byte must be 0x00 (HOLD) - at the instant rate 0xBA the
+// chip rewrites the level register to target<<7 on every iteration and the
+// fine bits are gone - and the target byte 255 gives the highest ceiling the
+// 8-bit target can express (255<<7 = 32640). Measured in
+// test/gp/probe_cutoffres.cpp: 256 of 256 rate bytes hold 32640, and none
+// holds anything above it.
+void DivPlatformGP::writeCutoffIndexReg(int ch) {
+  writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((255<<8)|0x00));
+  writeRam2(ch,GP_R2_CUTOFFLEVEL,chan[ch].cutHoldReg);
 }
 
 void DivPlatformGP::setDamping(int ch, unsigned char damp, int tap) {
@@ -669,7 +750,16 @@ void DivPlatformGP::applyFilterMacros(int ch) {
   DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
   if (!ins->gp.cutEnvEnable) {
     if (chan[ch].std.alg.had) {
-      setCutoffLevel(ch,(unsigned char)(chan[ch].std.alg.val&255));
+      // legacy instruments keep the 0..255 level scale; instruments created
+      // with the widened Cutoff macro send the coefficient index 0..8192
+      if (ins->gp.cutMacroWide) {
+        int v=chan[ch].std.alg.val;
+        if (v<0) v=0;
+        if (v>8192) v=8192;
+        setCutoffIndex(ch,v);
+      } else {
+        setCutoffLevel(ch,(unsigned char)(chan[ch].std.alg.val&255));
+      }
     }
     if (chan[ch].std.ex2.had) {
       setDamping(ch,(unsigned char)(chan[ch].std.ex2.val&127),-1);

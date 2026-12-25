@@ -846,7 +846,11 @@ void FurnaceGUI::drawMacros(std::vector<FurnaceGUIMacroDesc>& macros, FurnaceGUI
           ImGui::TableNextColumn();
           ImGui::Text("%s",i.displayName);
           if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(_("index: %.2X"),i.macro->macroType);
+            if (i.tooltip!=NULL) {
+              ImGui::SetTooltip(_("index: %.2X\n%s"),i.macro->macroType,i.tooltip);
+            } else {
+              ImGui::SetTooltip(_("index: %.2X"),i.macro->macroType);
+            }
           }
           ImGui::SameLine();
           if (ImGui::SmallButton((i.macro->open&1)?(ICON_FA_CHEVRON_UP "##IMacroOpen"):(ICON_FA_CHEVRON_DOWN "##IMacroOpen"))) {
@@ -928,7 +932,11 @@ void FurnaceGUI::drawMacros(std::vector<FurnaceGUIMacroDesc>& macros, FurnaceGUI
 
           ImGui::TextUnformatted(i.displayName);
           if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(_("index: %.2X"),i.macro->macroType);
+            if (i.tooltip!=NULL) {
+              ImGui::SetTooltip(_("index: %.2X\n%s"),i.macro->macroType,i.tooltip);
+            } else {
+              ImGui::SetTooltip(_("index: %.2X"),i.macro->macroType);
+            }
           }
           ImGui::SameLine();
           if (ImGui::SmallButton((i.macro->open&1)?(ICON_FA_CHEVRON_UP "##IMacroOpen"):(ICON_FA_CHEVRON_DOWN "##IMacroOpen"))) {
@@ -1004,7 +1012,11 @@ void FurnaceGUI::drawMacros(std::vector<FurnaceGUIMacroDesc>& macros, FurnaceGUI
             state.selectedMacro=i;
           }
           if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(_("index: %.2X"),macros[i].macro->macroType);
+            if (macros[i].tooltip!=NULL) {
+              ImGui::SetTooltip(_("index: %.2X\n%s"),macros[i].macro->macroType,macros[i].tooltip);
+            } else {
+              ImGui::SetTooltip(_("index: %.2X"),macros[i].macro->macroType);
+            }
           }
         }
 

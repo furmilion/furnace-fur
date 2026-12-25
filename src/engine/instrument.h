@@ -534,6 +534,17 @@ struct DivInstrumentGP {
   // effects sends (v4): 0..255 per ear of the DSP send sums
   // (bus 0 = reverb, bus 1 = chorus), unity 128.
   unsigned char sendA, sendB;
+  // Cutoff macro scale (v6).
+  //   false = LEGACY: the Cutoff macro is a 0..255 level byte written as
+  //           level<<7, which only ever reached 129 distinct cutoff
+  //           frequencies. Every module written before v6 means this, so it
+  //           stays the default when LOADING an old instrument and old songs
+  //           render bit-identically.
+  //   true  = the macro value IS the TVF coefficient index 0..8192, which
+  //           reaches 8193 distinct cutoffs (measured in
+  //           test/gp/probe_cutoffres.cpp). New instruments are created with
+  //           this on.
+  bool cutMacroWide;
 
   bool operator==(const DivInstrumentGP& other);
   bool operator!=(const DivInstrumentGP& other) {
@@ -549,7 +560,8 @@ struct DivInstrumentGP {
     cutDamp(77),
     cutHighpass(true),
     sendA(0),
-    sendB(0) {
+    sendB(0),
+    cutMacroWide(true) {
     // defaults reproduce the fixed v0 mix: snap to 127, filter wide open.
     // The cutoff default is 0 (not 1): the filter's default tap is HIGHPASS,
     // and for a highpass the cutoff direction is inverted - 0 Hz passes

@@ -32,3 +32,8 @@ fce.inc
 probe_release
 rel_*.fur
 rel_*.wav
+probe_cutoffres
+cr_*.fur
+cr_*.wav
+leg_*.fur
+leg_*.wav
