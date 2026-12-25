@@ -605,12 +605,14 @@ struct DivInstrumentLA32Envelope {
     loopEnd(255) {}
 };
 
-// Roland LA32 partial (MT-32 family). v1 is synth-only: square/sawtooth
-// partials. PCM partials (wave ROM) are a later step; the struct carries
-// no sample fields yet.
+// Roland LA32 partial (MT-32 family): synth partials (square/sawtooth)
+// plus PCM partials played from the song's samples through the chip's
+// wave ROM (the sample selection itself lives in the shared Amiga sample
+// fields - useSample/initSample/noteMap - as on the GP platform).
 struct DivInstrumentLA32 {
-  // waveform: 0 = square, 1 = sawtooth, 2 = sample (PCM partial, reserved
-  // for a later step - currently falls back to square). the sawtooth
+  // waveform (synth slider): 0 = square, 1 = sawtooth. (wave == 2 was a
+  // reserved PCM value in early dev builds; the PCM type is now selected
+  // by the Type macro when "use sample" is on - see the platform.) the sawtooth
   // partial rings an octave above the square fundamental for the same
   // pitch word (measured), the platform compensates when programming pitch.
   unsigned char wave;

@@ -150,6 +150,21 @@ linear-pan effect 128 lands on chip pan 3 (both verified in rendered
 wavs; the test fixture's systemPan 0.5 halves the left ear in the wav
 and is accounted for in the expectations).
 
+Samples + partial macros (Task 16, verified in `chksla32.py`): with
+"use sample" on, the partial plays the instrument's sample from a
+512 KiB wave ROM built by `renderSamples()` - power-of-two windows per
+sample, forward-loop samples tile `[0, loopEnd)`, empty/oversized
+samples fall back to square. PCM pitch is centred so the sample's center
+rate plays at note `108` (C-4). Ramp B carries the amplitude envelope in
+PCM mode too (ramp A is parked at 0, it would be the wave-1 gain).
+A Type macro (Ex1: 0 square / 1 saw / 2 PCM, only consulted with
+"use sample" on; absent macro means PCM) switches a sounding partial
+live without retriggering - chip phase/ramp state is shared across the
+type bit. Ex2-Ex7 override cutoff/resonance/resonance-decay/ramp-A
+level/pulse width/ring live; Ex5 (ramp A level) bypasses the ramp A
+chain. The single Panning macro (PanL slot, 0..7) writes the chip pan
+register directly.
+
 Two integration traps found by measurement, both fixed:
 the platform must answer `DIV_CMD_GET_VOLMAX` with 255, otherwise
 playback clamps the channel volume to 0 at the first note; and the

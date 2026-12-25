@@ -43,6 +43,14 @@ class DivPlatformLA32: public DivDispatch {
       int macroVolMul;
       int macroPanMul;
       int panL, panR;
+      // effective partial state, resolved at key-on (and on instrument
+      // change / Type macro) from the instrument + macros
+      int type;           // 0 square, 1 sawtooth, 2 PCM sample
+      int sample;         // selected song sample for PCM, -1 = none
+      int chipPan;        // 0..7 chip pan position
+      int effCutoff, effPulseWidth, effResonance, effResDecay;
+      bool effRing;
+      bool rampAByMacro;  // ramp A level is owned by the Ex5 macro
       unsigned char rampAPos, rampBPos, relPos;
       int rampATarget, rampBTarget; // byte level being ramped to, -1 = idle
       int rampADir, rampBDir;       // +1 up, -1 down (valid while target >= 0)
@@ -67,6 +75,15 @@ class DivPlatformLA32: public DivDispatch {
         macroPanMul(255),
         panL(128),
         panR(128),
+        type(0),
+        sample(-1),
+        chipPan(4),
+        effCutoff(255),
+        effPulseWidth(0),
+        effResonance(0),
+        effResDecay(0),
+        effRing(false),
+        rampAByMacro(false),
         rampAPos(0),
         rampBPos(0),
         relPos(0),
@@ -94,6 +111,15 @@ class DivPlatformLA32: public DivDispatch {
 
     la32Lib::LA32 la32;
 
+    // PCM wave ROM (512 KiB) built from the song's samples, encoded in
+    // the chip's 14-bit log format; per-sample placement into pages.
+    std::vector<uint8_t> pcmRom;
+    std::vector<int> samplePage;
+    std::vector<int> sampleWindowLog2;
+    std::vector<char> sampleLoop;
+    std::vector<char> sampleLoaded;
+    size_t romUsed;
+
     friend void putDispatchChip(void*,int);
     friend void putDispatchChan(void*,int,int);
 
@@ -113,7 +139,16 @@ class DivPlatformLA32: public DivDispatch {
     void releaseChip(int ch);
     void writePitch(int ch);
     void writePan(int ch);
-    void writeSynthRegs(int ch);
+    void writePartialRegs(int ch);
+    // resolve effective type/sample/synth params from the instrument and
+    // the current macro values (key-on and instrument change)
+    void refreshInsParams(int ch);
+    bool sampleUsable(int s);
+    // live partial-type switch (Type macro): park/resume ramp A and
+    // reprogram registers + pitch without retriggering envelopes
+    void applyTypeSwitch(int ch);
+    void writeRampAMacro(int ch);
+    static int chipPanFromPanLR(int panL, int panR);
 
   public:
     void acquire(short** buf, size_t len);

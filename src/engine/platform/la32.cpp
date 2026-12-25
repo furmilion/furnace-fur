@@ -22,10 +22,12 @@
  * The chip (gearmulator/Nuked-MT32 core in sound/la32/, frozen) is 32
  * time-multiplexed partial slots; one frame of 32 slots is one output
  * sample, so the chip rate is 32000 Hz. Each Furnace channel here is one
- * partial slot. v1 plays SYNTH partials only (square/sawtooth); PCM
- * partials (512 KiB wave ROM built from the song's samples, encoded in the
- * chip's 14-bit log format) are a later step - the measurements needed for
- * that are in test/la32/probe_la32.cpp.
+ * partial slot. Synth partials (square/sawtooth) and PCM partials
+ * (512 KiB wave ROM built from the song's samples, encoded in the chip's
+ * 14-bit log format - encoder law measured in test/la32/probe_la32.cpp).
+ * The partial type is selected per note by the Type macro (Ex1) when the
+ * instrument's "use sample" is on, and can switch live mid-note without
+ * retriggering (measured in test/la32/probe_switch.cpp).
  *
  * Pitch: the pitch register is a straight log2 (fraction in 1/4096
  * octave). Measured: freq = 32000 * exp2Fixed(word) / 2^19 with
@@ -134,6 +136,9 @@ void DivPlatformLA32::programRamp(int ch, int which, int level, int rate) {
 }
 
 void DivPlatformLA32::programStage(int ch, int which) {
+  // ramp A is not chain-driven while a PCM partial uses it as the parked
+  // wave-1 gain (parked at 0) or while the Ex5 macro owns its level
+  if (which == 0 && (chan[ch].type == 2 || chan[ch].rampAByMacro)) return;
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
   DivInstrumentLA32Envelope& env = which == 0 ? ins->la32.rampA
     : (chan[ch].inRelease ? ins->la32.rel : ins->la32.rampB);
@@ -198,11 +203,24 @@ void DivPlatformLA32::stepEnvelopes() {
       writePitch(i);
       chan[i].activePitch = !isMuted[i];
       if (chan[i].activePitch) {
-        programStage(i, 0);
+        if (chan[i].type == 2) {
+          // PCM: park ramp A (the wave-1 gain stays at 0; the sample is
+          // played through wave 2 with the ramp B amplitude envelope)
+          writeWord(i, LA32_R0_RAMP_A, 0);
+          chan[i].rampATarget = -1;
+        } else if (chan[i].rampAByMacro) {
+          writeRampAMacro(i);
+        } else {
+          programStage(i, 0);
+        }
         programStage(i, 1);
       }
     }
     if (!chan[i].activePitch) continue;
+    // ramp A is parked (PCM) or macro-owned: its chain does not advance
+    if (chan[i].type == 2 || chan[i].rampAByMacro) {
+      chan[i].rampAZero = false;
+    } else
     // a rate-0 stage never moves the chip counter, so it completes at
     // once (once per frame - a rate-0 loop region must not spin here)
     if (chan[i].rampAZero) {
@@ -227,6 +245,27 @@ void DivPlatformLA32::stepEnvelopes() {
 
 void DivPlatformLA32::writePitch(int ch) {
   double hz = chan[ch].freq / 1024.0;
+  if (chan[ch].type == 2 && chan[ch].sample >= 0 && chan[ch].sample < parent->song.sampleLen) {
+    // PCM: the pitch word sets the sample advance per frame
+    // (exp2Fixed(word)/256 samples). The sample plays at its center rate
+    // at note 108 (C-4, 261.63 Hz at A440 tuning), scaled by the note
+    // frequency ratio - the same convention as the sample pitch tables.
+    DivSample* smp = parent->song.sample[chan[ch].sample];
+    double rate = smp->centerRate >= 1 ? (double)smp->centerRate : parent->getCenterRate();
+    double baseHz = 261.6255653 * ((double)parent->song.tuning / 440.0);
+    double adv = rate * (hz / baseHz) / (double)LA32_RATE;
+    double incr = adv * 256.0;
+    int word = 0;
+    if (incr > 0.0) {
+      double v = 4096.0 * (log(incr / 8.0) / log(2.0));
+      if (v < 0) v = 0;
+      if (v > 0xefff) v = 0xefff;
+      word = (int)(v + 0.5);
+    }
+    chan[ch].regPitch = (unsigned short)word;
+    writeWord(ch, LA32_R3_PITCH, isMuted[ch] ? 0xf000 : (unsigned short)word);
+    return;
+  }
   int word = 0;
   if (hz > 0.0) {
     double v = 4096.0 * (log(hz / 0.48828125) / log(2.0));
@@ -234,8 +273,7 @@ void DivPlatformLA32::writePitch(int ch) {
     if (v > 0xefff) v = 0xefff;
     word = (int)(v + 0.5);
   }
-  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
-  if (ins->la32.wave == 1) {
+  if (chan[ch].type == 1) {
     // the sawtooth partial rings an octave above the square fundamental
     // for the same pitch word (measured in test/la32/probe_la32.cpp)
     word -= 0x1000;
@@ -245,28 +283,115 @@ void DivPlatformLA32::writePitch(int ch) {
   writeWord(ch, LA32_R3_PITCH, isMuted[ch] ? 0xf000 : (unsigned short)word);
 }
 
-void DivPlatformLA32::writePan(int ch) {
-  int sum = chan[ch].panL + chan[ch].panR;
+int DivPlatformLA32::chipPanFromPanLR(int panL, int panR) {
+  int sum = panL + panR;
   int pan = 3;
-  if (sum > 0) pan = (chan[ch].panL * 7 + sum / 2) / sum;
+  if (sum > 0) pan = (panL * 7 + sum / 2) / sum;
   if (pan < 0) pan = 0;
   if (pan > 7) pan = 7;
-  chan[ch].regR4 = (chan[ch].regR4 & ~7) | (unsigned short)pan;
+  return pan;
+}
+
+void DivPlatformLA32::writePan(int ch) {
+  chan[ch].regR4 = (chan[ch].regR4 & ~7) | (unsigned short)(chan[ch].chipPan & 7);
   writeWord(ch, LA32_R4_CTRL, chan[ch].regR4);
 }
 
-void DivPlatformLA32::writeSynthRegs(int ch) {
+bool DivPlatformLA32::sampleUsable(int s) {
+  return s >= 0 && s < (int)sampleLoaded.size() && sampleLoaded[s];
+}
+
+// Resolve the effective partial state (type, sample, synth parameters)
+// from the instrument and the current macro values. Called at key-on
+// (after the tick's macro advance, so first macro values are in) and on
+// instrument change. Macro assignment: Ex1 type (0 square, 1 sawtooth,
+// 2 sample - only consulted when "use sample" is on; without a Type
+// macro, useSample plays the sample), Ex2 cutoff, Ex3 resonance,
+// Ex4 resonance decay, Ex5 ramp A level, Ex6 pulse width, Ex7 ring,
+// PanL slot = single 8-level pan macro.
+void DivPlatformLA32::refreshInsParams(int ch) {
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
-  writeWord(ch, LA32_R1_SYNTH,
-            (unsigned short)(((unsigned short)ins->la32.cutoff << 8) | ins->la32.pulseWidth));
-  unsigned short r4 = (unsigned short)((ins->la32.resonanceDecay << 13) |
-                                       (ins->la32.resonance << 8) |
-                                       (ins->la32.wave == 1 ? 0x40 : 0) |
-                                       (ins->la32.ring ? 0x20 : 0) |
-                                       ((ins->la32.outputPair & 3) << 3));
-  chan[ch].regR4 = r4;
-  writeWord(ch, LA32_R4_CTRL, r4);
+  chan[ch].sample = -1;
+  if (ins->amiga.useSample) {
+    short s = ins->amiga.getSample(chan[ch].note);
+    if (s >= 0) chan[ch].sample = s;
+  }
+  int t;
+  if (ins->amiga.useSample) {
+    t = ins->std.ex1Macro.len > 0 ? chan[ch].std.ex1.val : 2;
+    if (t < 0) t = 0;
+    if (t > 2) t = 2;
+  } else {
+    t = ins->la32.wave == 1 ? 1 : 0;
+  }
+  if (t == 2 && !sampleUsable(chan[ch].sample)) t = 0;
+  chan[ch].type = t;
+  chan[ch].effCutoff = ins->std.ex2Macro.len > 0 ? (chan[ch].std.ex2.val & 255) : ins->la32.cutoff;
+  chan[ch].effResonance = ins->std.ex3Macro.len > 0 ? (chan[ch].std.ex3.val & 31) : ins->la32.resonance;
+  chan[ch].effResDecay = ins->std.ex4Macro.len > 0 ? (chan[ch].std.ex4.val & 7) : ins->la32.resonanceDecay;
+  chan[ch].effPulseWidth = ins->std.ex6Macro.len > 0 ? (chan[ch].std.ex6.val & 255) : ins->la32.pulseWidth;
+  chan[ch].effRing = ins->std.ex7Macro.len > 0 ? (chan[ch].std.ex7.val > 0) : ins->la32.ring;
+  chan[ch].rampAByMacro = ins->std.ex5Macro.len > 0;
+  if (ins->std.panLMacro.len > 0) {
+    int p = chan[ch].std.panL.val;
+    if (p < 0) p = 0;
+    if (p > 7) p = 7;
+    chan[ch].chipPan = p;
+  }
+}
+
+void DivPlatformLA32::writeRampAMacro(int ch) {
+  int lvl = chan[ch].std.ex5.val & 255;
+  int cur = rampLevel(ch, 0);
+  writeWord(ch, LA32_R0_RAMP_A,
+            (unsigned short)((lvl << 8) | (lvl < cur ? 0x80 : 0) | 0x7f));
+  chan[ch].rampATarget = -1;
+  chan[ch].rampAZero = false;
+}
+
+void DivPlatformLA32::writePartialRegs(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
+  unsigned short pair = (unsigned short)((ins->la32.outputPair & 3) << 3);
+  if (chan[ch].type == 2 && sampleUsable(chan[ch].sample)) {
+    // PCM partial: both waves read the sample's window; wave 1's gain
+    // (ramp A) is parked at 0 by the sequencer, so the sample plays
+    // through wave 2 with the ramp B amplitude envelope (non-interpolated
+    // PCM also ring-modulates correctly, unlike interpolated PCM).
+    int page = samplePage[chan[ch].sample];
+    int nib = (sampleLoop[chan[ch].sample] ? 8 : 0) | (sampleWindowLog2[chan[ch].sample] & 7);
+    writeWord(ch, LA32_R1_SYNTH, (unsigned short)((page << 8) | page));
+    unsigned short r4 = (unsigned short)((nib << 12) | (nib << 8) | 0x80 |
+                                         (chan[ch].effRing ? 0x20 : 0) | pair);
+    chan[ch].regR4 = r4;
+    writeWord(ch, LA32_R4_CTRL, r4);
+  } else {
+    writeWord(ch, LA32_R1_SYNTH,
+              (unsigned short)(((unsigned short)chan[ch].effCutoff << 8) | chan[ch].effPulseWidth));
+    unsigned short r4 = (unsigned short)((chan[ch].effResDecay << 13) |
+                                         (chan[ch].effResonance << 8) |
+                                         (chan[ch].type == 1 ? 0x40 : 0) |
+                                         (chan[ch].effRing ? 0x20 : 0) | pair);
+    chan[ch].regR4 = r4;
+    writeWord(ch, LA32_R4_CTRL, r4);
+  }
   writePan(ch);
+}
+
+// live type switch (Type macro): no retrigger - phase and ramp counters
+// keep running (measured in test/la32/probe_switch.cpp); only the ramp
+// A role changes, so park it for PCM / resume its chain for synth.
+void DivPlatformLA32::applyTypeSwitch(int ch) {
+  if (chan[ch].type == 2) {
+    writeWord(ch, LA32_R0_RAMP_A, 0);
+    chan[ch].rampATarget = -1;
+    chan[ch].rampAZero = false;
+  } else if (chan[ch].rampAByMacro) {
+    writeRampAMacro(ch);
+  } else {
+    programStage(ch, 0);
+  }
+  writePartialRegs(ch);
+  writePitch(ch);
 }
 
 void DivPlatformLA32::keyOnChip(int ch) {
@@ -287,7 +412,8 @@ void DivPlatformLA32::keyOnChip(int ch) {
   // programs pitch + first stages on the following frame
   chan[ch].pendingPitch = true;
   writeWord(ch, LA32_R3_PITCH, 0xf000);
-  writeSynthRegs(ch);
+  refreshInsParams(ch);
+  writePartialRegs(ch);
 }
 
 // OFF - plain key-off: cut the channel dead, right now.
@@ -405,23 +531,46 @@ void DivPlatformLA32::tick(bool sysTick) {
       chan[i].freqChanged = true;
     }
 
+    // single pan macro (PanL slot, 8 levels) -> chip pan position.
+    // (The per-ear pan macros are intentionally not used on this platform;
+    // pan effects / DIV_CMD_PANNING still map onto the same 8 positions.)
     if (chan[i].std.panL.had) {
-      int mul = chan[i].macroPanMul;
-      if (mul < 1) mul = 1;
-      int pv = (255 * (chan[i].std.panL.val & 255)) / mul;
-      if (pv > 255) pv = 255;
-      if (pv < 0) pv = 0;
-      chan[i].panL = pv;
-      writePan(i);
+      int p = chan[i].std.panL.val;
+      if (p < 0) p = 0;
+      if (p > 7) p = 7;
+      chan[i].chipPan = p;
+      if (chan[i].activePitch && !chan[i].pendingPitch) writePan(i);
     }
-    if (chan[i].std.panR.had) {
-      int mul = chan[i].macroPanMul;
-      if (mul < 1) mul = 1;
-      int pv = (255 * (chan[i].std.panR.val & 255)) / mul;
-      if (pv > 255) pv = 255;
-      if (pv < 0) pv = 0;
-      chan[i].panR = pv;
-      writePan(i);
+
+    // partial macros: Ex1 type (live switch), Ex2 cutoff, Ex3 resonance,
+    // Ex4 resonance decay, Ex5 ramp A level, Ex6 pulse width, Ex7 ring.
+    // Values are stored into the effective state as they arrive; register
+    // writes happen on sounding partials (key-on resolves everything via
+    // refreshInsParams).
+    {
+      DivInstrument* ins = parent->getIns(chan[i].ins, DIV_INS_LA32);
+      bool live = chan[i].activePitch && !chan[i].pendingPitch;
+      if (ins->amiga.useSample && chan[i].std.ex1.had) {
+        int nt = chan[i].std.ex1.val;
+        if (nt < 0) nt = 0;
+        if (nt > 2) nt = 2;
+        if (nt == 2 && !sampleUsable(chan[i].sample)) nt = 0;
+        if (nt != chan[i].type) {
+          chan[i].type = nt;
+          if (live) applyTypeSwitch(i);
+        }
+      }
+      bool synthDirty = false;
+      if (chan[i].std.ex2.had) { chan[i].effCutoff = chan[i].std.ex2.val & 255; synthDirty = true; }
+      if (chan[i].std.ex3.had) { chan[i].effResonance = chan[i].std.ex3.val & 31; synthDirty = true; }
+      if (chan[i].std.ex4.had) { chan[i].effResDecay = chan[i].std.ex4.val & 7; synthDirty = true; }
+      if (chan[i].std.ex6.had) { chan[i].effPulseWidth = chan[i].std.ex6.val & 255; synthDirty = true; }
+      if (chan[i].std.ex7.had) { chan[i].effRing = chan[i].std.ex7.val > 0; synthDirty = true; }
+      if (synthDirty && live) writePartialRegs(i);
+      if (chan[i].std.ex5.had) {
+        chan[i].rampAByMacro = true;
+        if (live && chan[i].type != 2) writeRampAMacro(i);
+      }
     }
   }
 
@@ -449,12 +598,12 @@ void DivPlatformLA32::tick(bool sysTick) {
       chan[i].freqChanged = false;
     }
     if (chan[i].insChanged) {
-      // instrument change on a sounding partial: reprogram the synth
-      // registers (waveform/cutoff/pulse width/resonance). envelopes and
-      // pitch keep running from the new instrument on the next note
+      // instrument change on a sounding partial: re-resolve type/sample/
+      // parameters from the new instrument and reprogram registers+pitch
+      // (envelopes keep running; the new chains apply from the next note)
+      refreshInsParams(i);
       if (chan[i].activePitch && !chan[i].pendingPitch) {
-        writeSynthRegs(i);
-        writePitch(i); // sawtooth/square changes the -1 octave compensation
+        applyTypeSwitch(i);
       }
       chan[i].insChanged = false;
     }
@@ -523,6 +672,7 @@ int DivPlatformLA32::dispatch(DivCommand c) {
     case DIV_CMD_PANNING:
       chan[c.chan].panL = c.value;
       chan[c.chan].panR = c.value2;
+      chan[c.chan].chipPan = chipPanFromPanLR(c.value, c.value2);
       writePan(c.chan);
       break;
     default:
@@ -556,7 +706,11 @@ DivMacroInt* DivPlatformLA32::getChanMacroInt(int ch) {
 }
 
 unsigned short DivPlatformLA32::getPan(int chan) {
-  return (this->chan[chan].panL << 8) | this->chan[chan].panR;
+  // report the chip pan position as ear gains (GUI pan display)
+  int g = (this->chan[chan].chipPan * 73) >> 2;
+  int l = (g * 255) / 128;
+  int r = this->chan[chan].chipPan == 7 ? 0 : (((128 - g) * 255) / 128);
+  return (l << 8) | r;
 }
 
 DivDispatchOscBuffer* DivPlatformLA32::getOscBuffer(int ch) {
@@ -632,26 +786,107 @@ void DivPlatformLA32::poke(std::vector<DivRegWrite>& wlist) {
 }
 
 const void* DivPlatformLA32::getSampleMem(int index) {
-  return NULL;
+  return index == 0 ? (const void*)pcmRom.data() : NULL;
 }
 
 size_t DivPlatformLA32::getSampleMemCapacity(int index) {
-  return 0;
+  return index == 0 ? 0x80000 : 0;
 }
 
 size_t DivPlatformLA32::getSampleMemUsage(int index) {
-  return 0;
+  return index == 0 ? romUsed : 0;
 }
 
 bool DivPlatformLA32::isSampleLoaded(int index, int sample) {
-  return false;
+  if (index != 0) return false;
+  return sampleUsable(sample);
 }
 
 const DivMemoryComposition* DivPlatformLA32::getMemCompo(int index) {
   return NULL;
 }
 
+// Build the 512 KiB PCM wave ROM from the song's samples, encoded in the
+// chip's 14-bit log format (measured in test/la32/probe_la32.cpp:
+// log = clamp(round(3FFFh + 1024*log2(|m|/32767)), 0, 3FFFh), sign in
+// bit 7 of the first byte). Each sample gets a power-of-two page window
+// (2048 samples per page, 128 pages total); samples are packed
+// sequentially and a sample that does not fit simply is not loaded (the
+// partial falls back to a square wave). Looping uses the chip window
+// loop: a forward-looped sample loops its [0, loopEnd) content (tiled
+// across the window so the loop is gapless), other loop modes play the
+// whole sample one-shot. Empty samples load as one silent page.
 void DivPlatformLA32::renderSamples(int chipID) {
+  if (parent == NULL) return;
+  pcmRom.assign(0x80000, 0);
+  int n = parent->song.sampleLen;
+  samplePage.assign(n, -1);
+  sampleWindowLog2.assign(n, 0);
+  sampleLoop.assign(n, 0);
+  sampleLoaded.assign(n, 0);
+  int pageCursor = 0;
+  for (int i = 0; i < n; i++) {
+    DivSample* s = parent->song.sample[i];
+    if (s == NULL) continue;
+    const short* data16 = NULL;
+    const signed char* data8 = NULL;
+    if (s->depth == DIV_SAMPLE_DEPTH_16BIT) {
+      data16 = s->data16;
+    } else if (s->depth == DIV_SAMPLE_DEPTH_8BIT) {
+      data8 = s->data8;
+    } else {
+      s->render(1U << DIV_SAMPLE_DEPTH_16BIT);
+      data16 = s->data16;
+    }
+    unsigned int len = s->samples;
+    if (len < 1 || (data16 == NULL && data8 == NULL)) {
+      if (pageCursor < 128) {
+        samplePage[i] = pageCursor;
+        sampleLoaded[i] = 1;
+      }
+      continue;
+    }
+    int pagesNeeded = (int)((len + 2047) / 2048);
+    int winLog2 = 0;
+    while ((1 << winLog2) < pagesNeeded) winLog2++;
+    int winPages = 1 << winLog2;
+    if (pageCursor + winPages > 128) continue;
+    bool loop = s->loop && s->loopMode == DIV_SAMPLE_LOOP_FORWARD &&
+                s->loopEnd > s->loopStart && (unsigned int)s->loopEnd <= len;
+    unsigned int contentLen = loop ? (unsigned int)s->loopEnd : len;
+    if (contentLen < 1) {
+      contentLen = len;
+      loop = false;
+    }
+    size_t base = (size_t)pageCursor * 4096;
+    int total = winPages * 2048;
+    for (int pos = 0; pos < total; pos++) {
+      int32_t m = 0;
+      if (loop) {
+        unsigned int src = (unsigned int)pos % contentLen;
+        m = data16 != NULL ? (int32_t)data16[src] : ((int32_t)data8[src] << 8);
+      } else if ((unsigned int)pos < len) {
+        m = data16 != NULL ? (int32_t)data16[pos] : ((int32_t)data8[pos] << 8);
+      }
+      uint16_t lg = 0;
+      if (m != 0) {
+        double v = 16383.0 + 1024.0 * (log(fabs((double)m) / 32767.0) / log(2.0));
+        if (v < 0) v = 0;
+        if (v > 16383) v = 16383;
+        lg = (uint16_t)(v + 0.5);
+      }
+      pcmRom[base + pos * 2] = (uint8_t)((m < 0 ? 0x80 : 0) | ((lg >> 6) & 0x7f));
+      pcmRom[base + pos * 2 + 1] = (uint8_t)(((lg >> 13) & 1) << 6 | (lg & 0x3f));
+    }
+    samplePage[i] = pageCursor;
+    sampleWindowLog2[i] = winLog2;
+    sampleLoop[i] = loop ? 1 : 0;
+    sampleLoaded[i] = 1;
+    pageCursor += winPages;
+  }
+  romUsed = (size_t)pageCursor * 4096;
+  la32.setPcmRom(pcmRom);
+  la32.write(0x1c1, 0x40);
 }
 
 void DivPlatformLA32::setFlags(const DivConfig& flags) {
@@ -676,6 +911,8 @@ int DivPlatformLA32::init(DivEngine* p, int channels, int sugRate, const DivConf
 
 void DivPlatformLA32::reset() {
   la32.reset();
+  la32.setPcmRom(pcmRom);
+  la32.write(0x1c1, 0x40); // decode the 14-bit log PCM format
   // neutral group modulation for every group of 8 partials: the chip
   // smooths the state words towards target/2, settling at
   // 4000h (pulse width offset 0) / 4000h (cutoff offset 0) / 7FFEh
@@ -704,7 +941,9 @@ void DivPlatformLA32::quit() {
   }
 }
 
-DivPlatformLA32::DivPlatformLA32() {
+DivPlatformLA32::DivPlatformLA32():
+  romUsed(0) {
+  pcmRom.assign(0x80000, 0);
 }
 
 DivPlatformLA32::~DivPlatformLA32() {

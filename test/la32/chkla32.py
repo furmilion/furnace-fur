@@ -43,7 +43,8 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
               rampA=((0, 0),), rampALoop=(255, 255),
               rampB=((255, 0x7f),), rampBLoop=(255, 255),
               relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
-              vol=0x80):
+              vol=0x80, sampleData=None, sampleRate=32000, sampleLoop=False,
+              useSample=False, macros=()):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     inf2 = b''
     for s in ('chla32', 'test', 'Roland LA32', '', '', '', '', ''):
@@ -79,13 +80,31 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
               chain_bytes(rampA, rampALoop[0], rampALoop[1]) +
               chain_bytes(rampB, rampBLoop[0], rampBLoop[1]) +
               chain_bytes(rel, relLoop[0], relLoop[1]))
-    ins2 = struct.pack('<HBB', 260, 69, 0) + feat(b'NA', cstr('tone')) + feat(b'LA', lafeat) + b'EN'
+    ins2 = struct.pack('<HBB', 260, 69, 0) + feat(b'NA', cstr('tone')) + feat(b'LA', lafeat)
+    if useSample:
+        # SM feature: initSample 0, flags bit1 = useSample, no note map
+        ins2 += feat(b'SM', struct.pack('<hBB', 0, 2, 0))
+    if macros:
+        # MA feature: u16 header len 8, macro records
+        # [type][len][loop][rel][mode][open|wordSize][delay][speed] + u8 vals
+        def mac_rec(t, vals, delay=0):
+            return bytes([t, len(vals), 255, 255, 0, 0, delay & 255, 1] + [v & 255 for v in vals])
+        ma = struct.pack('<H', 8) + b''.join(mac_rec(t, vals, d) for (t, vals, d) in macros) + b'\xff'
+        ins2 += feat(b'MA', ma)
+    ins2 += b'EN'
     # one dummy 16-sample silent sample (synth partials do not use samples)
-    smp2 = cstr('dummy') + struct.pack('<III', 16, SR, SR) + bytes([16, 0, 0, 0])
-    smp2 += struct.pack('<ii', -1, -1)
-    for i in range(4):
-        smp2 += struct.pack('<I', 0xffffffff)
-    smp2 += b'\x00' * 32
+    if sampleData is not None:
+        smp2 = cstr('sine') + struct.pack('<III', len(sampleData), sampleRate, sampleRate) + bytes([16, 0, 0, 0])
+        smp2 += struct.pack('<ii', 0, len(sampleData)) if sampleLoop else struct.pack('<ii', -1, -1)
+        for i in range(4):
+            smp2 += struct.pack('<I', 0xffffffff)
+        smp2 += struct.pack('<%dh' % len(sampleData), *sampleData)
+    else:
+        smp2 = cstr('dummy') + struct.pack('<III', 16, SR, SR) + bytes([16, 0, 0, 0])
+        smp2 += struct.pack('<ii', -1, -1)
+        for i in range(4):
+            smp2 += struct.pack('<I', 0xffffffff)
+        smp2 += b'\x00' * 32
 
     def build_pat(rows, chan):
         pat = b''
@@ -293,6 +312,51 @@ L, R = render_case('panctr', fx_rows(0x80, 128))
 ratio = lr_ratio(L, R, 1.2, 2.0)
 check('linear pan 128 -> chip pan 3', abs(ratio / (0.5 * 54/74) - 1) < 0.06,
       'L/R %.3f expect %.3f (incl. fixture systemPan 0.5)' % (ratio, 0.5 * 54/74))
+
+# --- samples (PCM partials) + partial macros -----------------------------------
+# one 2048-sample page with 32 sine cycles, looped, centerRate 32000:
+# at note 108 the advance is 1 sample/frame -> 32 cycles / 2048 frames = 500 Hz.
+SINE32 = [int(round(16000 * math.sin(2 * math.pi * 32 * i / 2048))) for i in range(2048)]
+
+# useSample on, no Type macro -> the sample plays
+L, R = render_case('pcmplay', note_rows(108), useSample=True, sampleData=SINE32,
+                   sampleRate=32000, sampleLoop=True)
+f = peak_freq(L, 1.0, 2.0)
+check('PCM sample plays at native rate', abs(f - 500) < 15 and rms(L, 1.0, 2.0) > 100,
+      'f %.1f rms %.1f' % (f, rms(L, 1.0, 2.0)))
+
+# Type macro (Ex1=5) [0,2] with 30-tick delay: square, then sample, no retrigger
+L, R = render_case('typemacro', note_rows(108), useSample=True, sampleData=SINE32,
+                   sampleRate=32000, sampleLoop=True, macros=[(5, [0, 2], 30)])
+f1 = peak_freq(L, 0.15, 0.45); f2 = peak_freq(L, 1.2, 2.0)
+check('type macro switches square->sample live', abs(f1 - 261.63) < 8 and abs(f2 - 500) < 15,
+      'f1 %.1f f2 %.1f' % (f1, f2))
+
+# Type macro without useSample: ignored, synth square from the slider
+L, R = render_case('typemacrooff', note_rows(108), sampleData=SINE32, macros=[(5, [2], 0)])
+f = peak_freq(L, 0.5, 1.5)
+check('type macro ignored without useSample', abs(f - 261.63) < 8, 'f %.1f' % f)
+
+# cutoff macro (Ex2=6) [0] overrides the instrument cutoff 255 -> silent
+L, R = render_case('cutmacro', note_rows(108), macros=[(6, [0], 0)])
+check('cutoff macro applies', rms(L, 0.5, 1.0) < 1.0, 'rms %.2f' % rms(L, 0.5, 1.0))
+
+# ring macro (Ex7=18) [1] on slot 0 (even): dry output dropped -> silent
+L, R = render_case('ringmacro', note_rows(108), macros=[(18, [1], 0)])
+check('ring macro applies', rms(L, 0.5, 1.0) < 1.0, 'rms %.2f' % rms(L, 0.5, 1.0))
+
+# single pan macro (PanL=12) [0] -> chip pan 0: left silent, right full
+L, R = render_case('panmacro', note_rows(108), macros=[(12, [0], 0)])
+check('pan macro applies', rms(L, 0.5, 1.0) < 1.0 and rms(R, 0.5, 1.0) > 100,
+      'rmsL %.1f rmsR %.1f' % (rms(L, 0.5, 1.0), rms(R, 0.5, 1.0)))
+
+# ramp A level macro (Ex5=16) [255,0] delay 30 with ins cutoff 0x40:
+# early the macro saturates the cutoff open (loud), late it holds 0 (quiet)
+L, R = render_case('rampamacro', note_rows(108), cutoff=0x40, rampA=((255, 0x7f),),
+                   macros=[(16, [255, 0], 30)])
+early = rms(L, 0.1, 0.4); late = rms(L, 1.2, 2.0)
+check('ramp A level macro overrides chain', late < 0.02 * early,
+      'early %.1f late %.1f' % (early, late))
 
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)

@@ -26,7 +26,7 @@
 #include <cstring>
 
 // ---------------------------------------------------------------------------
-// Roland LA32 partial editor (synth partials only, v1).
+// Roland LA32 partial editor (synth + PCM partials).
 //
 // Each partial has two chip envelope ramps: ramp A offsets the synth
 // cutoff, ramp B is the amplitude. Stages are (level, rate) pairs whose
@@ -203,23 +203,24 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
 
   if (ImGui::BeginTabItem("Roland LA32")) {
     // --- synth parameters -------------------------------------------------
+    // with "use sample" on, the wave comes from the Type macro instead
+    // (0 square, 1 sawtooth, 2 sample; no Type macro = sample), so this
+    // slider is disabled
+    ImGui::BeginDisabled(ins->amiga.useSample);
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Wave"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-76.0f*dpiScale);
-    int wave=la.wave;
-    if (ImGui::SliderInt("##LAWave",&wave,0,2)) {
+    int wave=la.wave>1?0:la.wave;
+    if (ImGui::SliderInt("##LAWave",&wave,0,1)) {
       la.wave=(unsigned char)wave;
       PARAMETER;
     }
-    ImGui::SetItemTooltip("%s",_("0 = square wave, 1 = sawtooth wave, 2 = sample (PCM partial, not implemented yet)\nthe sawtooth partial rings an octave above the square fundamental;\nthe engine compensates by programming it one octave lower"));
+    ImGui::SetItemTooltip("%s",_("0 = square wave, 1 = sawtooth wave\nthe sawtooth partial rings an octave above the square fundamental;\nthe engine compensates by programming it one octave lower\n\nwith Use sample on (Sample tab) this is disabled: the Type macro\n(0 square, 1 sawtooth, 2 sample) selects the wave live instead,\nand without a Type macro the sample plays"));
     ImGui::SameLine();
-    static const char* const waveCap[3]={"Square","Sawtooth","Sample"};
-    if (la.wave>=2) {
-      ImGui::TextDisabled("%s (not yet)",_(waveCap[2]));
-    } else {
-      ImGui::TextDisabled("%s",_(waveCap[la.wave]));
-    }
+    static const char* const waveCap[2]={"Square","Sawtooth"};
+    ImGui::TextDisabled("%s",_(waveCap[wave]));
+    ImGui::EndDisabled();
 
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Cutoff"));
@@ -291,10 +292,20 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
   if (ImGui::BeginTabItem(_("Macros"))) {
     macroList.push_back(FurnaceGUIMacroDesc(_("Volume"),&ins->std.volMacro,0,255,160,uiColors[GUI_COLOR_MACRO_VOLUME]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Arpeggio"),&ins->std.arpMacro,-120,120,160,uiColors[GUI_COLOR_MACRO_PITCH],true,NULL,macroHoverNote,false,NULL,true,ins->std.arpMacro.val));
-    macroList.push_back(FurnaceGUIMacroDesc(_("Panning (left)"),&ins->std.panLMacro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER],false,macroQSoundMode));
-    macroList.push_back(FurnaceGUIMacroDesc(_("Panning (right)"),&ins->std.panRMacro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    // single pan macro (8 chip positions), stored in the PanL slot
+    macroList.push_back(FurnaceGUIMacroDesc(_("Panning"),&ins->std.panLMacro,0,7,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Pitch"),&ins->std.pitchMacro,-2048,2047,160,uiColors[GUI_COLOR_MACRO_PITCH],true,macroRelativeMode));
+    // partial macros (Ex1..Ex7)
+    macroList.push_back(FurnaceGUIMacroDesc(_("Type"),&ins->std.ex1Macro,0,2,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    macroList.push_back(FurnaceGUIMacroDesc(_("Cutoff"),&ins->std.ex2Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    macroList.push_back(FurnaceGUIMacroDesc(_("Resonance"),&ins->std.ex3Macro,0,31,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    macroList.push_back(FurnaceGUIMacroDesc(_("Resonance decay"),&ins->std.ex4Macro,0,7,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    macroList.push_back(FurnaceGUIMacroDesc(_("Ramp A level"),&ins->std.ex5Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    macroList.push_back(FurnaceGUIMacroDesc(_("Pulse width"),&ins->std.ex6Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    macroList.push_back(FurnaceGUIMacroDesc(_("Ring modulation"),&ins->std.ex7Macro,0,1,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     drawMacros(macroList,macroEditStateMacros,ins);
     ImGui::EndTabItem();
   }
+
+  insEditGenericSample(ins,255,255);
 }

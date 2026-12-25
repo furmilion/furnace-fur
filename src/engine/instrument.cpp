@@ -1942,6 +1942,8 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
         break;
       case DIV_INS_LA32:
         featureLA=true;
+        featureSM=true;
+        if (!amiga.useWave) featureSL=true;
         break;
       case DIV_INS_PCE:
         checkForWL=true;
