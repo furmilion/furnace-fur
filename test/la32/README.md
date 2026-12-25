@@ -82,6 +82,16 @@ project's C++14; MSVC precompiled headers reject a per-file
 `/std:c++17`), and a per-slot bus-contribution tap used only by the
 channel oscilloscopes (the audio path is unchanged).
 
+TVF pitch tracking (measured 2026-12-21, `probe_tvfilter.cpp`): at a
+fixed cutoff byte the harmonic ratios and the fundamental amplitude are
+identical across pitches (cutoff `C0h`: H3/H1 = 0.331, H5/H1 = 0.196,
+H7/H1 = 0.137 at 125/250/500 Hz). The chip's TVF is memoryless
+phase-domain waveshaping (`computeVoiceSynth` derives everything from
+the phase), so the waveform shape per period is pitch-invariant and
+the cutoff in Hz is proportional to f0 - brightness is glued to pitch,
+unlike an analog VCF with an absolute cutoff. The cutoff byte also
+scales the amplitude (40h is ~300x quieter than C0h at the same pitch).
+
 Two integration traps found by measurement, both fixed:
 the platform must answer `DIV_CMD_GET_VOLMAX` with 255, otherwise
 playback clamps the channel volume to 0 at the first note; and the
