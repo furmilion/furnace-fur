@@ -221,12 +221,24 @@ LA32::Outputs LA32::currentOutput() const
 {
 	Outputs result{};
 	for (size_t output = 0; output < result.size(); ++output)
-		result[output] = std::clamp(m_finished[output], -32768, 32767);
+	{
+		// Furnace: explicit clamp instead of std::clamp (C++17), so this
+		// file builds under the project's C++14 - MSVC's precompiled
+		// headers reject a per-file /std:c++17 override (error C2855).
+		// Semantically identical to the upstream line.
+		int32_t v = m_finished[output];
+		if (v < -32768) v = -32768;
+		else if (v > 32767) v = 32767;
+		result[output] = v;
+	}
 	return result;
 }
 
 LA32::Outputs LA32::renderSample()
 {
+	// Furnace addition: restart the per-slot oscilloscope contributions
+	for (auto& slotOut : m_slotOutputs)
+		slotOut = {0, 0};
 	for (uint32_t slot = 0; slot < 32; ++slot)
 		stepSlot();
 
@@ -984,7 +996,9 @@ int32_t LA32::computeVoiceSynth(const VoiceRegisters& _regs, const uint32_t (&_t
 void LA32::addToBus(const int32_t _value, const uint8_t _pan, const uint8_t _pair)
 {
 	const int32_t left = mul14x8(_value, (_pan * 73) >> 2);
-	m_summing[_pair] += (left + 0x40) >> 7;	// rounded to nearest, as measured on the D-550 bus
+	const int32_t leftAdd = (left + 0x40) >> 7;
+	m_summing[_pair] += leftAdd;	// rounded to nearest, as measured on the D-550 bus
+	m_slotOutputs[m_cycle][0] += leftAdd;	// Furnace oscilloscope tap (see la32.h)
 
 	if (_pan == 7)
 		return;
@@ -992,6 +1006,7 @@ void LA32::addToBus(const int32_t _value, const uint8_t _pan, const uint8_t _pai
 	const int32_t leftNegated = static_cast<int32_t>(negated(static_cast<uint32_t>(left), 32));
 	const int32_t right = _value + (leftNegated >> 7) + ((leftNegated >> 6) & 1);
 	m_summing[_pair | 4] += right;
+	m_slotOutputs[m_cycle][1] += right;	// Furnace oscilloscope tap (see la32.h)
 }
 
 // One step of a group smoother, state += (target/2 - state) / 128, as the silicon does it on

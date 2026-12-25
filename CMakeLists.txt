@@ -14,11 +14,6 @@ endif()
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# the vendored LA32 core (gearmulator, src/engine/platform/sound/la32/) uses
-# std::clamp (C++17); keep the chip source verbatim and compile just that
-# translation unit as C++17
-set_source_files_properties(src/engine/platform/sound/la32/la32.cpp PROPERTIES
-  COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/std:c++17>;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-std=c++17>")
 
 set(CMAKE_PROJECT_VERSION_MAJOR 0)
 set(CMAKE_PROJECT_VERSION_MINOR 6)

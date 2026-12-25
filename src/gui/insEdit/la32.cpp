@@ -203,8 +203,23 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
 
   if (ImGui::BeginTabItem("Roland LA32")) {
     // --- synth parameters -------------------------------------------------
-    P(ImGui::Checkbox(_("Sawtooth wave"),&la.sawtooth))
-    ImGui::SetItemTooltip("%s",_("off = square wave, on = sawtooth wave\n(the sawtooth partial rings an octave above the square fundamental;\nthe engine compensates by programming it one octave lower)"));
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%s",_("Wave"));
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-76.0f*dpiScale);
+    int wave=la.wave;
+    if (ImGui::SliderInt("##LAWave",&wave,0,2)) {
+      la.wave=(unsigned char)wave;
+      PARAMETER;
+    }
+    ImGui::SetItemTooltip("%s",_("0 = square wave, 1 = sawtooth wave, 2 = sample (PCM partial, not implemented yet)\nthe sawtooth partial rings an octave above the square fundamental;\nthe engine compensates by programming it one octave lower"));
+    ImGui::SameLine();
+    static const char* const waveCap[3]={"Square","Sawtooth","Sample"};
+    if (la.wave>=2) {
+      ImGui::TextDisabled("%s (not yet)",_(waveCap[2]));
+    } else {
+      ImGui::TextDisabled("%s",_(waveCap[la.wave]));
+    }
 
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Cutoff"));
@@ -219,7 +234,7 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     P(CWSliderScalar("##LAPulseWidth",ImGuiDataType_U8,&la.pulseWidth,&_ZERO,&laMax255)) rightClickable
     ImGui::SetItemTooltip("%s",_("square pulse width (0-255): 0 = 50% duty, 64 = 25%, 128 = 12.5%, 192 = 6.25%"));
-    ImGui::BeginDisabled(la.sawtooth);
+    ImGui::BeginDisabled(la.wave!=0);
 
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Resonance"));

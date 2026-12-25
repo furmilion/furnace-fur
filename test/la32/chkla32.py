@@ -39,7 +39,7 @@ def chain_bytes(points, loopStart=255, loopEnd=255):
     return b
 
 def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
-              sawtooth=False, ring=False, outputPair=0,
+              wave=0, ring=False, outputPair=0,
               rampA=((0, 0),), rampALoop=(255, 255),
               rampB=((255, 0x7f),), rampBLoop=(255, 255),
               relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
@@ -73,7 +73,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     def feat(tag, payload):
         return tag + struct.pack('<H', len(payload)) + payload
 
-    flags = (1 if sawtooth else 0) | (2 if ring else 0) | ((outputPair & 3) << 2)
+    flags = (wave & 3) | (4 if ring else 0) | ((outputPair & 3) << 3)
     lafeat = (bytes([1, cutoff & 255, pulseWidth & 255, resonance & 255, resDecay & 255,
                      flags & 255, 1 if relEnable else 0]) +
               chain_bytes(rampA, rampALoop[0], rampALoop[1]) +
@@ -186,7 +186,7 @@ for note, expect in fr_notes.items():
     check('pitch square note %d' % note, abs(f / expect - 1) < 0.02,
           'measured %.2f Hz expected %.2f' % (f, expect))
     # square at 50% duty: strong fundamental
-L, R = render_case('pitchsaw', note_rows(108), sawtooth=True)
+L, R = render_case('pitchsaw', note_rows(108), wave=1)
 f = peak_freq(L, 0.5, 1.2)
 check('pitch saw note 108 (octave compensation)', abs(f / 261.63 - 1) < 0.02,
       'measured %.2f Hz expected 261.63' % f)

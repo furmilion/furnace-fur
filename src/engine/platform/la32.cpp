@@ -235,7 +235,7 @@ void DivPlatformLA32::writePitch(int ch) {
     word = (int)(v + 0.5);
   }
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
-  if (ins->la32.sawtooth) {
+  if (ins->la32.wave == 1) {
     // the sawtooth partial rings an octave above the square fundamental
     // for the same pitch word (measured in test/la32/probe_la32.cpp)
     word -= 0x1000;
@@ -261,7 +261,7 @@ void DivPlatformLA32::writeSynthRegs(int ch) {
             (unsigned short)(((unsigned short)ins->la32.cutoff << 8) | ins->la32.pulseWidth));
   unsigned short r4 = (unsigned short)((ins->la32.resonanceDecay << 13) |
                                        (ins->la32.resonance << 8) |
-                                       (ins->la32.sawtooth ? 0x40 : 0) |
+                                       (ins->la32.wave == 1 ? 0x40 : 0) |
                                        (ins->la32.ring ? 0x20 : 0) |
                                        ((ins->la32.outputPair & 3) << 3));
   chan[ch].regR4 = r4;
@@ -341,12 +341,19 @@ void DivPlatformLA32::acquire(short** buf, size_t len) {
     buf[0][h] = l;
     buf[1][h] = r;
 
-    // oscilloscope: there is no per-partial output on the chip bus, so show
-    // the mixed output (flat for muted channels is handled by the caller
-    // convention of putting 0 here)
-    int mono = (l + r) >> 1;
+    // oscilloscope: per-partial bus contributions from the chip tap
+    // (muted partials write pitch F, so their contribution is 0 already;
+    // the isMuted check is kept for belt and braces)
+    const auto& taps = la32.slotOutputs();
     for (int i = 0; i < LA32_CHANS; i++) {
-      oscBuf[i]->putSample(h, isMuted[i] ? 0 : mono);
+      if (isMuted[i]) {
+        oscBuf[i]->putSample(h, 0);
+      } else {
+        int mono = (taps[i][0] + taps[i][1]) >> 1;
+        mono <<= 1; // same gain staging as the mix above
+        CLAMP_VAR(mono, -32768, 32767);
+        oscBuf[i]->putSample(h, mono);
+      }
     }
   }
 

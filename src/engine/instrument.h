@@ -609,10 +609,11 @@ struct DivInstrumentLA32Envelope {
 // partials. PCM partials (wave ROM) are a later step; the struct carries
 // no sample fields yet.
 struct DivInstrumentLA32 {
-  // waveform: false = square, true = sawtooth. the sawtooth partial rings
-  // an octave above the square fundamental for the same pitch word
-  // (measured), the platform compensates when programming pitch.
-  bool sawtooth;
+  // waveform: 0 = square, 1 = sawtooth, 2 = sample (PCM partial, reserved
+  // for a later step - currently falls back to square). the sawtooth
+  // partial rings an octave above the square fundamental for the same
+  // pitch word (measured), the platform compensates when programming pitch.
+  unsigned char wave;
   // synth register bytes (r1/r4): cutoff 0..255 (also scales the amplitude
   // - a cutoff of 0 is silent), pulse width 0..255, resonance 0..31,
   // resonance decay 0..7, output bus pair 0..3, ring modulation pair bit.
@@ -637,7 +638,7 @@ struct DivInstrumentLA32 {
   }
 
   DivInstrumentLA32():
-    sawtooth(false),
+    wave(0),
     cutoff(0xff),
     pulseWidth(0),
     resonance(0),

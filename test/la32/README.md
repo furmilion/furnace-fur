@@ -76,6 +76,12 @@ measures the WAV. All checks pass (2026-12-21):
   baked into the (log-domain) ramp target as -16 levels per halving.
 - cutoff 0 is silent, as on the chip.
 
+The vendored core carries two small, documented Furnace additions:
+an explicit clamp instead of `std::clamp` (so it builds under the
+project's C++14; MSVC precompiled headers reject a per-file
+`/std:c++17`), and a per-slot bus-contribution tap used only by the
+channel oscilloscopes (the audio path is unchanged).
+
 Two integration traps found by measurement, both fixed:
 the platform must answer `DIV_CMD_GET_VOLMAX` with 255, otherwise
 playback clamps the channel volume to 0 at the first note; and the

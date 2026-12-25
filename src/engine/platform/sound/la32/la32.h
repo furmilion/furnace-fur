@@ -162,6 +162,10 @@ namespace la32Lib
 		uint32_t quietSlotsAhead(uint32_t _max) const;
 		Outputs currentOutput() const;
 		Outputs renderSample();
+		// Furnace addition (oscilloscope tap): the (left, right) bus
+		// contribution of each slot during the last renderSample() frame,
+		// before the output pairs are summed. The audio path is unchanged.
+		const std::array<std::array<int32_t, 2>, 32>& slotOutputs() const { return m_slotOutputs; }
 
 		uint8_t sh3() const { return static_cast<uint8_t>((m_cycle >> 4) & 1); }
 		bool irqPending() const { return m_irqLine; }
@@ -224,6 +228,7 @@ namespace la32Lib
 		int32_t m_prevOutput = 0;			// the previous slot's sum, the ring modulator of an odd slot
 		std::array<uint16_t, 3> m_groupMod{};	// the current group's smoothed r5 words, latched
 		Outputs m_summing{};				// the frame being summed
+		std::array<std::array<int32_t, 2>, 32> m_slotOutputs{};
 		Outputs m_finished{};				// the last completed frame
 		bool m_irqLine = false;		// the INT pin
 		bool m_irqPending = false;	// the event latch is taken (stays set a few cycles past the line release)

@@ -658,7 +658,7 @@ bool DivInstrumentGP::operator==(const DivInstrumentGP& other) {
 }
 
 bool DivInstrumentLA32::operator==(const DivInstrumentLA32& other) {
-  if (!( _C(sawtooth) && _C(cutoff) && _C(pulseWidth) && _C(resonance) && _C(resonanceDecay) && _C(outputPair) && _C(ring) && _C(relEnable) )) return false;
+  if (!( _C(wave) && _C(cutoff) && _C(pulseWidth) && _C(resonance) && _C(resonanceDecay) && _C(outputPair) && _C(ring) && _C(relEnable) )) return false;
   if (rampA.point.size()!=other.rampA.point.size()) return false;
   if (rampB.point.size()!=other.rampB.point.size()) return false;
   if (rel.point.size()!=other.rel.point.size()) return false;
@@ -1404,7 +1404,7 @@ void DivInstrument::writeFeatureLA(SafeWriter* w) {
   w->writeC(la32.pulseWidth);
   w->writeC(la32.resonance);
   w->writeC(la32.resonanceDecay);
-  w->writeC((la32.sawtooth?1:0)|(la32.ring?2:0)|((la32.outputPair&3)<<2));
+  w->writeC((la32.wave&3)|(la32.ring?4:0)|((la32.outputPair&3)<<3));
   w->writeC(la32.relEnable?1:0);
   writeChain(la32.rampA);
   writeChain(la32.rampB);
@@ -2895,9 +2895,9 @@ void DivInstrument::readFeatureLA(SafeReader& reader, short version) {
     la32.resonance=reader.readC()&31;
     la32.resonanceDecay=reader.readC()&7;
     unsigned char flags=reader.readC();
-    la32.sawtooth=(flags&1)!=0;
-    la32.ring=(flags&2)!=0;
-    la32.outputPair=(flags>>2)&3;
+    la32.wave=flags&3;
+    la32.ring=(flags&4)!=0;
+    la32.outputPair=(flags>>3)&3;
     la32.relEnable=(reader.readC()&1)!=0;
 
     auto readChain=[&reader,this](DivInstrumentLA32Envelope& env) {

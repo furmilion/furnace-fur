@@ -213,6 +213,7 @@ const char* insTypes[DIV_INS_MAX+1][3]={
   {"SID3",ICON_FA_KEYBOARD_O,ICON_FUR_INS_SID3},
   {"klattsch",ICON_FA_MICROPHONE,ICON_FUR_INS_KLATTSCH},
   {"Roland GP",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
+  {"Roland LA32",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
   {NULL,ICON_FA_QUESTION,ICON_FA_QUESTION}
 };
 
@@ -1125,6 +1126,8 @@ const FurnaceGUIColorDef guiColors[GUI_COLOR_MAX]={
   D(GUI_COLOR_INSTR_UPD1771C,_N("μPD1771C"),ImVec4(0.94f,0.52f,0.6f,1.0f)),
   D(GUI_COLOR_INSTR_SID3,_N("SID3"),ImVec4(0.6f,0.75f,0.6f,1.0f)),
   D(GUI_COLOR_INSTR_KLATTSCH,_N("klattsch"),ImVec4(1.0f,0.415f,0.0f,1.0f)),
+  D(GUI_COLOR_INSTR_GP,_N("Roland GP"),ImVec4(0.16f,0.75f,0.65f,1.0f)),
+  D(GUI_COLOR_INSTR_LA32,_N("Roland LA32"),ImVec4(0.9f,0.55f,0.2f,1.0f)),
   D(GUI_COLOR_INSTR_UNKNOWN,_N("Other/Unknown"),ImVec4(0.3f,0.3f,0.3f,1.0f)),
 
   D(GUI_COLOR_CHANNEL_BG,_N("Single color (background)"),ImVec4(0.4f,0.6f,0.8f,1.0f)),
@@ -1395,6 +1398,7 @@ const int availableSystems[]={
   DIV_SYSTEM_MULTIPCM,
   DIV_SYSTEM_KLATTSCH,
   DIV_SYSTEM_GP,
+  DIV_SYSTEM_LA32,
   0 // don't remove this last one!
 };
 
@@ -1450,6 +1454,7 @@ const int chipsSquare[]={
   DIV_SYSTEM_T6W28,
   DIV_SYSTEM_PV1000,
   DIV_SYSTEM_TED,
+  DIV_SYSTEM_LA32,
   0 // don't remove this last one!
 };
 
