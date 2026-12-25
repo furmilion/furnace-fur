@@ -29,3 +29,6 @@ panLR.wav
 probe_fceloop
 probe_fcesample
 fce.inc
+probe_release
+rel_*.fur
+rel_*.wav

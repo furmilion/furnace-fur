@@ -209,6 +209,8 @@ void DivPlatformGP::keyOnChip(int ch) {
   chan[ch].relPos=0;
   chan[ch].cutPos=0;
   chan[ch].inRelease=false;
+  chan[ch].envPrevLevel=-1;
+  chan[ch].cutPrevLevel=-1;
   // the pattern's 13xx-18xx ramp state lasts until the next note: the
   // instrument re-takes control of the filter and the envelopes here
   chan[ch].cutRampManual=false;
@@ -282,9 +284,11 @@ void DivPlatformGP::keyOffChip(int ch) {
     // DPCM keeps advancing under the fade
     chan[ch].inRelease=true;
     chan[ch].relPos=0;
+    chan[ch].envPrevLevel=-1;
     const DivInstrumentGPPoint& p=ins->gp.rel.point[0];
     chan[ch].envTargetLevel=p.level<<7;
     chan[ch].envSettleBand=gpSettleBand(p.rate);
+    chan[ch].envPrevLevel=-1;
     writeRam2(ch,GP_R2_VOL1,(unsigned short)((p.level<<8)|p.rate));
     return;
   }
@@ -294,12 +298,54 @@ void DivPlatformGP::keyOffChip(int ch) {
   commitVoiceMask();
 }
 
+// The chip's TV envelope glitch, and the one register write that avoids it.
+//
+// In the EXPONENTIAL branch of gpLib::GP::calcTv() (the chip is frozen, so
+// this cannot be fixed there) the iteration that carries the level across the
+// target clamps the LEVEL register to target<<7 but still derives the volume
+// MULTIPLIER from the unclamped extrapolated value:
+//
+//     if(write && m_regs.nfs) { if(xnor) *levelcur=...; else *levelcur=target<<7; }
+//     if(e==0) *volmul = sum2_l & 0x7ffe;          // <-- unclamped sum2_l
+//
+// When that extrapolated value has gone negative, `sum2_l & 0x7ffe` turns it
+// into a near-full-scale multiplier for exactly one chip iteration. Measured
+// through the engine (test/gp/chkrelease.py, a 220 Hz sine, release rate
+// 0x1E, which IS an exponential-family rate - see tvShape() in gp_internal.h):
+// the output jumps from 0 to -4209 for two samples at the exact instant the
+// release level reaches 0. That is the click the user reported.
+//
+// A rate byte of 0xBA is NOT exponential (tvShape() gives exponential=0, so
+// the chip takes the linear branch) and with level==target it is a fixed
+// point: sum1 = 0, shifted = 0, so both the level and the multiplier land on
+// the target and stay there forever. So the resting state of every ramp must
+// be (target<<8)|0xBA, and pinning it the moment the target is reached keeps
+// the shaped branch from ever crossing its own target.
+void DivPlatformGP::pinVolRamp(int ch) {
+  int target=chan[ch].envTargetLevel;
+  if (target<0) return;
+  unsigned char level=(unsigned char)((target>>7)&255);
+  writeRam2(ch,GP_R2_VOL1,(unsigned short)((level<<8)|GP_ENV_RATE_INSTANT));
+  writeRam2(ch,GP_R2_VOL1LEVEL,(unsigned short)((level<<7)&0x7fff));
+  chan[ch].envPrevLevel=-1;
+}
+
+void DivPlatformGP::pinCutRamp(int ch) {
+  int target=chan[ch].cutTargetLevel;
+  if (target<0) return;
+  unsigned char level=(unsigned char)((target>>7)&255);
+  writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((level<<8)|GP_ENV_RATE_INSTANT));
+  writeRam2(ch,GP_R2_CUTOFFLEVEL,(unsigned short)((level<<7)&0x7fff));
+  chan[ch].cutPrevLevel=-1;
+}
+
 // advance the volume (or release) stage chain once its current target is hit
 void DivPlatformGP::advanceVolChain(int ch) {
   DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
   DivInstrumentGPEnvelope& env=chan[ch].inRelease?ins->gp.rel:ins->gp.vol;
   unsigned char& pos=chan[ch].inRelease?chan[ch].relPos:chan[ch].envPos;
   if (env.point.empty()) {
+    pinVolRamp(ch);
     chan[ch].envTargetLevel=-1;
     return;
   }
@@ -308,13 +354,21 @@ void DivPlatformGP::advanceVolChain(int ch) {
   } else if (env.loopEnd!=255 && env.loopEnd<env.point.size() && env.loopStart<=env.loopEnd && env.loopStart<env.point.size()) {
     pos=env.loopStart;
   } else {
-    // chain finished: hold at the last target
+    // chain finished: hold at the last target. This USED to just stop
+    // watching the register - "hold at the last target" without ever writing
+    // it - which left an exponential-family rate byte running forever and
+    // produced the click described above. Pin it instead.
+    pinVolRamp(ch);
     chan[ch].envTargetLevel=-1;
     return;
   }
+  // pin the stage that just settled before the next stage's (possibly
+  // exponential) ramp takes over, so the crossing itself cannot glitch
+  pinVolRamp(ch);
   const DivInstrumentGPPoint& p=env.point[pos];
   chan[ch].envTargetLevel=p.level<<7;
   chan[ch].envSettleBand=gpSettleBand(p.rate);
+  chan[ch].envPrevLevel=-1;
   writeRam2(ch,GP_R2_VOL1,(unsigned short)((p.level<<8)|p.rate));
 }
 
@@ -323,6 +377,7 @@ void DivPlatformGP::advanceCutChain(int ch) {
   DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
   DivInstrumentGPEnvelope& env=ins->gp.cut;
   if (env.point.empty()) {
+    pinCutRamp(ch);
     chan[ch].cutTargetLevel=-1;
     return;
   }
@@ -331,12 +386,16 @@ void DivPlatformGP::advanceCutChain(int ch) {
   } else if (env.loopEnd!=255 && env.loopEnd<env.point.size() && env.loopStart<=env.loopEnd && env.loopStart<env.point.size()) {
     chan[ch].cutPos=env.loopStart;
   } else {
+    // chain finished: hold at the last cutoff target (same pin as the volume)
+    pinCutRamp(ch);
     chan[ch].cutTargetLevel=-1;
     return;
   }
+  pinCutRamp(ch);
   const DivInstrumentGPPoint& p=env.point[chan[ch].cutPos];
   chan[ch].cutTargetLevel=p.level<<7;
   chan[ch].cutSettleBand=gpSettleBand(p.rate);
+  chan[ch].cutPrevLevel=-1;
   writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((p.level<<8)|p.rate));
 }
 
@@ -365,7 +424,15 @@ void DivPlatformGP::stepEnvelopes() {
     }
     if (chan[i].envTargetLevel>=0) {
       int level=r.ram2[i][GP_R2_VOL1LEVEL]&0x7fff;
-      if (abs(level-chan[i].envTargetLevel)<=chan[i].envSettleBand) {
+      // The glitch happens on the chip iteration that CARRIES the level across
+      // the target, and a register write only takes effect on the next one -
+      // so waiting until the level has already arrived is too late for a fast
+      // ramp (measured: rate 0x35 steps 4->0 in a single iteration and still
+      // clicked). Watch how far the level moved since the previous call and
+      // pin as soon as the NEXT iteration would reach the target.
+      int step=(chan[i].envPrevLevel>=0)?abs(level-chan[i].envPrevLevel):0;
+      chan[i].envPrevLevel=level;
+      if (abs(level-chan[i].envTargetLevel)<=chan[i].envSettleBand+step) {
         if (chan[i].volRampManual) {
           // a pattern-driven volume sweep reached its target: hold the
           // level instead of advancing the instrument's chain. pin the
@@ -383,7 +450,9 @@ void DivPlatformGP::stepEnvelopes() {
     }
     if (chan[i].cutTargetLevel>=0) {
       int level=r.ram2[i][GP_R2_CUTOFFLEVEL]&0x7fff;
-      if (abs(level-chan[i].cutTargetLevel)<=chan[i].cutSettleBand) {
+      int step=(chan[i].cutPrevLevel>=0)?abs(level-chan[i].cutPrevLevel):0;
+      chan[i].cutPrevLevel=level;
+      if (abs(level-chan[i].cutTargetLevel)<=chan[i].cutSettleBand+step) {
         if (chan[i].cutRampManual) {
           // a pattern-driven filter sweep reached its target: hold the
           // level instead of advancing the instrument's chain (same pin as

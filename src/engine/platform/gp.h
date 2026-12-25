@@ -70,6 +70,10 @@ class DivPlatformGP: public DivDispatch {
       // macros. stepEnvelopes re-asserts these after the chip's key-on
       // iteration zeroes the level registers.
       unsigned char cutHold, volHold;
+    // ramp tracking for the anti-glitch pin: the level seen on the previous
+    // stepEnvelopes() call, so the ramp's own step size is known and the pin
+    // can land one chip iteration BEFORE the level crosses its target
+    int envPrevLevel, cutPrevLevel;
       Channel(bool linear=true):
         SharedChannel(127,linear),
         sample(-1),
@@ -171,6 +175,10 @@ class DivPlatformGP: public DivDispatch {
     void computeEffectProgram(unsigned short* wa, unsigned short* wb, unsigned short* wc, unsigned short* wl, unsigned int* wl3);
     void advanceVolChain(int ch);
     void advanceCutChain(int ch);
+    // pin a settled ramp to the linear instant rate (see gp.cpp: this is what
+    // keeps the chip's exponential TV branch from glitching on its target)
+    void pinVolRamp(int ch);
+    void pinCutRamp(int ch);
     void stepEnvelopes();
 
   public:
