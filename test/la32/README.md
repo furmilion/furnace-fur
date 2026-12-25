@@ -92,6 +92,32 @@ the cutoff in Hz is proportional to f0 - brightness is glued to pitch,
 unlike an analog VCF with an absolute cutoff. The cutoff byte also
 scales the amplitude (40h is ~300x quieter than C0h at the same pitch).
 
+Changing partial type on the fly (measured 2026-12-21, `probe_switch.cpp`):
+the chip itself allows it - r1/r4 are decoded both ways every slot and the
+type is chosen per slot by r4 bit 7, while phase and ramp counters are
+shared state. Measured, all without retriggering (no pitch-F phase reset):
+- square -> saw by flipping r4 bit 6: the fundamental jumps an octave up
+  (the known saw quirk); phase delta across the flip is exactly one
+  increment (4096 at word 9000h) and ramp B stays at level D0 `0xd0`. With
+  the platform's -1 octave pitch compensation the fundamental is restored.
+- synth -> PCM (r4 bit 7, r1 pages, window nibble): playback starts at the
+  sample matching the oscillator phase fraction (`phase>>8 & 0x7ff` of the
+  page), and word 9000h with a 2048-sample loop gives the same 250 Hz
+  (16 samples/frame). PCM -> synth likewise resumes at once.
+- caveat: ramp meanings swap with the type. Synth ramp A is the cutoff
+  offset (parked at 0), PCM ramp A is the wave-1 gain, so a bare type flip
+  with A at 0 stays silent until A is raised (raising A alone, no
+  retrigger, makes it sound). A musical type morph must reprogram the
+  ramps together with r1/r4.
+- caveat: a one-shot PCM read that ran out (`pcmEnded`) stays muted across
+  type flips - flipping to synth and back to the same one-shot window is
+  still silent (RMS 0.0) until the partial is retriggered via pitch F, or
+  the window loop bit is set (`advanceWindow` resumes the read).
+In the Furnace platform only the wave (square/saw) part is exposed today:
+an instrument change on a sounding channel reprograms the synth registers
+and pitch in `tick()` (`insChanged`), so square <-> saw already switches
+live; PCM partials (wave = Sample) are not implemented yet.
+
 Two integration traps found by measurement, both fixed:
 the platform must answer `DIV_CMD_GET_VOLMAX` with 255, otherwise
 playback clamps the channel volume to 0 at the first note; and the
