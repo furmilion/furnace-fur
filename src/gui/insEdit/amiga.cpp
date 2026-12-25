@@ -73,15 +73,16 @@ void FurnaceGUI::insEditGenericSample(DivInstrument* ins, int volMacroMax, int p
     macroList.push_back(FurnaceGUIMacroDesc(_("Pitch"),&ins->std.pitchMacro,-2048,2047,160,uiColors[GUI_COLOR_MACRO_PITCH],true,macroRelativeMode));
     macroList.push_back(FurnaceGUIMacroDesc(_("Phase Reset"),&ins->std.phaseResetMacro,0,1,32,uiColors[GUI_COLOR_MACRO_OTHER],false,NULL,NULL,true));
     if (ins->type==DIV_INS_GP) {
-      // The TVF coefficient index the Cutoff macro carries when the
-      // instrument's "Full range" scale is on. Measured in
-      // test/gp/probe_cutoffres.cpp: the 15-bit TvCutoffLevel register
-      // decodes as coarse/128 + fine/8192 = (64*coarse + fine)/8192, so the
-      // single integer n = 64*coarse + fine decides the cutoff. That is 8256
-      // distinct values in the register, but the chip clamps the level
-      // register at target<<7 = 32640 and no rate byte holds anything above
-      // it, so n = 0..8192 (8193 distinct cutoffs) is the real maximum.
-      const int gpCutMacroMax=ins->gp.cutMacroWide?8192:255;
+      // The Cutoff macro always carries the TVF coefficient index.
+      // Measured in test/gp/probe_cutoffres.cpp: the 15-bit TvCutoffLevel
+      // register decodes as coarse/128 + fine/8192 = (64*coarse + fine)/8192,
+      // so the single integer n = 64*coarse + fine decides the cutoff. That
+      // is 8256 distinct values in the register, but the chip clamps the
+      // level register at target<<7 = 32640 and no rate byte holds anything
+      // above it, so n = 0..8192 (8193 distinct cutoffs) is the real maximum.
+      // Macros saved with the old 0..255 level scale are converted to this
+      // index on load (same coefficient), so there is no scale to pick.
+      const int gpCutMacroMax=8192;
 
       macroList.push_back(FurnaceGUIMacroDesc(_("Send A (reverb)"),&ins->std.ex4Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER],
         false,NULL,NULL,false,NULL,false,NULL,false,false,
@@ -93,15 +94,9 @@ void FurnaceGUI::insEditGenericSample(DivInstrument* ins, int volMacroMax, int p
       // matching envelope is switched off in the Roland GP tab ("Use
       // envelope"): with the envelope on it owns those registers and the
       // macro is ignored.
-      if (ins->gp.cutMacroWide) {
-        macroList.push_back(FurnaceGUIMacroDesc(_("Cutoff"),&ins->std.algMacro,0,gpCutMacroMax,160,uiColors[GUI_COLOR_MACRO_FILTER],
-          false,NULL,macroHoverGPCutoffHz,false,NULL,false,NULL,false,false,
-          _("TVF cutoff - FULL RANGE: the value is the filter's coefficient index\n0-8192, which gives 8193 distinct cutoff frequencies\n(0 Hz to about 5517 Hz), roughly 0.5 Hz per step\nacts only while the filter's \"Use envelope\" is off (Roland GP tab)\nthe tooltip over each step shows the frequency it sets")));
-      } else {
-        macroList.push_back(FurnaceGUIMacroDesc(_("Cutoff"),&ins->std.algMacro,0,255,160,uiColors[GUI_COLOR_MACRO_FILTER],
-          false,NULL,NULL,false,NULL,false,NULL,false,false,
-          _("TVF cutoff - LEGACY SCALE, 0-255 level byte\nthis only reaches 129 distinct cutoff frequencies\n(fine steps of the filter cannot be expressed through this scale)\nact only while the filter's \"Use envelope\" is off (Roland GP tab)\nswitch to full range in the Roland GP tab > Filter to get 8193 steps")));
-      }
+      macroList.push_back(FurnaceGUIMacroDesc(_("Cutoff"),&ins->std.algMacro,0,gpCutMacroMax,160,uiColors[GUI_COLOR_MACRO_FILTER],
+        false,NULL,macroHoverGPCutoffHz,false,NULL,false,NULL,false,false,
+        _("TVF cutoff: the value is the filter's coefficient index\n0-8192, which gives 8193 distinct cutoff frequencies\n(0 Hz to about 5517 Hz), roughly 0.5 Hz per step\nacts only while the filter's \"Use envelope\" is off (Roland GP tab)\nthe tooltip over each step shows the frequency it sets\nmacros saved with the old 0-255 scale are converted on load (same frequency)")));
       macroList.push_back(FurnaceGUIMacroDesc(_("Resonance"),&ins->std.ex2Macro,0,127,160,uiColors[GUI_COLOR_MACRO_FILTER],
         false,NULL,NULL,false,NULL,false,NULL,false,false,
         _("TVF damping, RAW 0-127 - lower is MORE resonance\n0 = no damping: the filter self-oscillates at the cutoff frequency\n32 = Q 4 (strong resonance), 64 = Q 2, 127 = Q 1 (heavy damping)\nthis is the whole range of the Control register's damping field,\nso it needs no widening\nacts only while the filter's \"Use envelope\" is off\nthe 14xx pattern effect does the same")));
@@ -115,11 +110,7 @@ void FurnaceGUI::insEditGenericSample(DivInstrument* ins, int volMacroMax, int p
 
     if (ins->type==DIV_INS_GP) {
       ImGui::TextDisabled("%s",_("hover a macro's name for what it does and when it acts"));
-      if (ins->gp.cutMacroWide) {
-        ImGui::TextDisabled("%s",_("Cutoff is on FULL RANGE (0-8192) - 8193 distinct cutoffs"));
-      } else {
-        ImGui::TextDisabled("%s",_("Cutoff is on the legacy 0-255 scale - switch to full range in Roland GP > Filter for 8193 steps"));
-      }
+      ImGui::TextDisabled("%s",_("Cutoff macro: full range (0-8192) - 8193 distinct cutoffs"));
     }
     drawMacros(macroList,macroEditStateMacros,ins);
     ImGui::EndTabItem();

@@ -18,9 +18,6 @@ this tab holds the per-voice TV envelope settings of the Toshiba TC24SC201AF.
 
 - **Initial**: the cutoff level the filter envelope starts from (`0` to `255`). the caption next to the slider shows the approximate cutoff frequency in Hz.
 - **Use envelope**: when off the filter envelope chain is not run at all - the cutoff simply holds the **Initial** level, and the **Cutoff** and **Resonance** macros drive the filter instead.
-- **Cutoff macro scale**: how the **Cutoff** macro's values are read. only relevant while **Use envelope** above is off.
-  - **legacy level (0-255)**: the level byte the envelope uses. it is written as `level<<7`, so it reaches only 129 distinct cutoff frequencies. this is what every module saved before this option existed means, so old songs keep sounding exactly the same.
-  - **full range (0-8192)**: the value is the filter's coefficient index. this reaches 8193 distinct cutoffs, from `0 Hz` to about `5517 Hz`.
 - **Envelope stages**: the level/rate pairs the filter envelope walks through, in the same form as the volume envelope.
 - **Damping**: TVF damping feedback (`1/Q`), raw `0` to `127`.
   - `0`: no damping - the filter self-oscillates at the cutoff frequency.
@@ -42,20 +39,16 @@ GP plays its samples from the wave ROM and has no wavetable mode.
 - **Phase Reset**: trigger restart of sample.
 - **Send A (reverb)**: reverb send level, `0` to `255` (unity `128`). bus A of the DSP effects unit. the `11xx` pattern effect does the same.
 - **Send B (chorus)**: chorus send level, `0` to `255` (unity `128`). bus B of the DSP effects unit. the `12xx` pattern effect does the same.
-- **Cutoff**: TVF cutoff. acts only while the filter's **Use envelope** is off.
-  - on the legacy scale the value is the level byte `0` to `255`, which reaches 129 distinct cutoff frequencies.
-  - on the full range scale the value is the filter's coefficient index `0` to `8192`, which reaches 8193 distinct cutoff frequencies, from `0 Hz` to about `5517 Hz`.
-  - hover a step to see the frequency it sets.
+- **Cutoff**: TVF cutoff. the value is the filter's coefficient index, `0` to `8192`, which reaches 8193 distinct cutoff frequencies, from `0 Hz` to about `5517 Hz`. acts only while the filter's **Use envelope** is off. hover a step to see the frequency it sets.
+  - macros saved by older versions used a `0` to `255` level byte instead. those are converted automatically when the module is loaded (see below), so there is no scale setting to worry about.
 - **Resonance**: TVF damping, raw `0` to `127` - lower is **more** resonance. `0` self-oscillates, `127` is heavy damping. this is the whole range of the chip's damping field. acts only while the filter's **Use envelope** is off. the `14xx` pattern effect does the same.
 - **Volume Ramp Speed**: speed byte of the volume envelope ramp, `0` to `255`. `BA` = instant, `FF` = slowest, `00` = frozen. write it before **Volume Ramp Target** in the same row - the speed arms the ramp and the target then sweeps to it. acts only while the volume's **Use envelope** is off. the `17xx` pattern effect does the same.
 - **Volume Ramp Target**: target level of the volume envelope ramp, `0` to `255`. with a speed set it sweeps there, without one it jumps. acts only while the volume's **Use envelope** is off. the `18xx` pattern effect does the same.
 
 hover a macro's name in the list for what it does and when it acts.
 
-### why Cutoff has two scales
+### why Cutoff goes to 8192, and what happens to old modules
 
-the filter block of this chip does not take a frequency. its 15-bit cutoff level register decodes into a coarse part and a fine part, and the filter's coefficient is `f = (64*coarse + fine)/8192`. the register can express 8256 different cutoffs, but the chip clamps the level register at `target<<7`, and the target field is 8 bits, so **8193 distinct cutoffs (`n` = `0` to `8192`, `0 Hz` to about `5517 Hz`) is the real maximum**.
+the filter block of this chip does not take a frequency. its 15-bit cutoff level register decodes into a coarse part and a fine part, and the filter's coefficient is `f = (64*coarse + fine)/8192`. the register can express 8256 different cutoffs, but the chip clamps the level register at `target<<7`, and the target field is 8 bits, so **8193 distinct cutoffs (`n` = `0` to `8192`, `0 Hz` to about `5517 Hz`) is the real maximum**. writing the coefficient index directly needs the envelope rate byte set to `00` (hold), which is why the macro can only be used while the filter envelope is switched off.
 
-the original `0` to `255` Cutoff macro wrote `level<<7` into that register, which throws the fine part away and lands on only 129 distinct frequencies. the full range scale writes the coefficient index instead and needs the envelope rate byte set to `00` (hold), which is why it can only be used while the filter envelope is switched off.
-
-instruments created now use the full range scale. instruments loaded from existing files keep the legacy scale, so they sound exactly as they did before this option existed; switch them over in Roland GP > Filter if you want the finer control.
+the original `0` to `255` Cutoff macro wrote `level<<7` into that register, which throws the fine part away and lands on only 129 distinct frequencies. values in that old form are converted automatically on load: a level `L` becomes the index `((L+1)>>1)*64`, which has exactly the same filter coefficient, hence the same cutoff frequency. adjacent old pairs (`1`/`2`, `3`/`4`, ...) already shared one frequency and become the same value; even levels keep the identical register word, odd levels take their even neighbour's (the same coefficient, written the other way round). after loading, the instrument is a full-range instrument like any new one - saving the module writes the converted values.

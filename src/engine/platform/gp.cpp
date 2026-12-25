@@ -614,7 +614,7 @@ void DivPlatformGP::setCutoffLevel(int ch, unsigned char level) {
   writeRam2(ch,GP_R2_CUTOFF,(unsigned short)((level<<8)|GP_ENV_RATE_INSTANT));
 }
 
-// The widened Cutoff macro: the value IS the coefficient index n (0..8192),
+// The Cutoff macro: the value IS the coefficient index n (0..8192),
 // so the whole fine resolution of the TVF becomes reachable.
 //
 // This cannot use the instant rate: with rate 0xBA calcTv() rewrites the level
@@ -750,16 +750,13 @@ void DivPlatformGP::applyFilterMacros(int ch) {
   DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
   if (!ins->gp.cutEnvEnable) {
     if (chan[ch].std.alg.had) {
-      // legacy instruments keep the 0..255 level scale; instruments created
-      // with the widened Cutoff macro send the coefficient index 0..8192
-      if (ins->gp.cutMacroWide) {
-        int v=chan[ch].std.alg.val;
-        if (v<0) v=0;
-        if (v>8192) v=8192;
-        setCutoffIndex(ch,v);
-      } else {
-        setCutoffLevel(ch,(unsigned char)(chan[ch].std.alg.val&255));
-      }
+      // the Cutoff macro value IS the TVF coefficient index 0..8192.
+      // legacy 0..255 values were converted to this index on load
+      // (DivInstrument::readInsDataNew), so there is no scale branch here.
+      int v=chan[ch].std.alg.val;
+      if (v<0) v=0;
+      if (v>8192) v=8192;
+      setCutoffIndex(ch,v);
     }
     if (chan[ch].std.ex2.had) {
       setDamping(ch,(unsigned char)(chan[ch].std.ex2.val&127),-1);

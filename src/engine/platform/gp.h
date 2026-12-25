@@ -161,7 +161,7 @@ class DivPlatformGP: public DivDispatch {
     // the filter / volume ramp controls shared by the 13xx-18xx pattern
     // effects and the Cutoff, Resonance, Volume Ramp Speed and Volume Ramp
     // Target macros, so both paths behave identically
-    void setCutoffLevel(int ch, unsigned char level);    // 13xx / legacy Cutoff macro
+    void setCutoffLevel(int ch, unsigned char level);    // 13xx pattern effect
     void setCutoffIndex(int ch, int index);
   void writeCutoffIndexReg(int ch);              // full Cutoff macro (0..8192)
     void setDamping(int ch, unsigned char damp, int tap); // 14xx / Resonance macro

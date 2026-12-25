@@ -773,22 +773,6 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
         P(ImGui::Checkbox(_("Use envelope"),&gp.cutEnvEnable))
         ImGui::SetItemTooltip("%s",_("when off the filter envelope chain is not run at all:\nthe cutoff simply holds the Initial level, and the\nCutoff / Resonance macros drive the filter instead"));
 
-        // Cutoff macro scale. The 0..255 legacy byte can only express
-        // level<<7, which lands on 129 distinct cutoff frequencies; the full
-        // range sends the TVF coefficient index instead. Measured in
-        // test/gp/probe_cutoffres.cpp: 8193 distinct cutoffs, 0 Hz to about
-        // 5517 Hz, roughly 0.5 Hz per step.
-        {
-          int scale=gp.cutMacroWide?1:0;
-          ImGui::AlignTextToFramePadding();
-          ImGui::Text("%s",_("Cutoff macro scale"));
-          ImGui::SameLine();
-          ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-          P(CWSliderScalar("##GPCutMacroScale",ImGuiDataType_S32,&scale,&_ZERO,&_ONE,
-                           scale?_("full range (0-8192)"):_("legacy level (0-255)")))
-          if (scale!=(gp.cutMacroWide?1:0)) { MARK_MODIFIED gp.cutMacroWide=(scale!=0); }
-          ImGui::SetItemTooltip("%s",_("how the Cutoff macro's values are read (Macros tab):\nlegacy level (0-255): the level byte the envelope uses. It is\n  written as level<<7, so it reaches only 129 distinct cutoff\n  frequencies - the filter's fine steps are lost. This is what\n  every module saved before this option existed means, so old\n  songs keep sounding exactly the same.\nfull range (0-8192): the value IS the TVF coefficient index, which\n  reaches 8193 distinct cutoffs (0 Hz to about 5517 Hz). The chip\n  itself clamps the level register at target<<7, so 8193 is the real\n  maximum even though the register expresses 8256.\nonly relevant while \"Use envelope\" above is off - with the envelope\non, it owns the cutoff and the Cutoff macro is ignored."));
-        }
         ImGui::BeginDisabled(!gp.cutEnvEnable);
         stageList(gp.cut,selCut,"GPCutStages",true,gp.cutInit,true);
         ImGui::EndDisabled();

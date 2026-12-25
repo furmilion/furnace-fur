@@ -1355,7 +1355,9 @@ void DivInstrument::writeFeatureGP(SafeWriter* w) {
   // before them and keep the default (envelope in use).
   w->writeC(gp.volEnvEnable?1:0);
   w->writeC(gp.cutEnvEnable?1:0);
-  // v6: the Cutoff macro scale flag
+  // v6: the Cutoff macro scale flag. always 1 in practice now (the macro is
+  // always the full-range coefficient index; legacy values are converted on
+  // load and the flag set), but the byte stays so v6 readers can tell.
   w->writeC(gp.cutMacroWide?1:0);
 
   FEATURE_END;
@@ -2738,10 +2740,12 @@ void DivInstrument::readFeatureGP(SafeReader& reader, short version) {
   // that is what every module written before v5 meant.
   gp.volEnvEnable=true;
   gp.cutEnvEnable=true;
-  // until the v6 byte below says otherwise, the Cutoff macro is the legacy
-  // 0..255 level scale - that is what every module written before v6 meant,
-  // and it keeps old songs sounding exactly the same. (The constructor's
-  // default for a NEW instrument is true; loading overrides it here.)
+  // until the v6 byte below says otherwise, the Cutoff macro on disk is the
+  // legacy 0..255 level scale - that is what every module written before v6
+  // meant. readInsDataNew() converts those values to the full-range
+  // coefficient index once all chunks are read (and sets this true). The
+  // constructor's default for a NEW instrument is true; loading overrides
+  // it here.
   gp.cutMacroWide=false;
 
   if (featLen==8) {
@@ -3575,6 +3579,7 @@ void DivInstrument::readFeatureKT(SafeReader& reader, short version) {
 DivDataErrors DivInstrument::readInsDataNew(SafeReader& reader, short version, bool fui, DivSong* song) {
   unsigned char featCode[2];
   bool volIsCutoff=false;
+  bool gpFeatSeen=false;
 
   int dataLen=reader.size()-4;
   if (!fui) {
@@ -3607,6 +3612,7 @@ DivDataErrors DivInstrument::readInsDataNew(SafeReader& reader, short version, b
     } else if (memcmp(featCode,"GB",2)==0) { // Game Boy
       readFeatureGB(reader,version);
     } else if (memcmp(featCode,"GP",2)==0) { // Roland GP
+      gpFeatSeen=true;
       readFeatureGP(reader,version);
     } else if (memcmp(featCode,"SM",2)==0) { // sample
       readFeatureSM(reader,version);
@@ -3666,6 +3672,28 @@ DivDataErrors DivInstrument::readInsDataNew(SafeReader& reader, short version, b
       unsigned short skip=reader.readS();
       reader.seek(skip,SEEK_CUR);
     }
+  }
+
+  // Roland GP: convert a legacy-scale Cutoff macro to the full range.
+  // Modules written before the widening carry 0..255 level bytes in the
+  // Cutoff (alg) macro; the engine now always reads that macro as the TVF
+  // coefficient index 0..8192. A legacy level L wrote L<<7 into TvCutoff-
+  // Level, which decodes to coarse=L>>1, fine=(L&1)*64, i.e. coefficient
+  // numerator 64*coarse+fine = ((L+1)>>1)*64 - so converting each value to
+  // that index keeps the identical filter coefficient (and frequency).
+  // Even levels keep the identical register word; odd levels take their
+  // even neighbour's word, which already had the same coefficient (the two
+  // legacy neighbours were only ever 1-4 LSB apart through the chip's
+  // separate coarse/fine rounding - measured in test/gp/probe_cutconv.cpp
+  // and by engine A/B renders in test/gp/chklegacy.py). A missing GP
+  // feature chunk means the defaults in effect, i.e. also pre-widening
+  // values, so it converts too. After this the instrument is always wide.
+  if (type==DIV_INS_GP && (!gpFeatSeen || !gp.cutMacroWide)) {
+    for (int i=0; i<std.algMacro.len; i++) {
+      int level=std.algMacro.val[i]&255;
+      std.algMacro.val[i]=((level+1)>>1)*64;
+    }
+    gp.cutMacroWide=true;
   }
 
   // <187 C64 cutoff macro compatibility

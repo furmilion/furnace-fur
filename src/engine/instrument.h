@@ -534,16 +534,18 @@ struct DivInstrumentGP {
   // effects sends (v4): 0..255 per ear of the DSP send sums
   // (bus 0 = reverb, bus 1 = chorus), unity 128.
   unsigned char sendA, sendB;
-  // Cutoff macro scale (v6).
-  //   false = LEGACY: the Cutoff macro is a 0..255 level byte written as
-  //           level<<7, which only ever reached 129 distinct cutoff
-  //           frequencies. Every module written before v6 means this, so it
-  //           stays the default when LOADING an old instrument and old songs
-  //           render bit-identically.
-  //   true  = the macro value IS the TVF coefficient index 0..8192, which
-  //           reaches 8193 distinct cutoffs (measured in
-  //           test/gp/probe_cutoffres.cpp). New instruments are created with
-  //           this on.
+  // Cutoff macro scale (v6) - LOAD-TIME MARKER ONLY.
+  // The Cutoff macro ALWAYS carries the TVF coefficient index 0..8192 now
+  // (8193 distinct cutoffs, measured in test/gp/probe_cutoffres.cpp); there
+  // is no user-facing scale switch anymore. This flag only records, while a
+  // file is being read, whether the values on disk were written in that
+  // form: false = the old 0..255 level scale (written as level<<7, 129
+  // distinct cutoff frequencies), true = already coefficient indices.
+  // readInsDataNew() converts a false instrument's Cutoff macro to the
+  // coefficient index - level L becomes ((L+1)>>1)*64, the identical
+  // filter coefficient - and sets this true, so every instrument ends up
+  // wide and saving writes wide values. The constructor defaults it true
+  // because a NEW instrument starts out wide.
   bool cutMacroWide;
 
   bool operator==(const DivInstrumentGP& other);

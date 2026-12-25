@@ -10,11 +10,13 @@
 # off with a Hilbert phase derivative, which resolves ~0.02 Hz - far finer
 # than one step of the new scale (~0.66 Hz in the middle of the range).
 #
-#   S1  the legacy 0..255 Cutoff scale still behaves exactly as before
+#   S1  legacy-written 0..255 macro values are converted on load and still
+#       ring where the old scale always put them (same coefficient)
 #   S2  the full-range scale (0..8192) rings at the frequency the SVF formula
 #       predicts, measured from rendered audio
 #   S3  adjacent steps of the full-range scale are measurably different
-#   S4  a module saved before the option existed keeps the legacy scale
+#   S4  a pre-widening module (GP feature v5, no v6 byte) is converted on
+#       load and rings at the old cutoff; the same number written wide differs
 #   S5  «the filter macro is ignored while the envelope is on» - checked
 #
 #   python3 test/gp/chkcutres.py        (needs build/furnace)
@@ -103,7 +105,7 @@ def main():
     print("  damping 0 -> the TVF self-oscillates at fc, that frequency is measured\n")
 
     # ------------------------------------------------------------------
-    print("S1. the LEGACY scale (0..255 level byte) still works as before\n")
+    print("S1. legacy-written values (0..255) converted on load ring as before\n")
     leg={}
     for v in (32,64,96,128,160,192,255):
         L,_=build('leg%d'%v,v,False)
@@ -122,7 +124,7 @@ def main():
         if c>127: c=127
         fn=(reg>>1)&127
         idx.add(64*c+fn)
-    print("      the whole legacy scale (0..255) reaches %d distinct coefficient indices"%len(idx))
+    print("      the whole legacy scale (0..255) reaches %d distinct coefficient indices (conversion preserves them)"%len(idx))
     check(len(idx)==129,"legacy 0..255 can only express 129 distinct cutoffs")
 
     # ------------------------------------------------------------------
@@ -173,8 +175,8 @@ def main():
     check(pos>=len(steps)-3,"the steps rise (measurement jitter is ~1 Hz, a step is 0.66 Hz)")
 
     # ------------------------------------------------------------------
-    print("\nS4. a module saved BEFORE the option existed keeps the legacy scale")
-    print("    GP feature written as version 5 - no cutMacroWide byte at all\n")
+    print("\nS4. a module saved BEFORE the widening is converted on load")
+    print("    GP feature written as version 5 - no v6 byte: values convert on load\n")
     # build a v5 fixture by hand (chkrelease always writes v6)
     def build_v5(tag,macroVal):
         path='/tmp/cr_v5_%s.fur'%tag
@@ -203,10 +205,10 @@ def main():
     f5,_=ring_freq(L5,fc_ideal_legacy(128))
     f6l,_=ring_freq(L6l,fc_ideal_legacy(128))
     f6w,_=ring_freq(L6w,fc_ideal(128))
-    print("      legacy scale, macro 128 -> %10.3f Hz   (ideal %10.3f)"%(f5,fc_ideal_legacy(128)))
-    print("      legacy scale again     -> %10.3f Hz   (identical: %s)"%(f6l,abs(f5-f6l)<0.01))
+    print("      legacy-written, macro 128 -> %10.3f Hz   (ideal %10.3f)"%(f5,fc_ideal_legacy(128)))
+    print("      legacy-written again   -> %10.3f Hz   (identical: %s)"%(f6l,abs(f5-f6l)<0.01))
     print("      FULL range,  macro 128 -> %10.3f Hz   (ideal %10.3f)"%(f6w,fc_ideal(128)))
-    check(abs(f5-fc_ideal_legacy(128))<3.0,"macro 128 on the legacy scale is the old cutoff, unchanged")
+    check(abs(f5-fc_ideal_legacy(128))<3.0,"legacy-written 128 converts to the old cutoff, unchanged")
     check(abs(f6w-fc_ideal(128))<3.0,"macro 128 on the full-range scale is n=128, a different cutoff")
     check(abs(f5-f6w)>50.0,"the two scales really are different things")
     # the real backward-compatibility proof lives in chklegacy.py (OLD vs NEW

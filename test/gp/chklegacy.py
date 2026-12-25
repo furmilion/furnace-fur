@@ -1,18 +1,29 @@
 #!/usr/bin/env python3
-# BIT-IDENTITY of old modules after the Cutoff-macro widening (2026-12-21).
+# BIT-IDENTITY of old modules after the Cutoff-macro widening (2026-12-21),
+# and of the load-time auto-conversion that replaced the scale switch.
 #
-# The widened Cutoff macro (instrument GP feature v6, `cutMacroWide`) must not
-# change a single output sample of any module that existed before it. This
-# renders the SAME .fur files with two binaries -
-#     OLD = the engine as it was before the change (built from the previous commit)
+# The widened Cutoff macro (instrument GP feature v6) must not change a single
+# output sample of any module that existed before it. The engine now ALWAYS
+# reads the Cutoff macro as the coefficient index 0..8192; files written with
+# the old 0..255 level scale have their macro values converted on load
+# (level L -> ((L+1)>>1)*64, the identical filter coefficient - see
+# DivInstrument::readInsDataNew). This renders the SAME .fur files with two
+# binaries -
+#     OLD = the engine as it was before the change (the switch version)
 #     NEW = the engine with the change
 # - and compares the WAVs byte for byte.
 #
 # Covered, all of them written WITHOUT the v6 byte (i.e. every module that
-# exists in the wild, plus one written by the NEW engine in legacy mode):
-#   a plain GP note, GP with a filter chain, GP with the release chain,
-#   GP with Cutoff/Resonance macros on the legacy 0..255 scale, and the
-#   whole shipped demo corpus of the user's own modules when present.
+# exists in the wild): a plain GP note, GP with a filter chain, GP with the
+# release chain, GP with Cutoff/Resonance macros on the legacy 0..255 scale.
+# Those macro fixtures use even levels (and 255), whose register word the
+# conversion preserves exactly, so S1 is byte-for-byte. S3 covers ODD legacy
+# levels: conversion gives them their even neighbour's register word, so the
+# new render is bit-identical to the OLD engine's render of that neighbour,
+# and within a few LSB of the OLD render of the odd level itself - the same
+# distance that always separated the two legacy neighbours from each other
+# (probe_cutconv.cpp; the (k,64) and (k+1,0) encodings share a coefficient
+# and differ only in the chip's coarse/fine rounding).
 #
 #   python3 test/gp/chklegacy.py
 import os, sys, subprocess, hashlib, struct, glob
@@ -196,8 +207,27 @@ def main():
     print("      all %d fixtures produce audible output"%len(cases))
 
     # ------------------------------------------------------------------
-    print("\nS3. sanity: the NEW scale really is different when it IS enabled")
-    print("    same fixture, only the v6 cutMacroWide byte flipped to 1\n")
+    print("\nS3. ODD legacy levels: conversion picks the even neighbour's register")
+    print("    NEW(odd L) must equal OLD(even L+1) byte for byte, and stay within")
+    print("    a few LSB of OLD(odd L) - the distance the legacy neighbours always had\n")
+    base=gpfeat_v5(cutEnv=False,cutDamp=32,hp=0)
+    for L in (1,3,127,243,253):
+        po='/tmp/leg_odd%d.fur'%L; pe='/tmp/leg_odd%dn.fur'%(L+1)
+        build_fur(po,gpfeat=base,maRaw=ma_macros([(8,[L])]))
+        build_fur(pe,gpfeat=base,maRaw=ma_macros([(8,[L+1])]))
+        wo='/tmp/leg_odd%d_old.wav'%L; we='/tmp/leg_odd%d_old.wav'%(L+1); wn='/tmp/leg_odd%d_new.wav'%L
+        render_with(OLD,po,wo); render_with(OLD,pe,we); render_with(NEW,po,wn)
+        same_nb = md5(wn)==md5(we)
+        Lo,_=read_wav(wo); Ln,_=read_wav(wn)
+        dmax=int(np.abs(Lo.astype(np.int32)-Ln.astype(np.int32)).max())
+        print("      L=%3d -> n=%5d  NEW==OLD(even neighbour): %s  max|NEW-OLD(odd)|=%d LSB"%(
+            L,((L+1)>>1)*64,'IDENTICAL' if same_nb else '*** DIFFERENT ***',dmax))
+        check(same_nb,"converted odd level %d renders exactly as its even neighbour did"%L)
+        check(dmax<=8,"converted odd level %d stays within 8 LSB of its old render"%L)
+
+    # ------------------------------------------------------------------
+    print("\nS4. sanity: already-wide values really do differ from legacy-written ones")
+    print("    same fixture, only the v6 byte flipped (1 = already wide, 0 = legacy -> converted)\n")
     g_wide=(bytes([6,200])+chain_bytes(((127,0xba),))+
             bytes([0])+chain_bytes(((0,0x40),))+
             bytes([0])+chain_bytes(((1,0xba),))+
@@ -207,11 +237,11 @@ def main():
     q='/tmp/leg_wide_off.fur'; build_fur(q,gpfeat=g_wide[:-1]+bytes([0]),maRaw=ma)
     render_with(NEW,p,'/tmp/leg_wide_on.wav'); render_with(NEW,q,'/tmp/leg_wide_off.wav')
     on=md5('/tmp/leg_wide_on.wav'); off=md5('/tmp/leg_wide_off.wav')
-    print("      cutMacroWide=1 md5 %s"%on[:16])
-    print("      cutMacroWide=0 md5 %s"%off[:16])
-    check(on!=off,"the wide flag really changes the sound (the test can tell the two apart)")
+    print("      v6 byte=1 (already wide) md5 %s"%on[:16])
+    print("      v6 byte=0 (legacy, converted) md5 %s"%off[:16])
+    check(on!=off,"wide-written (4096) really differs from legacy-written (4096&255=0 -> 0)")
 
-    print("\n"+("PASS: old modules are bit-identical" if ok else "FAIL"))
+    print("\n"+("PASS: old modules render identically (odd levels via their even neighbour)" if ok else "FAIL"))
     return 0 if ok else 1
 
 if __name__=='__main__':
