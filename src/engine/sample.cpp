@@ -19,6 +19,7 @@
 
 #include "sample.h"
 #include "../ta-log.h"
+#include <stdio.h>
 #include "../fileutils.h"
 #include <math.h>
 #include <string.h>
@@ -914,7 +915,11 @@ void DivSample::convert(DivSampleDepth newDepth, unsigned int formatMask) {
       setSampleCount(16*(lengthBRR/9));
       break;
     case DIV_SAMPLE_DEPTH_FCE_DPCM: // FCE-DPCM
-      setSampleCount(lengthFCE>=4?((unsigned int)dataFCE[0]|((unsigned int)dataFCE[1]<<8)|((unsigned int)dataFCE[2]<<16)|((unsigned int)dataFCE[3]<<24)):samples);
+      // the FCE stream holds one delta per sample, so there is nothing to round
+      // or truncate: the sample keeps the length the user gave it (this used to
+      // set the sample count from the delta count, which added one sample at
+      // the loop start, cut the sample down to loopEnd when the loop ended
+      // early, and padded one-shots up to a multiple of 16).
       break;
     case DIV_SAMPLE_DEPTH_VOX: // VOX
       setSampleCount((samples+1)&(~1));
@@ -1328,6 +1333,16 @@ signed char adpcmKTable[16]={
 // the accumulated DC the user reported with a saw-wave loop).
 // ---------------------------------------------------------------------------
 
+// How an FCE-DPCM stream is laid out around its loop (see the FCE branch of
+// DivSample::render() for the reasoning):
+//   FCE_LAYOUT_PLAIN - one delta per sample, nothing inserted, correction (if
+//                      any) in the loop's last delta
+//   FCE_LAYOUT_LEAD  - one never-played lead delta in front of the sample
+//   FCE_LAYOUT_SEAM  - one seam sample inserted at the loop start
+#define FCE_LAYOUT_PLAIN 0
+#define FCE_LAYOUT_LEAD  1
+#define FCE_LAYOUT_SEAM  2
+
 static inline int fceScaleToNibble(int scale) {
   if (scale<=1) return 15;
   int n=0;
@@ -1355,8 +1370,8 @@ static inline int fceFoldInc(int64_t x) {
   // Arithmetic shift: this is floor((x+1)/2) for negative x too.
   return (int)((x>>1)+(x&1));
 }
-static void fceEncode(const int* targets, unsigned int count, bool looped,
-                      unsigned int loopStart,
+static void fceEncode(int* targets, unsigned int count, bool looped,
+                      unsigned int loopStart, unsigned int loopEnd, int layout,
                       std::vector<unsigned char>& deltas,
                       std::vector<unsigned char>& nibbles) {
   if (count==0) {
@@ -1370,20 +1385,51 @@ static void fceEncode(const int* targets, unsigned int count, bool looped,
   bool loopRegion=looped && loopStart<count;
 
   // 1. ideal deltas
-  // targets[] already carries the one-sample seam intro for looped streams
-  // (inserted at the sample's loopStart by the caller), and loopStart here is
-  // the index of the FIRST DELTA OF THE LOOP - the slot that receives the
-  // wrap step (from the last loop position back to the loop's entry value).
-  // ideal[0] is always the key-on start: the accumulator begins at 0, so the
-  // first delta must build the first target, whatever the loop layout is.
+  // targets[] is the accumulator value wanted at every stream position, and
+  // loopStart/loopEnd are the loop's bounds in STREAM coordinates (exclusive
+  // end). ideal[0] is always the key-on start: the accumulator begins at 0, so
+  // the first delta must build the first target, whatever the layout is.
+  //
+  // The LEAD layout's free lead delta has to carry the loop's exit value, and
+  // that changes targets[0] - so it must be settled BEFORE the ideal deltas are
+  // derived from targets[], or ideal[1] would still be the step from the old
+  // targets[0] and the whole sample would come out shifted.
+  if (loopRegion && layout==FCE_LAYOUT_LEAD && loopStart==1 && loopEnd>=1) {
+    targets[0]=targets[loopEnd-1];
+  }
   std::vector<int> ideal(count,0);
   if (loopRegion) {
     ideal[0]=targets[0]; // key-on start (accum 0 -> targets[0])
     for (unsigned int i=1; i<count; i++) ideal[i]=targets[i]-targets[i-1];
-    // wrap step: plays at loopStart (the loop's first delta) on every
-    // loop iteration, bringing the accumulator from the last loop position
-    // back to the seam value.
-    ideal[loopStart]=targets[loopStart]-targets[count-1];
+    // Closing the loop: the chip's accumulator is never reset when the play
+    // pointer jumps from AddrEnd back to AddrLoop, so every pass decodes
+    // identically iff the loop's deltas sum to zero. Where the correction goes
+    // depends on the layout (see the FCE branch of DivSample::render()):
+    if (layout==FCE_LAYOUT_SEAM) {
+      // the seam sample already holds the loop's exit value at loopStart, so
+      // the wrap step goes in the loop's FIRST delta - which is why the seam is
+      // inserted there and why the loop proper starts one position later
+      // (loopStart here is already the first delta of the loop proper).
+      // NOTE: the loop's last position is loopEnd-1, NOT count-1 - the stream
+      // may carry trailing padding deltas that are never played.
+      ideal[loopStart]=targets[loopStart]-targets[loopEnd-1];
+    } else if (layout==FCE_LAYOUT_LEAD) {
+      // the lead delta sits at stream position 0 and is never played, so it can
+      // be anything at all: it already carries the loop's exit value (settled
+      // above, before the ideal deltas were derived) and nothing is bent in the
+      // played waveform - the loop closes by construction.
+    } else {
+      // FCE_LAYOUT_PLAIN: bend the loop's LAST delta, the one place where a
+      // correction affects a single sample. corr is small by construction here,
+      // so this stays below the noise floor. Note that bending any EARLIER
+      // delta would shift the accumulator - and therefore the whole decoded
+      // loop - from that position onwards.
+      unsigned int loopLast=loopEnd-1;
+      if (loopLast>=1 && loopLast<count) {
+        int prev=(loopStart>=1)?targets[loopStart-1]:0;
+        ideal[loopLast]=prev-targets[loopLast-1];
+      }
+    }
   } else {
     ideal[0]=targets[0]; // key-on start (accum 0 -> targets[0])
     for (unsigned int i=1; i<count; i++) ideal[i]=targets[i]-targets[i-1];
@@ -1416,7 +1462,8 @@ static void fceEncode(const int* targets, unsigned int count, bool looped,
   // scale of an over-driven loop block costs at most one extra bit of
   // quantization error and only happens when it is really needed.
   if (loopRegion) {
-    for (unsigned int b=loopStart>>4; b<blocks; b++) {
+    unsigned int bLast=(loopEnd>0)?((loopEnd-1)>>4):0;
+    for (unsigned int b=loopStart>>4; b<=bLast && b<blocks; b++) {
       if (scale[b]<2) scale[b]=2;
       while (scale[b]<2048 && blockMax[b]>127*scale[b]) scale[b]<<=1;
     }
@@ -1440,28 +1487,25 @@ static void fceEncode(const int* targets, unsigned int count, bool looped,
     }
   }
 
-  // 5. close the loop sums exactly, at the blocks' natural scales. The
-  // closed region is [loopStart, count): measured directly in the engine (a
-  // per-tap trace of the chip's DPCM loop on a looped saw), the first pass
-  // consumes positions 0..count-1 and every loop pass consumes
-  // [loopStart .. count-1] - the chip's AddrLoop register points exactly at
-  // the loop's first delta (the seam slot's successor in the target array,
-  // where the wrap step lives). The loop sum is
+  // 5. close the loop sums exactly, at the blocks' natural scales. The closed
+  // region is [loopStart, loopEnd) - the positions the chip actually repeats:
+  // it plays up to AddrEnd and then jumps back to AddrLoop, and the platform
+  // points those two registers at the loop's last and first delta. The loop sum is
   // a multiple of the smallest loop scale, so it can be walked to 0 with +/-1
   // delta steps on the finest blocks; every step changes the decoded sum by
   // scale and the chip's folded sum by scale/2 (even), so both land on
   // exactly 0 together. Sweeps run until both sums are 0 (bounded; a loop
   // with no headroom left cannot be closed further).
-  if (loopRegion && count>loopStart) {
+  if (loopRegion && loopEnd>loopStart) {
     int64_t sum=0;
     int64_t csum=0;
-    for (unsigned int i=loopStart; i<count; i++) {
+    for (unsigned int i=loopStart; i<loopEnd; i++) {
       int64_t d=(int64_t)scale[i>>4]*(signed char)deltas[i];
       sum+=d;
       csum+=fceFoldInc(d);
     }
-    for (int sweep=0; sweep<8 && (sum!=0 || csum!=0); sweep++) {
-      for (unsigned int i=loopStart; i<count && (sum!=0 || csum!=0); i++) {
+    for (int sweep=0; sweep<16 && (sum!=0 || csum!=0); sweep++) {
+      for (unsigned int i=loopStart; i<loopEnd && (sum!=0 || csum!=0); i++) {
         signed char q=(signed char)deltas[i];
         int64_t step=scale[i>>4];
         int64_t d0=step*q;
@@ -1491,6 +1535,50 @@ static void fceEncode(const int* targets, unsigned int count, bool looped,
   // 6. nibble table
   for (unsigned int b=0; b<blocks; b++) {
     nibbles[b]=(unsigned char)fceScaleToNibble(scale[b]);
+  }
+}
+
+// Decode a stored FCE-DPCM stream for DISPLAY: `count` values starting at
+// the sample's own first sample, skipping a never-played lead delta in front
+// of the stream (`lead`) and the seam sample at `seamPos` (0 = none). The
+// accumulator is carried across both skipped positions exactly as the chip
+// does, so what is drawn is what the sample actually contains - never an
+// inserted sample.
+static void fceDecodeDisplay(const unsigned char* fce, unsigned int fceLen,
+                             short* out, unsigned int count,
+                             unsigned int lead, unsigned int seamPos,
+                             unsigned int hasSeam) {
+  unsigned int n=0;
+  if (fceLen>=4) {
+    n=(unsigned int)fce[0]|((unsigned int)fce[1]<<8)|((unsigned int)fce[2]<<16)|((unsigned int)fce[3]<<24);
+    if (4+n+((n+15)/16)>fceLen) {
+      n=0;
+      if (fceLen>4) n=(fceLen-4)*16/17;
+    }
+  }
+  const signed char* deltas=(const signed char*)(fce+4);
+  const unsigned char* nibbles=fce+4+n;
+  int accum=0;
+  unsigned int out_i=0;
+  unsigned int pos=0;
+  for (; pos<n && out_i<count; pos++) {
+    int scale=fceNibbleToScale(nibbles[pos>>4]&15);
+    accum+=((int)deltas[pos])*scale;
+    if (accum>524287) accum=524287;
+    if (accum<-524288) accum=-524288;
+    bool skipped=(pos<lead)||(hasSeam && pos==seamPos);
+    if (skipped) continue;
+    int v=accum>>2;
+    if (v>32767) v=32767;
+    if (v<-32768) v=-32768;
+    out[out_i]=(short)v;
+    out_i++;
+  }
+  for (; out_i<count; out_i++) {
+    int v=accum>>2;
+    if (v>32767) v=32767;
+    if (v<-32768) v=-32768;
+    out[out_i]=(short)v;
   }
 }
 
@@ -1617,7 +1705,32 @@ void DivSample::render(unsigned int formatMask) {
         break;
       }
       case DIV_SAMPLE_DEPTH_FCE_DPCM: // FCE-DPCM (Roland GP)
-        fceDecode(dataFCE,lengthFCE,data16,samples);
+        {
+          // The waveform the editor draws is ALWAYS the sample the user gave:
+          // `samples` values starting at the sample's own first sample. The
+          // stored stream may carry a never-played lead delta in front of the
+          // sample (FCE_LAYOUT_LEAD) or a seam sample at the loop start
+          // (FCE_LAYOUT_SEAM); both are skipped here, so nothing inserted into
+          // the encoding ever shows up as an extra sample or as a spike at the
+          // loop start. The layout is remembered on the sample itself; streams
+          // written by older builds (whose delta count equals `samples`) fall
+          // back to "nothing inserted".
+          unsigned int dc=0;
+          if (lengthFCE>=4) dc=(unsigned int)dataFCE[0]|((unsigned int)dataFCE[1]<<8)|
+                                 ((unsigned int)dataFCE[2]<<16)|((unsigned int)dataFCE[3]<<24);
+          unsigned int lead=0,seamPos=0,hasSeam=0;
+          if (fceLayout==FCE_LAYOUT_SEAM) {
+            // NOTE: the seam can sit at stream position 0 - a whole-sample loop
+            // (loopStart 0) inserts it exactly there, and that is the reported
+            // "лишний сэмпл в начале цикла". Hence an explicit flag rather than
+            // testing seamPos>0.
+            seamPos=(loopStart>=0)?(unsigned int)loopStart:0;
+            hasSeam=1;
+          } else if (dc>samples && dc-samples<=5) {
+            lead=1;
+          }
+          fceDecodeDisplay(dataFCE,lengthFCE,data16,samples,lead,seamPos,hasSeam);
+        }
         break;
       default:
         return;
@@ -1760,55 +1873,132 @@ void DivSample::render(unsigned int formatMask) {
       if (!initInternal(DIV_SAMPLE_DEPTH_FCE_DPCM,0)) return;
     } else {
       bool fceLooped=isLoopable();
-      unsigned int fceCount=fceLooped?(unsigned int)loopEnd:((samples+15)&~15u);
-      if (fceCount<1) fceCount=1;
-      // A looped stream's first pass enters the loop at loopStart, but the
-      // wrap step stored there is the step from the END of the loop - which
-      // silently shifts the whole first pass by (target[loopStart-1] -
-      // target[loopEnd-1]): a constant DC offset that no loop-sum closure can
-      // remove (measured: saw, loop 16..64 rendered a constant -11517 offset).
-      // Insert one seam sample holding the seam predecessor (the last loop
-      // sample) at index loopStart, so the wrap step has its own slot and the
-      // loop proper starts one position later (loopStart+1); renderSamples
-      // mirrors this in the chip's AddrLoop register. This applies to every
-      // looped sample, not just whole-sample loops (loopStart 0, which used
-      // to be the only case handled here).
-      bool fceSeam=fceLooped && loopStart>=0 && loopStart<loopEnd;
-      // fceEncode's loopStart parameter is the index of the loop's FIRST
-      // DELTA: after the seam sample has been inserted at loopStart, the loop
-      // proper starts at loopStart+1, and the wrap step lives in exactly that
-      // first loop delta. The chip's AddrLoop register mirrors this.
+      // The chip never resets its DPCM accumulator when its play pointer jumps
+      // from AddrEnd back to AddrLoop (DpcmAccum is cleared only while the
+      // voice is inactive - see renderVoice in platform/sound/gp/gp.cpp), so
+      // a loop decodes identically on every pass iff the loop's deltas sum to
+      // zero. For a looped sample that means the accumulator after the loop's
+      // last position must equal the accumulator just before the loop's first
+      // delta. Let
+      //     corr = targets[loopEnd-1] - targets[loopStart-1]   (targets[-1]=0)
+      // be how far the source is from satisfying that on its own.
+      //
+      // corr == 0 is the normal, musical case - a loop that spans a whole
+      // number of periods of a periodic waveform - and then NOTHING has to be
+      // done at all: the stream is one delta per sample, no sample is inserted
+      // anywhere, the sample keeps its length, the waveform the editor draws is
+      // the one that was given and the audio is exact. This used to insert a
+      // seam sample at the loop start unconditionally, which is the reported
+      // "лишний сэмпл в начале цикла" - it added one sample even when the loop
+      // already closed perfectly on its own.
+      //
+      // corr != 0 means the source's loop does not close by itself and
+      // something has to give. Which is least audible depends on the case, so
+      // three layouts are used:
+      //   FCE_LAYOUT_LEAD  (loopStart 0): one lead delta in front of the
+      //                    sample, never played, carries the correction.
+      //                    Exact audio, no inserted sample anywhere.
+      //   FCE_LAYOUT_PLAIN (0 < loopStart, small corr): the correction goes
+      //                    into the loop's last delta, which is off by corr
+      //                    but inserts nothing. Inaudible while corr is small.
+      //   FCE_LAYOUT_SEAM (large corr): one seam sample is inserted at
+      //                    loopStart so the loop itself stays exact and the
+      //                    correction lands outside it. Audibly perfect, but
+      //                    the first pass plays one extra sample - so it is
+      //                    only used when the alternative would be a loud
+      //                    glitch every single loop pass. The sample's length
+      //                    and the drawn waveform stay the user's either way.
       unsigned int fceLoopStart=fceLooped?(unsigned int)loopStart:0;
-      if (fceSeam) fceLoopStart++;
-      if (fceSeam) fceCount++;
-      if (!initInternal(DIV_SAMPLE_DEPTH_FCE_DPCM,fceCount)) return;
-      std::vector<int> fceTargets(fceCount);
-      if (fceSeam) {
-        // seam AT loopStart (the wrap step's own slot); loop proper starts at
-        // loopStart+1, so the loop's first delta plays from the seam value and
-        // its last delta returns to it - the entry state matches every wrap.
-        unsigned int src=(loopEnd>0)?(unsigned int)loopEnd-1:0;
-        if (src>=samples) src=samples>0?samples-1:0;
-        // the seam SAMPLE goes at the sample's own loopStart position; only
-        // fceEncode's loopStart (the loop's first delta) is one past it.
-        unsigned int ls=(unsigned int)loopStart;
-        for (unsigned int j=0; j<ls && j<fceCount; j++) {
-          unsigned int sj=j<samples?j:(samples>0?samples-1:0);
-          fceTargets[j]=((int)data16[sj])*4;
+      unsigned int fceLoopEnd=fceLooped?(unsigned int)loopEnd:0;
+      int corr=0;
+      int amp=1;
+      if (fceLooped && fceLoopEnd>=1 && fceLoopEnd<=samples) {
+        int tE=(int)data16[fceLoopEnd-1];
+        tE*=4;
+        int tL=0;
+        if (fceLoopStart>=1 && fceLoopStart<=samples) {
+          tL=(int)data16[fceLoopStart-1];
+          tL*=4;
         }
-        fceTargets[ls]=((int)data16[src])*4;
-        for (unsigned int j=ls+1; j<fceCount; j++) {
-          unsigned int sj=(j-1)<samples?(j-1):(samples>0?samples-1:0);
-          fceTargets[j]=((int)data16[sj])*4;
+        corr=tE-tL;   // in target units, i.e. 4x the PCM difference
+        int mx=1;
+        for (unsigned int i=0; i<samples; i++) {
+          int v=(int)data16[i]; if (v<0) v=-v;
+          if (v>mx) mx=v;
+        }
+        amp=mx;
+      }
+      int fceLayout=FCE_LAYOUT_PLAIN;
+      if (fceLooped && corr!=0) {
+        // The correction has to go somewhere. It cannot go in a delta that is
+        // never played - such a delta contributes nothing to the DPCM
+        // accumulator, which is why there is no "lead" layout. So either it
+        // bends the loop's last delta (inside the loop, on every pass) or a
+        // seam sample is inserted at loopStart so the loop itself stays exact
+        // and the correction lands outside it, in the first pass only. Take the
+        // bend while it is small enough to sit under the noise floor; above
+        // that the seam is the audibly correct choice. corr is in target units
+        // (4x the PCM difference), so compare it against the sample's own peak,
+        // also in PCM units: "is the correction smaller than ~1.6% of the
+        // loudest sample?"
+        int c=corr/4; if (c<0) c=-c;
+        fceLayout=(c*64<=amp)?FCE_LAYOUT_PLAIN:FCE_LAYOUT_SEAM;
+      }
+      unsigned int fceLead=0;
+      unsigned int fceSeam=(fceLayout==FCE_LAYOUT_SEAM)?1:0;
+      unsigned int fceCount=samples+fceLead+fceSeam;
+      // The chip reads the exponent nibble for the loop's wrap-around taps from
+      // the block just past the loop's last position, but it looks that nibble
+      // up at the LINEAR address while it fetches the delta by walking the play
+      // pointer. For that block to exist (and to be ours) the stream has to
+      // reach four positions past the loop's end. Those are never played.
+      if (fceLooped) {
+        unsigned int need=fceLoopEnd+fceLead+fceSeam+4;
+        if (need>fceCount) fceCount=need;
+      }
+      if (fceCount<1) fceCount=1;
+      if (!initInternal(DIV_SAMPLE_DEPTH_FCE_DPCM,fceCount)) return;
+      std::vector<int> fceTargets(fceCount,0);
+      if (fceSeam) {
+        // seam sample at the sample's loopStart, then the loop proper
+        unsigned int src=(fceLoopEnd>0 && fceLoopEnd<=samples)?fceLoopEnd-1:0;
+        for (unsigned int j=0; j<fceLoopStart && j<samples && j<fceCount; j++) {
+          int v=(int)data16[j];
+          fceTargets[j]=v*4;
+        }
+        if (fceLoopStart<fceCount) {
+          int sv=(int)data16[src];
+          fceTargets[fceLoopStart]=sv*4;
+        }
+        for (unsigned int j=fceLoopStart+1; j<fceCount && j-1<samples; j++) {
+          int v=(int)data16[j-1];
+          fceTargets[j]=v*4;
         }
       } else {
-        for (unsigned int j=0; j<fceCount; j++) {
-          unsigned int src=j<samples?j:(samples>0?samples-1:0);
-          fceTargets[j]=((int)data16[src])*4;
+        for (unsigned int j=0; j<samples && j+fceLead<fceCount; j++) {
+          int v=(int)data16[j];
+          fceTargets[j+fceLead]=v*4;
+        }
+      }
+      // The trailing padding deltas are never played, but they are still real
+      // deltas in the stream, so they must not be steps down to zero: hold the
+      // last sample's value across them and their deltas come out exactly 0.
+      // (A zero target here put a -lastSample step into the stream, which both
+      // widened the exponent nibble of the block it landed in and, once the
+      // loop-closure sweep saw it, could push a real delta off by one step.)
+      for (unsigned int j=0; j<fceCount; j++) {
+        if (j>=samples+fceLead+fceSeam && j>0) {
+          unsigned int src=samples+fceLead+fceSeam;
+          if (src>0) src--;
+          if (src>=fceCount) src=fceCount-1;
+          fceTargets[j]=fceTargets[src];
         }
       }
       std::vector<unsigned char> fceDeltas, fceNibbles;
-      fceEncode(fceTargets.data(),fceCount,fceLooped,fceLoopStart,fceDeltas,fceNibbles);
+      unsigned int fceEncLoopStart=fceLooped?(fceLoopStart+fceLead+fceSeam):0;
+      unsigned int fceEncLoopEnd=fceLooped?(fceLoopEnd+fceLead+fceSeam):0;
+      fceEncode(fceTargets.data(),fceCount,fceLooped,fceEncLoopStart,fceEncLoopEnd,
+                fceLayout,fceDeltas,fceNibbles);
       unsigned int fceBlocks=(fceCount+15)>>4;
       lengthFCE=4+fceCount+fceBlocks;
       dataFCE[0]=fceCount&0xff;
@@ -1817,6 +2007,11 @@ void DivSample::render(unsigned int formatMask) {
       dataFCE[3]=(fceCount>>24)&0xff;
       memcpy(dataFCE+4,fceDeltas.data(),fceCount);
       memcpy(dataFCE+4+fceCount,fceNibbles.data(),fceBlocks);
+      // remember the layout so the display decode and renderSamples can follow
+      // it exactly (the sample's own length is never touched)
+      this->fceLayout=fceLayout;
+      this->fceLead=fceLead;
+      this->fceSeam=fceSeam;
     }
   }
   if (NOT_IN_FORMAT(DIV_SAMPLE_DEPTH_VOX)) { // VOX

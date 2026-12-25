@@ -26,3 +26,6 @@ probe_svfset
 gpsave.inc
 probe_gpsave
 panLR.wav
+probe_fceloop
+probe_fcesample
+fce.inc

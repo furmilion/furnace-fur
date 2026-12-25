@@ -155,6 +155,14 @@ struct DivSample {
 
   unsigned int samples;
 
+  // FCE-DPCM (Roland GP): how the stored stream is laid out around the loop -
+  // see the FCE branch of DivSample::render(). Remembered so the display
+  // decode and the GP platform's address registers can follow it exactly.
+  // These never change `samples`: the sample's length is always the user's.
+  int fceLayout;
+  unsigned int fceLead;
+  unsigned int fceSeam;
+
   FixedQueue<DivSampleHistory*,128> undoHist;
   FixedQueue<DivSampleHistory*,128> redoHist;
 

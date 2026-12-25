@@ -50,9 +50,15 @@
  * Loop regions must accumulate to exactly 0 over [loopStart, loopEnd) or the
  * accumulator drifts on every pass. The encoder enforces this for both the
  * stored delta sum and the chip's folded accumulator step (each loop block
- * runs at an even scale, see fceEncode in sample.cpp), and DivSample::render
- * inserts a one-sample seam intro so the first loop pass enters the loop in
- * the same state as every wrap-around.
+ * runs at an even scale, see fceEncode in sample.cpp). Where the closing
+ * correction goes is decided per sample by DivSample::render():
+ *   - if the loop already closes on its own (the normal case for a loop that
+ *     spans a whole number of periods) nothing is inserted at all;
+ *   - otherwise a one-sample seam is inserted at loopStart so the loop proper
+ *     starts one position later (AddrLoop = start + loopStart + 1) and every
+ *     pass enters it in the same state. That seam sample is played once, in
+ *     the first pass, and the sample's own length is NOT grown to account for
+ *     it - the waveform the editor draws skips it (see fceDecodeDisplay).
  *
  * Reverse (AddrControl b7) and ping-pong (b6) playback:
  *   the hardware walks the address backwards and simply ADDS the deltas it
@@ -1492,31 +1498,69 @@ void DivPlatformGP::renderSamples(int chipID) {
     // AddrControl bits 11:8)
     unsigned int absBase=bankBase+streamAddr;
     if (looped) {
-      // Streams encoded by DivSample::render carry a one-sample seam intro
-      // in front of the loop (see fceEncode's caller in sample.cpp): the
-      // loop proper starts one position after the sample's loopStart. The
-      // stream length tells the two conventions apart - with the seam the
-      // delta count is loopEnd+1, without it (pre-stored FCE-DPCM data
-      // written by older builds, or streams laid out by hand) it is loopEnd.
-      // For whole-sample loops both readings agree (loopStart 0 -> 1).
-      unsigned int ls=(unsigned int)s->loopStart;
-      if (deltaCount==(unsigned int)s->loopEnd+1) {
-        ls=ls+1;
-      } else if (ls==0 && deltaCount>1) {
-        ls=1;
+      // The chip plays from AddrCurrent up to AddrEnd and then jumps to
+      // AddrLoop, so a looped sample's loop always runs to AddrEnd: the first
+      // pass is 0..loopEnd-1 and the loop is [loopStart, loopEnd) - exactly the
+      // loop points the user set. AddrEnd must therefore be the loop's last
+      // position and not the end of the stream, which may be longer (a loop
+      // that ends before the sample's last sample keeps all of its data, the
+      // chip simply never plays the tail).
+      //
+      // Streams are told apart by their delta count, the only thing a stored
+      // stream carries (the sample's own length `s->samples` is the reference):
+      //   deltaCount == samples              -> plain layout, one delta per
+      //                                         sample, nothing inserted. This
+      //                                         is also what EVERY stream written
+      //                                         before this change looks like,
+      //                                         including the old seam layout
+      //                                         (the old encoder set the sample
+      //                                         count from the delta count, so
+      //                                         there too deltaCount == samples)
+      //   deltaCount == samples+1..samples+5 -> a lead delta in front of the
+      //                                         sample (FCE_LAYOUT_LEAD); it is
+      //                                         never played, so playback starts
+      //                                         one position into the stream
+      //   the seam layout has deltaCount == samples+1 as well, but its first
+      //   delta IS played - it sits at the sample's loopStart. The two are told
+      //   apart by the sample's own fceLayout, which is remembered on the
+      //   sample; for streams from older builds that field is plain and the
+      //   delta count equals `samples`, so the plain reading is the right one.
+      unsigned int lead=0;
+      if (s->fceLayout==1 && deltaCount>(unsigned int)s->samples &&
+          deltaCount-(unsigned int)s->samples<=5) {
+        lead=1;
       }
+      unsigned int ls=(unsigned int)s->loopStart;
+      unsigned int le=(unsigned int)s->loopEnd;
+      unsigned int seam=0;
+      if (s->fceLayout==2) {
+        seam=1;
+        // the seam sample occupies the loop's first slot, so the loop proper
+        // starts one position later and the stream ends one position later too
+        ls=ls+1;
+        le=le+1;
+      } else if (deltaCount==(unsigned int)s->loopEnd+1 && lead==0 &&
+                 deltaCount!=(unsigned int)s->samples) {
+        // legacy seam layout written by 14a9868..this change, where the sample
+        // count was grown to match the delta count (kept for old modules)
+        seam=1;
+        ls=ls+1;
+        le=deltaCount;
+      }
+      ls+=lead;
+      le+=lead;
       if (!reverse) {
-        sampleOff[i]=absBase;
-        sampleEndOff[i]=absBase+deltaCount-1;
+        sampleOff[i]=absBase+lead;
+        sampleEndOff[i]=absBase+le-1;
         sampleLoopOff[i]=absBase+ls;
       } else {
-        // walk down from the top of the loop, restart there after hitting
-        // the loop start (the seam convention shifts the low end the same
-        // way as the forward loop address)
-        sampleOff[i]=absBase+deltaCount-1;
+        // reverse playback walks the address DOWN, so it starts at the top of
+        // the loop and restarts there after reaching the loop's low end
+        sampleOff[i]=absBase+le-1;
         sampleEndOff[i]=absBase+ls;
-        sampleLoopOff[i]=absBase+deltaCount-1;
+        sampleLoopOff[i]=absBase+le-1;
       }
+      (void)seam;
     } else {
       // park inside the guard block (zero deltas, scale 1) so a finished
       // one-shot voice contributes nothing - not even a DC step
