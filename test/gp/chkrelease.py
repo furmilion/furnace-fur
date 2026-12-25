@@ -276,6 +276,40 @@ def main():
     if pk and m/pk>1.02: bad.append((rate,pk,m))
   check(not bad,"every instant-cut rate stays within the signal's own peak amplitude")
 
+  # -------------------------------------------------------------------
+  print("")
+  print("S2. release envelope ONLY on ===, and OFF hard-cuts the channel")
+  print("    (user: \x22я хочу, чтобы релиз огибающей был только при ===, ноте")
+  print("     релиза, а OFF, простой key-off обрезал канал\x22)")
+  EVROW=4; tEv=EVROW*ROW
+  def ev_rows(ev): return [{'note':True}]+[{}]*(EVROW-1)+[{'note':ev}]+[{}]*14
+  def tail_ratio(L,ref,dt): return rms(L,tEv+dt,tEv+dt+0.06)/max(ref,1e-9)
+  def run(tag,ev,**kw):
+    L,_=render_case('s2_'+tag, ev_rows(ev), sample='saw', **kw)
+    return L, rms(L,0.20,0.44)
+  print("    saw sample, volInit 200, note on row 0, event on row 4 (t=%.2f s),"%tEv)
+  print("    relEnable=1 with a slow release chain [(0,0xF0)]:")
+  L,ref=run('off_slow',NOTE_OFF,relEnable=1,relChain=((0,0xf0),))
+  print("      OFF  : +60ms=%.4f  +500ms=%.4f  +1400ms=%.4f"%(tail_ratio(L,ref,0.0),tail_ratio(L,ref,0.5),tail_ratio(L,ref,1.4)))
+  check(tail_ratio(L,ref,0.5)<0.001 and tail_ratio(L,ref,1.4)<0.001,
+        "OFF cuts the channel: silent within 500 ms")
+  L,ref=run('rel_slow',NOTE_REL,relEnable=1,relChain=((0,0xf0),))
+  print("      ===  : +60ms=%.4f  +500ms=%.4f  +1400ms=%.4f"%(tail_ratio(L,ref,0.0),tail_ratio(L,ref,0.5),tail_ratio(L,ref,1.4)))
+  check(tail_ratio(L,ref,0.0)>0.5 and tail_ratio(L,ref,1.4)>0.05,
+        "=== runs the release envelope: still sounding 1.4 s later")
+  check(tail_ratio(L,ref,1.4)<tail_ratio(L,ref,0.0),
+        "=== release actually decays over time")
+  print("    OFF must cut regardless of the release settings:")
+  for tag,kw in (('off_norel',dict(relEnable=0,relChain=())),
+                 ('off_fastrel',dict(relEnable=1,relChain=((0,0xba),)))):
+    L,ref=run(tag,NOTE_OFF,**kw)
+    print("      %-12s +500ms=%.4f"%(tag,tail_ratio(L,ref,0.5)))
+    check(tail_ratio(L,ref,0.5)<0.001,"OFF cuts the channel (%s)"%tag)
+  print("    === with no release chain configured falls back to a hard cut:")
+  L,ref=run('rel_norel',NOTE_REL,relEnable=0,relChain=())
+  print("      ===  + relEnable=0 : +500ms=%.4f"%tail_ratio(L,ref,0.5))
+  check(tail_ratio(L,ref,0.5)<0.001,"=== with relEnable=0 falls back to a hard cut")
+
   print("\n"+("PASS: GP release envelope and note-off verified" if ok else "FAIL"))
   return 0 if ok else 1
 

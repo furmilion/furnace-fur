@@ -55,6 +55,9 @@ class DivPlatformGP: public DivDispatch {
       int envTargetLevel, cutTargetLevel; // current stage target (<<7); -1 = chain done
       int envSettleBand, cutSettleBand; // how close the ramp can get (level units)
       bool inRelease;
+      // set by DIV_CMD_NOTE_OFF_ENV (===, note release) so tick() runs the
+      // release chain. OFF (plain key-off) leaves this false and hard-cuts.
+      bool relNote;
       // set at key-on: the chip's key-on iteration runs inactive and zeroes
       // the TV volume levels / clobbers the cutoff level (gpLib renderVoice /
       // voicePass), so the instrument's initial levels are re-asserted once
@@ -140,6 +143,9 @@ class DivPlatformGP: public DivDispatch {
     void commitVoiceMask();
     void keyOnChip(int ch);
     void keyOffChip(int ch);
+    void resetRampState(int ch);
+    void cutChip(int ch);      // OFF: cut the channel dead immediately
+    void releaseChip(int ch);  // ===: run the instrument's release chain
     void writePitch(int ch);
     void writeVol(int ch);
     void writePan(int ch);

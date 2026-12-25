@@ -47,6 +47,19 @@
  *   AddrLoop   = loop restart address; when the pointer hits AddrEnd it
  *                jumps to AddrLoop exactly. For one-shot samples AddrLoop is
  *                set to AddrEnd so the voice parks on a zero delta.
+ * Note off vs note release (user's request, 2026-12-21):
+ *   OFF (plain key-off)  - hard cut. Both TV volume stages are set to target 0
+ *                          at the instant rate and the voice mask bit is
+ *                          cleared, so the channel is dead at once. No release
+ *                          envelope runs, whatever the instrument says.
+ *   === (note release)   - the ONLY thing that starts the instrument's release
+ *                          stage chain (gp.rel), with the voice left keyed on
+ *                          so the DPCM keeps advancing under the fade. With
+ *                          relEnable off or an empty rel chain it falls back to
+ *                          the hard cut.
+ *   DIV_MACRO_REL / note-cut "macro release" releases the tracker macros only
+ *                          and does NOT start the GP release envelope.
+ *
  * Loop regions must accumulate to exactly 0 over [loopStart, loopEnd) or the
  * accumulator drifts on every pass. The encoder enforces this for both the
  * stored delta sum and the chip's folded accumulator step (each loop block
@@ -209,6 +222,7 @@ void DivPlatformGP::keyOnChip(int ch) {
   chan[ch].relPos=0;
   chan[ch].cutPos=0;
   chan[ch].inRelease=false;
+  chan[ch].relNote=false;
   chan[ch].envPrevLevel=-1;
   chan[ch].cutPrevLevel=-1;
   // the pattern's 13xx-18xx ramp state lasts until the next note: the
@@ -269,33 +283,71 @@ void DivPlatformGP::keyOnChip(int ch) {
   commitVoiceMask();
 }
 
-void DivPlatformGP::keyOffChip(int ch) {
+// Reset the pattern-driven (13xx-18xx) ramp state; it ends with the note.
+void DivPlatformGP::resetRampState(int ch) {
+  Channel& c=chan[ch];
+  c.cutRampManual=false;
+  c.cutRampArmed=false;
+  c.volRampManual=false;
+  c.volRampArmed=false;
+  c.cutRampRate=0;
+  c.volRampRate=0;
+  c.envPrevLevel=-1;
+  c.cutPrevLevel=-1;
+}
+
+// OFF - plain key-off: cut the channel dead, right now.
+//
+// The user asked (2026-12-21): «я хочу, чтобы релиз огибающей был только при
+// ===, ноте релиза, а OFF, простой key-off обрезал канал». Measured before
+// this change (test/gp/chkrelease.py, saw + relEnable=1 + a slow release
+// chain): OFF did NOT cut anything - it ran the release chain and the voice
+// was still fading 1.8 s later. It is now an immediate cut.
+void DivPlatformGP::cutChip(int ch) {
+  resetRampState(ch);
+  chan[ch].inRelease=false;
+  chan[ch].relNote=false;
+  chan[ch].envTargetLevel=-1;
+  chan[ch].cutTargetLevel=-1;
+  chan[ch].envInitPending=false;
+  // Silence both TV volume stages at the INSTANT rate first, so the cut does
+  // not depend on when the voice-mask write lands in the chip's iteration.
+  // Target 0 + rate 0xBA is a fixed point of the linear branch (see
+  // pinVolRamp), so level and multiplier both settle on 0 and stay there.
+  writeRam2(ch,GP_R2_VOL1,(unsigned short)GP_ENV_RATE_INSTANT);
+  writeRam2(ch,GP_R2_VOL1LEVEL,0);
+  writeRam2(ch,GP_R2_VOL2,(unsigned short)GP_ENV_RATE_INSTANT);
+  writeRam2(ch,GP_R2_VOL2LEVEL,0);
+  // ... and un-key the voice so the chip stops walking the DPCM stream.
+  voiceMask&=~(1<<ch);
+  commitVoiceMask();
+}
+
+// === - note release: run the instrument's release stage chain, keeping the
+// voice keyed on so the DPCM keeps advancing under the fade. This is the ONLY
+// place the GP release envelope is started (user's request, 2026-12-21).
+void DivPlatformGP::releaseChip(int ch) {
   DivInstrument* ins=parent->getIns(chan[ch].ins,DIV_INS_GP);
-  // the note is over: the pattern's ramp state ends with it (the cutoff
-  // ramp stops tracking once the voice is inactive, see calcTv)
-  chan[ch].cutRampManual=false;
-  chan[ch].cutRampArmed=false;
-  chan[ch].volRampManual=false;
-  chan[ch].volRampArmed=false;
-  chan[ch].cutRampRate=0;
-  chan[ch].volRampRate=0;
+  resetRampState(ch);
   if (ins->gp.relEnable && !ins->gp.rel.point.empty()) {
-    // release: run the release stage chain; keep the voice keyed on so the
-    // DPCM keeps advancing under the fade
     chan[ch].inRelease=true;
     chan[ch].relPos=0;
-    chan[ch].envPrevLevel=-1;
     const DivInstrumentGPPoint& p=ins->gp.rel.point[0];
     chan[ch].envTargetLevel=p.level<<7;
     chan[ch].envSettleBand=gpSettleBand(p.rate);
-    chan[ch].envPrevLevel=-1;
     writeRam2(ch,GP_R2_VOL1,(unsigned short)((p.level<<8)|p.rate));
     return;
   }
-  // voice goes silent: no key-on iteration left to wait for
-  chan[ch].envInitPending=false;
-  voiceMask&=~(1<<ch);
-  commitVoiceMask();
+  // no release chain in this instrument: the voice must not hang keyed on
+  // forever, so fall back to the hard cut
+  cutChip(ch);
+}
+
+void DivPlatformGP::keyOffChip(int ch) {
+  // keyOffChip() is now always the hard cut: it is what a note-on with an
+  // unusable sample falls back to. The release envelope is reached only via
+  // releaseChip(), which === (note release) triggers.
+  cutChip(ch);
 }
 
 // The chip's TV envelope glitch, and the one register write that avoids it.
@@ -957,8 +1009,13 @@ void DivPlatformGP::tick(bool sysTick) {
         keyOnChip(i);
         chan[i].keyOn=false;
       } else if (chan[i].keyOff) {
-        keyOffChip(i);
+        if (chan[i].relNote) {
+          releaseChip(i);
+        } else {
+          keyOffChip(i);
+        }
         chan[i].keyOff=false;
+        chan[i].relNote=false;
       } else if (chan[i].freqChanged) {
         chan[i].freq=chan[i].calcFreq();
         writePitch(i);
@@ -1015,6 +1072,7 @@ int DivPlatformGP::dispatch(DivCommand c) {
       }
       chan[c.chan].active=true;
       chan[c.chan].keyOn=true;
+      chan[c.chan].relNote=false;
       chan[c.chan].setPos=false;
       chan[c.chan].macroInit(ins);
       if (!chan[c.chan].std.vol.will) {
@@ -1023,13 +1081,26 @@ int DivPlatformGP::dispatch(DivCommand c) {
       break;
     }
     case DIV_CMD_NOTE_OFF:
+      // OFF - plain key-off. Hard cut, NO release envelope (user's request).
       chan[c.chan].sample=-1;
       chan[c.chan].active=false;
       chan[c.chan].keyOff=true;
+      chan[c.chan].relNote=false;
       chan[c.chan].macroInit(NULL);
       break;
     case DIV_CMD_NOTE_OFF_ENV:
+      // === - note release. This, and only this, starts the GP release
+      // envelope. It used to do nothing at all here - only the tracker macros
+      // were released, so a === in the pattern was measured to have NO effect
+      // on the sound whatsoever (test/gp/chkrelease.py).
+      chan[c.chan].keyOff=true;
+      chan[c.chan].relNote=true;
+      chan[c.chan].std.release();
+      break;
     case DIV_CMD_ENV_RELEASE:
+      // macro release (DIV_MACRO_REL, and note-cut type 2 "macro release"):
+      // releases the tracker macros only. The user asked for the GP release
+      // envelope on === specifically, so this deliberately does NOT start it.
       chan[c.chan].std.release();
       break;
     case DIV_CMD_VOLUME:
