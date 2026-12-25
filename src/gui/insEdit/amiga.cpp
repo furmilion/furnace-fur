@@ -40,9 +40,9 @@ void macroHoverGPCutoffHz(int id, float val, void* u) {
   if (hz<0.5) {
     ImGui::SetTooltip("%d: %d\n%s",id,(int)val,_("filter closed (0 Hz)"));
   } else if (hz<1000.0) {
-    ImGui::SetTooltip("%d: %d\nâ %.1f Hz",id,(int)val,hz);
+    ImGui::SetTooltip("%d: %d\n %.1f Hz",id,(int)val,hz);
   } else {
-    ImGui::SetTooltip("%d: %d\nâ %.3f kHz",id,(int)val,hz/1000.0);
+    ImGui::SetTooltip("%d: %d\n %.3f kHz",id,(int)val,hz/1000.0);
   }
 }
 
