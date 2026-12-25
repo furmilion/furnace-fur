@@ -1,9 +1,11 @@
-This is a fork of Furnace made made mainly to merge other forks or pull requests
-before the upstream does.
+This branch adds following stuff:
+- Roland GP, 28-voice sample player with built-in DSP, used in SC-55, its variations and JV-880
+- Roland XP (not yet started), 64-voice sample player used in SC-88 series and JV-1080 and JV-2080
+- Roland EP (not yet started), 32-voice sample player used in JD-990
+- Roland LP (not yet started), 32-voice sample player used in CM-32P and CM-64
+- Roland LA32 (not yet started), a 32-voice sample player and subtractive synth used in MT-32, CM-32L, and CM-64
 
-Here's jumpers to branches:
-
-[klattsch](https://github.com/furmilion/furnace-fur/tree/klattsch) (from [#2898](https://github.com/tildearrow/furnace/pull/2898), Furnace, tildearrow)
+Here's jumpers to other branches:
 
 [SCSP](https://github.com/furmilion/furnace-fur/tree/scsp-integration) (work stalled)
 
