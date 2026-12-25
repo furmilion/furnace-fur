@@ -137,6 +137,19 @@ In Furnace terms (channel = slot): enable Ring modulation on channel
 2/4/6... (the carrier, second of the pair) for the product, and on the
 preceding channel too if the modulator's dry output should be muted.
 
+Pan law (measured 2026-12-21, `probe_pan.cpp` + wrapper renders in
+`chksla32.py`): the 3-bit pan is a linear (constant-sum) law - left gain
+`(pan*73)>>2` of 128, right the complement - so L+R is constant across
+pans 0-6 (measured sum 1.0000 of full scale at every step). Two quirks:
+pan 7 mutes the right side entirely (left then 127/128), and there is no
+exact centre (3.5 would be centre; 3 = 54/74, 4 = 73/55). Pan changes
+apply on the very next slot computation, and the four output pairs pan
+independently. The platform maps Furnace panL/panR to chip pan
+`round(panL*7/(panL+panR))`: the default (255/255) lands on chip pan 4,
+linear-pan effect 128 lands on chip pan 3 (both verified in rendered
+wavs; the test fixture's systemPan 0.5 halves the left ear in the wav
+and is accounted for in the expectations).
+
 Two integration traps found by measurement, both fixed:
 the platform must answer `DIV_CMD_GET_VOLMAX` with 255, otherwise
 playback clamps the channel volume to 0 at the first note; and the

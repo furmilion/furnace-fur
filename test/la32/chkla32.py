@@ -93,10 +93,12 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
         for spec in rows:
             note = spec.get('note', None)
             v = spec.get('vol', None)
+            fx = spec.get('fx', None)
             mask = 0
             if note is not None: mask |= 1
             if n == 0: mask |= 2 | 4
             if v is not None and n > 0: mask |= 4
+            if fx is not None and n > 0: mask |= 8 | 16
             if mask == 0:
                 pat += bytes([0]); n += 1; continue
             pat += bytes([mask])
@@ -104,6 +106,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
                 pat += bytes([int(note) & 255])
             if mask & 2: pat += bytes([0])
             if mask & 4: pat += bytes([(vol if n == 0 else v) & 255])
+            if mask & 24: pat += bytes([fx[0] & 255, fx[1] & 255])
             n += 1
         return struct.pack('<BBH', 0, chan, 0) + cstr('') + pat + b'\xff'
 
@@ -251,6 +254,45 @@ L2, _ = render_case('volhalf', note_rows(108), vol=0x7f)
 r1 = rms(L1, 1.0, 1.5); r2 = rms(L2, 1.0, 1.5)
 check('volume scales output', abs(r2 / r1 - 127.0 / 255.0) < 0.08,
       'full %.1f half %.1f ratio %.3f' % (r1, r2, r2 / r1))
+
+# --- panning -------------------------------------------------------------------
+# chip law (probe_pan.cpp): left gain (pan*73)>>2 of 128, right the complement,
+# pan 7 right fully muted, pan 0 left fully off; no exact centre (3.5).
+# platform writePan maps Furnace panL/panR to round(panL*7/(panL+panR)).
+# NOTE: the fixture's systemPan is 0.5 (see inf2 above), so the engine mixes
+# the left output at MIN(1, 1-0.5) = 0.5 - wav L/R ratios below carry that
+# extra 0.5 on the left. Extremes (0.0) are unaffected.
+def fx_rows(fid, fval, at=4, total=PATLEN):
+    rows = note_rows(108, total=total)
+    rows[at] = {'fx': (fid, fval)}
+    return rows
+
+def lr_ratio(xL, xR, t0, t1):
+    return rms(xL, t0, t1) / max(rms(xR, t0, t1), 1e-9)
+
+# default channel pan (255/255) -> chip pan 4: chip L/R = 73/55, wav x0.5 (systemPan)
+L, R = render_case('pandeft', note_rows(108))
+ratio = lr_ratio(L, R, 1.0, 1.5)
+check('default pan maps to chip pan 4', abs(ratio / (0.5 * 73/55) - 1) < 0.06,
+      'L/R %.3f expect %.3f (incl. fixture systemPan 0.5)' % (ratio, 0.5 * 73/55))
+
+# effect 0x82 (panR) = 0 -> chip pan 7: right fully muted
+L, R = render_case('pan7', fx_rows(0x82, 0))
+check('panR=0 -> chip pan 7 (right muted)',
+      rms(R, 1.2, 2.0) < 0.01 * rms(L, 1.2, 2.0),
+      'rmsL %.1f rmsR %.1f' % (rms(L, 1.2, 2.0), rms(R, 1.2, 2.0)))
+
+# effect 0x81 (panL) = 0 -> chip pan 0: left fully off
+L, R = render_case('pan0', fx_rows(0x81, 0))
+check('panL=0 -> chip pan 0 (left muted)',
+      rms(L, 1.2, 2.0) < 0.01 * rms(R, 1.2, 2.0),
+      'rmsL %.1f rmsR %.1f' % (rms(L, 1.2, 2.0), rms(R, 1.2, 2.0)))
+
+# effect 0x80 (linear pan) = 128 (centre): engine split 254/255 -> chip pan 3 (54/74), wav x0.5
+L, R = render_case('panctr', fx_rows(0x80, 128))
+ratio = lr_ratio(L, R, 1.2, 2.0)
+check('linear pan 128 -> chip pan 3', abs(ratio / (0.5 * 54/74) - 1) < 0.06,
+      'L/R %.3f expect %.3f (incl. fixture systemPan 0.5)' % (ratio, 0.5 * 54/74))
 
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)
