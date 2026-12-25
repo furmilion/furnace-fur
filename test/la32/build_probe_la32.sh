@@ -1,0 +1,4 @@
+#!/bin/bash
+# build probe_la32 against the ported chip core in src/engine/platform/sound/la32/
+cd "$(dirname "$0")"
+g++ -O2 -std=c++17 -I../../src/engine/platform/sound/la32 -o probe_la32 probe_la32.cpp ../../src/engine/platform/sound/la32/la32.cpp
