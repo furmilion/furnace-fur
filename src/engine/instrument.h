@@ -103,6 +103,7 @@ enum DivInstrumentType: unsigned short {
   DIV_INS_SID3=66,
   DIV_INS_KLATTSCH=67,
   DIV_INS_GP=68,
+  DIV_INS_LA32=69,
   DIV_INS_MAX,
   DIV_INS_NULL
 };
@@ -575,6 +576,79 @@ struct DivInstrumentGP {
     vol.point.push_back(DivInstrumentGPPoint(127,0xba));
     rel.point.push_back(DivInstrumentGPPoint(0,0x40));
     cut.point.push_back(DivInstrumentGPPoint(0,0xba));
+  }
+};
+
+
+struct DivInstrumentLA32Point {
+  // one ramp stage: the chip ramp runs to (level) at (rate).
+  // level is the 8-bit target the ramp counter compares against its top
+  // 8 bits; rate is the chip's 7-bit exponent/mantissa rate (0 = hold,
+  // every +8 doubles the step - measured in test/la32/probe_la32.cpp).
+  unsigned char level, rate;
+
+  DivInstrumentLA32Point():
+    level(0),
+    rate(0x40) {}
+  DivInstrumentLA32Point(unsigned char l, unsigned char r):
+    level(l),
+    rate(r) {}
+};
+
+struct DivInstrumentLA32Envelope {
+  std::vector<DivInstrumentLA32Point> point;
+  // loop region (inclusive); 255 = no loop (hold at the last stage).
+  unsigned char loopStart, loopEnd;
+
+  DivInstrumentLA32Envelope():
+    loopStart(255),
+    loopEnd(255) {}
+};
+
+// Roland LA32 partial (MT-32 family). v1 is synth-only: square/sawtooth
+// partials. PCM partials (wave ROM) are a later step; the struct carries
+// no sample fields yet.
+struct DivInstrumentLA32 {
+  // waveform: false = square, true = sawtooth. the sawtooth partial rings
+  // an octave above the square fundamental for the same pitch word
+  // (measured), the platform compensates when programming pitch.
+  bool sawtooth;
+  // synth register bytes (r1/r4): cutoff 0..255 (also scales the amplitude
+  // - a cutoff of 0 is silent), pulse width 0..255, resonance 0..31,
+  // resonance decay 0..7, output bus pair 0..3, ring modulation pair bit.
+  unsigned char cutoff;
+  unsigned char pulseWidth;
+  unsigned char resonance;
+  unsigned char resonanceDecay;
+  unsigned char outputPair;
+  bool ring;
+  // ramp A offsets the cutoff (synth partial); ramp B is the amplitude.
+  // both counters start at 0 on key-on (the partial is held inactive for
+  // one frame first, which is also how the hardware retriggers).
+  DivInstrumentLA32Envelope rampA;
+  DivInstrumentLA32Envelope rampB;
+  // release chain for ramp B, run only on === (note release); OFF cuts.
+  bool relEnable;
+  DivInstrumentLA32Envelope rel;
+
+  bool operator==(const DivInstrumentLA32& other);
+  bool operator!=(const DivInstrumentLA32& other) {
+    return !(*this==other);
+  }
+
+  DivInstrumentLA32():
+    sawtooth(false),
+    cutoff(0xff),
+    pulseWidth(0),
+    resonance(0),
+    resonanceDecay(0),
+    outputPair(0),
+    ring(false),
+    relEnable(false) {
+    // defaults: plain square, full volume attack, no cutoff motion
+    rampA.point.push_back(DivInstrumentLA32Point(0,0));
+    rampB.point.push_back(DivInstrumentLA32Point(255,0x7f));
+    rel.point.push_back(DivInstrumentLA32Point(0,0x40));
   }
 };
 
@@ -1169,6 +1243,7 @@ struct DivInstrumentPOD {
   DivInstrumentSTD std;
   DivInstrumentGB gb;
   DivInstrumentGP gp;
+  DivInstrumentLA32 la32;
   DivInstrumentC64 c64;
   DivInstrumentAmiga amiga;
   DivInstrumentX1_010 x1_010;
@@ -1282,6 +1357,7 @@ struct DivInstrument: DivInstrumentPOD {
   void writeFeature64(SafeWriter* w);
   void writeFeatureGB(SafeWriter* w);
   void writeFeatureGP(SafeWriter* w);
+  void writeFeatureLA(SafeWriter* w);
   void writeFeatureSM(SafeWriter* w);
   void writeFeatureOx(SafeWriter* w, int op);
   void writeFeatureLD(SafeWriter* w);
@@ -1308,6 +1384,7 @@ struct DivInstrument: DivInstrumentPOD {
   void readFeature64(SafeReader& reader, bool& volIsCutoff, short version);
   void readFeatureGB(SafeReader& reader, short version);
   void readFeatureGP(SafeReader& reader, short version);
+  void readFeatureLA(SafeReader& reader, short version);
   void readFeatureSM(SafeReader& reader, short version);
   void readFeatureOx(SafeReader& reader, int op, short version);
   void readFeatureLD(SafeReader& reader, short version);

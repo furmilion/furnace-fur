@@ -103,6 +103,7 @@ this is the full list of chips that Furnace supports.
 - [QSound](qsound.md)
 - [RF5C68/RF5C164](ricoh.md)
 - [Roland GP (TC24SC201AF)](gp.md)
+- [Roland LA32 (MB87136A)](la32.md)
 - [SAA1099](saa1099.md)
 - [SegaPCM](segapcm.md)
 - [SID2](sid2.md)

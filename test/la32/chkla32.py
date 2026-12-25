@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+# Headless render checks for the Furnace LA32 platform (synth partials, v1).
+#
+# Builds minimal .fur modules with one Roland LA32 system (32 channels,
+# defID 0xeb) and a DIV_INS_LA32 instrument (feature "LA" v1), renders them
+# with build/furnace and measures the output WAV:
+#   * pitch law (note -> Hz, square and saw with the -1 octave compensation)
+#   * ramp B attack timing (rate step doubles every +8)
+#   * plain OFF hard-cuts the partial (no release envelope)
+#   * === runs the release chain (and only === does)
+#   * a looping ramp B chain oscillates forever
+#   * pattern volume scales the ramp-B targets
+#
+#   python3 test/la32/chkla32.py            (needs build/furnace)
+import struct, math, wave, subprocess, sys, os
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
+FURNACE = os.environ.get('FURNACE', os.path.join(ROOT, 'build', 'furnace'))
+SR = 44100
+ROW = 0.12           # 6 rows per tick at 50 Hz -> one row = 0.12 s (as in test/gp)
+NOTE_OFF = 180       # disk note byte: OFF  -> DIV_CMD_NOTE_OFF
+NOTE_REL = 181       # disk note byte: ===  -> DIV_CMD_NOTE_OFF_ENV
+PATLEN = 64
+
+def cstr(s):
+    return s.encode('utf-8') + b'\x00'
+
+def chunk(cid, body):
+    return cid + struct.pack('<I', len(body)) + body
+
+def chain_bytes(points, loopStart=255, loopEnd=255):
+    if not points:
+        return bytes([255, 255, 0])
+    b = bytes([loopStart & 255, loopEnd & 255, len(points) & 0xff])
+    for l, r in points:
+        b += bytes([l & 255, r & 255])
+    return b
+
+def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
+              sawtooth=False, ring=False, outputPair=0,
+              rampA=((0, 0),), rampALoop=(255, 255),
+              rampB=((255, 0x7f),), rampBLoop=(255, 255),
+              relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
+              vol=0x80):
+    hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
+    inf2 = b''
+    for s in ('chla32', 'test', 'Roland LA32', '', '', '', '', ''):
+        inf2 += cstr(s)
+    inf2 += struct.pack('<f', 440.0) + b'\x01' + struct.pack('<f', 1.0)
+    inf2 += struct.pack('<HH', 32, 1) + struct.pack('<HH', 0xeb, 32) + struct.pack('<fff', 1.0, 0.5, 0.0)
+    inf2 += struct.pack('<I', 0) + b'\x01'
+    inf2 += b'\x01' + struct.pack('<I', 1) + struct.pack('<I', 0)
+    inf2 += b'\x02' + struct.pack('<I', 1) + struct.pack('<I', 0)
+    inf2 += b'\x04' + struct.pack('<I', 1) + struct.pack('<I', 0)
+    inf2 += b'\x06' + struct.pack('<I', 1) + b'\x00' * 4
+    inf2 += b'\x07' + struct.pack('<I', 1) + b'\x00' * 4 + b'\x00'
+    sng2 = struct.pack('<f', 50.0) + struct.pack('<BB', 1, 0) + struct.pack('<HH', PATLEN, 1)
+    sng2 += struct.pack('<BB', 4, 16) + struct.pack('<HH', 150, 150) + struct.pack('<B', 1)
+    for i in range(16):
+        sng2 += struct.pack('<H', 6)
+    sng2 += cstr('') + cstr('') + b'\x00' * 32
+    sng2 += bytes([2]) * 32 + bytes([3]) * 32 + bytes([0]) * 32
+    for i in range(32):
+        sng2 += cstr('')
+    for i in range(32):
+        sng2 += cstr('')
+    for i in range(32):
+        sng2 += struct.pack('<I', 0)
+    flag = cstr('clockSel=0\n')
+
+    def feat(tag, payload):
+        return tag + struct.pack('<H', len(payload)) + payload
+
+    flags = (1 if sawtooth else 0) | (2 if ring else 0) | ((outputPair & 3) << 2)
+    lafeat = (bytes([1, cutoff & 255, pulseWidth & 255, resonance & 255, resDecay & 255,
+                     flags & 255, 1 if relEnable else 0]) +
+              chain_bytes(rampA, rampALoop[0], rampALoop[1]) +
+              chain_bytes(rampB, rampBLoop[0], rampBLoop[1]) +
+              chain_bytes(rel, relLoop[0], relLoop[1]))
+    ins2 = struct.pack('<HBB', 260, 69, 0) + feat(b'NA', cstr('tone')) + feat(b'LA', lafeat) + b'EN'
+    # one dummy 16-sample silent sample (synth partials do not use samples)
+    smp2 = cstr('dummy') + struct.pack('<III', 16, SR, SR) + bytes([16, 0, 0, 0])
+    smp2 += struct.pack('<ii', -1, -1)
+    for i in range(4):
+        smp2 += struct.pack('<I', 0xffffffff)
+    smp2 += b'\x00' * 32
+
+    def build_pat(rows, chan):
+        pat = b''
+        n = 0
+        for spec in rows:
+            note = spec.get('note', None)
+            v = spec.get('vol', None)
+            mask = 0
+            if note is not None: mask |= 1
+            if n == 0: mask |= 2 | 4
+            if v is not None and n > 0: mask |= 4
+            if mask == 0:
+                pat += bytes([0]); n += 1; continue
+            pat += bytes([mask])
+            if mask & 1:
+                pat += bytes([int(note) & 255])
+            if mask & 2: pat += bytes([0])
+            if mask & 4: pat += bytes([(vol if n == 0 else v) & 255])
+            n += 1
+        return struct.pack('<BBH', 0, chan, 0) + cstr('') + pat + b'\xff'
+
+    patn = build_pat(rows, 0)
+    out = bytearray(hdr)
+    inf2_pos = len(out); out += chunk(b'INF2', inf2)
+    sng2_pos = len(out); out += chunk(b'SNG2', sng2)
+    flag_pos = len(out); out += chunk(b'FLAG', flag)
+    ins2_pos = len(out); out += chunk(b'INS2', ins2)
+    smp2_pos = len(out); out += chunk(b'SMP2', smp2)
+    patn_pos = len(out); out += chunk(b'PATN', patn)
+    body = bytes(out[inf2_pos + 8:inf2_pos + 8 + len(inf2)])
+
+    def find_ptr(marks):
+        i = body.find(marks); assert i >= 0; return i + 1 + 4
+
+    def patch(off, pos): struct.pack_into('<I', out, inf2_pos + 8 + off, pos)
+    patch(find_ptr(b'\x01\x01\x00\x00\x00'), sng2_pos)
+    patch(find_ptr(b'\x02\x01\x00\x00\x00'), flag_pos)
+    patch(find_ptr(b'\x04\x01\x00\x00\x00'), ins2_pos)
+    patch(find_ptr(b'\x06' + struct.pack('<I', 1)), smp2_pos)
+    patch(find_ptr(b'\x07' + struct.pack('<I', 1)), patn_pos)
+    open(path, 'wb').write(out)
+
+def render(fur, wav):
+    if os.path.exists(wav): os.remove(wav)
+    r = subprocess.run([FURNACE, '-console', '-nostatus', '-nocontrols', '-audio', 'pipe',
+                        '-output', wav, '-outformat', 's16', '-loops', '1', fur],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert os.path.exists(wav), 'no render: ' + r.stderr.decode('utf-8', 'replace')[-2000:]
+
+def read_wav(path):
+    w = wave.open(path, 'rb'); n = w.getnframes()
+    s = np.frombuffer(w.readframes(n), dtype='<i2').astype(np.float64)
+    w.close()
+    return s[0::2], s[1::2]
+
+def rms(x, t0, t1):
+    a = int(t0 * SR); b = int(t1 * SR)
+    if b <= a: return 0.0
+    seg = x[a:b]
+    if len(seg) == 0: return 0.0
+    return float(np.sqrt(np.mean(seg * seg)))
+
+def peak_freq(x, t0, t1):
+    a = int(t0 * SR); b = int(t1 * SR)
+    seg = x[a:b] * np.hanning(b - a)
+    spec = np.abs(np.fft.rfft(seg))
+    k = int(np.argmax(spec[1:])) + 1
+    return k * SR / len(seg)
+
+def render_case(tag, rows, **kw):
+    fur = os.path.join('/tmp', 'la32_%s.fur' % tag)
+    wav = os.path.join('/tmp', 'la32_%s.wav' % tag)
+    build_fur(fur, rows, **kw)
+    render(fur, wav)
+    return read_wav(wav)
+
+def note_rows(note=108, off_at=None, off_byte=NOTE_OFF, total=PATLEN):
+    rows = [{'note': note}]
+    for i in range(1, total):
+        if i == off_at:
+            rows.append({'note': off_byte})
+        else:
+            rows.append({})
+    return rows
+
+fr_notes = {96: 130.81, 108: 261.63, 120: 523.25}
+fails = []
+
+def check(name, ok, detail=''):
+    print(('PASS' if ok else 'FAIL'), name, detail)
+    if not ok:
+        fails.append(name)
+
+# --- pitch law ---------------------------------------------------------------
+for note, expect in fr_notes.items():
+    L, R = render_case('pitch%d' % note, note_rows(note))
+    f = peak_freq(L, 0.5, 1.2)
+    check('pitch square note %d' % note, abs(f / expect - 1) < 0.02,
+          'measured %.2f Hz expected %.2f' % (f, expect))
+    # square at 50% duty: strong fundamental
+L, R = render_case('pitchsaw', note_rows(108), sawtooth=True)
+f = peak_freq(L, 0.5, 1.2)
+check('pitch saw note 108 (octave compensation)', abs(f / 261.63 - 1) < 0.02,
+      'measured %.2f Hz expected 261.63' % f)
+
+# low note: note 48 = C-1 = 8.18 Hz in Furnace numbering (108 = C-4)
+L, R = render_case('pitchlow', note_rows(48))
+f = peak_freq(L, 0.5, 2.5)
+check('pitch square note 48', abs(f / 8.18 - 1) < 0.05, 'measured %.2f Hz expected 8.18' % f)
+
+# --- ramp B attack timing ----------------------------------------------------
+L, R = render_case('attfast', note_rows(108), rampB=((255, 0x7f),))
+full = rms(L, 1.0, 1.5)
+check('attack 0x7f settles', full > 1000.0, 'rms %.1f' % full)
+L, R = render_case('attslow', note_rows(108), rampB=((255, 0x40),))
+early = rms(L, 0.05, 0.15)
+mid = rms(L, 0.5, 0.7)
+late = rms(L, 2.0, 2.5)
+check('attack 0x40 rising', late > 3.0 * early and late > 0.8 * full,
+      'early %.1f mid %.1f late %.1f full %.1f' % (early, mid, late, full))
+
+# --- OFF hard cut ------------------------------------------------------------
+off_row = 12
+off_t = off_row * ROW
+L, R = render_case('offcut', note_rows(108, off_at=off_row, off_byte=NOTE_OFF))
+before = rms(L, off_t - 0.3, off_t - 0.05)
+after = rms(L, off_t + 0.1, off_t + 0.6)
+check('OFF cuts dead', after < 0.01 * before,
+      'before %.1f after %.1f' % (before, after))
+
+# --- === release chain -------------------------------------------------------
+rel_row = 8
+rel_t = rel_row * ROW
+L, R = render_case('rel', note_rows(108, off_at=rel_row, off_byte=NOTE_REL),
+                   relEnable=True, rel=((0, 0x30),))
+before = rms(L, rel_t - 0.3, rel_t - 0.05)
+just = rms(L, rel_t + 0.05, rel_t + 0.3)
+later = rms(L, rel_t + 2.0, rel_t + 2.5)
+endse = rms(L, rel_t + 5.0, rel_t + 5.5)
+check('=== release runs (not cut)', just > 0.4 * before,
+      'before %.1f just %.1f' % (before, just))
+check('=== release decays', later < 0.6 * just and endse < 0.05 * before,
+      'later %.1f end %.1f' % (later, endse))
+
+# === without release enabled must cut (like OFF)
+L, R = render_case('reloff', note_rows(108, off_at=rel_row, off_byte=NOTE_REL),
+                   relEnable=False)
+before = rms(L, rel_t - 0.3, rel_t - 0.05)
+after = rms(L, rel_t + 0.1, rel_t + 0.6)
+check('=== with release disabled cuts', after < 0.01 * before,
+      'before %.1f after %.1f' % (before, after))
+
+# --- looping ramp B ----------------------------------------------------------
+L, R = render_case('loop', note_rows(108), rampB=((255, 0x7f), (0, 0x40), (255, 0x40)),
+                   rampBLoop=(1, 2))
+wins = [rms(L, 2.0 + 0.25 * i, 2.2 + 0.25 * i) for i in range(16)]
+check('looped envelope keeps oscillating', max(wins) > 2.0 * (min(wins) + 1.0),
+      'min %.1f max %.1f' % (min(wins), max(wins)))
+
+# --- volume scaling ----------------------------------------------------------
+L1, _ = render_case('volfull', note_rows(108), vol=0xff)
+L2, _ = render_case('volhalf', note_rows(108), vol=0x7f)
+r1 = rms(L1, 1.0, 1.5); r2 = rms(L2, 1.0, 1.5)
+check('volume scales output', abs(r2 / r1 - 127.0 / 255.0) < 0.08,
+      'full %.1f half %.1f ratio %.3f' % (r1, r2, r2 / r1))
+
+# --- cutoff 0 is silent (documented chip behaviour) --------------------------
+L, R = render_case('cut0', note_rows(108), cutoff=0)
+check('cutoff 0 silent', rms(L, 0.5, 1.0) < 1.0, 'rms %.2f' % rms(L, 0.5, 1.0))
+
+print()
+if fails:
+    print('FAILED:', ', '.join(fails))
+    sys.exit(1)
+print('ALL PASS')

@@ -57,3 +57,27 @@ so the ROM space is 512 KiB); a wave window is `2^sizeLog2` pages, aligned
 to its size, loop or one-shot. Playback advances `increment/256`
 samples/frame, so a sample recorded at 32 kHz plays at natural speed for
 pitch word `5000h`-ish scaling: `increment = 256 * noteFreq/baseFreq`.
+
+## Furnace platform integration (v1, synth partials)
+
+`python3 test/la32/chkla32.py` renders minimal LA32 modules headless and
+measures the WAV. All checks pass (2026-12-21):
+
+- pitch law: notes 48/96/108/120 measure 8.00/131.43/261.43/522.86 Hz
+  against 8.18/130.81/261.63/523.25 expected (<0.5%); the sawtooth -1
+  octave compensation is correct (261.43 Hz for note 108).
+- ramp B attack: rate 7F settles in ~35 ms; rate 40 reaches the same
+  settled RMS (2212) after ~1 s, with early RMS 0.5 - the doubling law.
+- OFF hard-cuts (RMS 2211.8 -> 0.0 within 0.1 s); `===` with the release
+  chain enabled keeps sounding (1429.2 just after, 5.6 at +2 s, 0.0 at
+  +5 s); `===` with release disabled cuts like OFF.
+- a looping ramp B chain keeps oscillating (window RMS 0..1379 forever).
+- pattern volume: vol FF vs 7F gives RMS ratio 0.500 - the volume is
+  baked into the (log-domain) ramp target as -16 levels per halving.
+- cutoff 0 is silent, as on the chip.
+
+Two integration traps found by measurement, both fixed:
+the platform must answer `DIV_CMD_GET_VOLMAX` with 255, otherwise
+playback clamps the channel volume to 0 at the first note; and the
+ramp level is a 14-bit **log** level (amplitude doubles every 16 level
+units), so tracker volume enters as a level offset, not a multiplier.

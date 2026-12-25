@@ -657,6 +657,26 @@ bool DivInstrumentGP::operator==(const DivInstrumentGP& other) {
   return true;
 }
 
+bool DivInstrumentLA32::operator==(const DivInstrumentLA32& other) {
+  if (!( _C(sawtooth) && _C(cutoff) && _C(pulseWidth) && _C(resonance) && _C(resonanceDecay) && _C(outputPair) && _C(ring) && _C(relEnable) )) return false;
+  if (rampA.point.size()!=other.rampA.point.size()) return false;
+  if (rampB.point.size()!=other.rampB.point.size()) return false;
+  if (rel.point.size()!=other.rel.point.size()) return false;
+  if (rampA.loopStart!=other.rampA.loopStart || rampA.loopEnd!=other.rampA.loopEnd) return false;
+  if (rampB.loopStart!=other.rampB.loopStart || rampB.loopEnd!=other.rampB.loopEnd) return false;
+  if (rel.loopStart!=other.rel.loopStart || rel.loopEnd!=other.rel.loopEnd) return false;
+  for (size_t i=0; i<rampA.point.size(); i++) {
+    if (rampA.point[i].level!=other.rampA.point[i].level || rampA.point[i].rate!=other.rampA.point[i].rate) return false;
+  }
+  for (size_t i=0; i<rampB.point.size(); i++) {
+    if (rampB.point[i].level!=other.rampB.point[i].level || rampB.point[i].rate!=other.rampB.point[i].rate) return false;
+  }
+  for (size_t i=0; i<rel.point.size(); i++) {
+    if (rel.point[i].level!=other.rel.point[i].level || rel.point[i].rate!=other.rel.point[i].rate) return false;
+  }
+  return true;
+}
+
 bool DivInstrumentC64::operator==(const DivInstrumentC64& other) {
   return (
     _C(triOn) &&
@@ -1363,6 +1383,36 @@ void DivInstrument::writeFeatureGP(SafeWriter* w) {
   FEATURE_END;
 }
 
+void DivInstrument::writeFeatureLA(SafeWriter* w) {
+  FEATURE_BEGIN("LA");
+
+  auto writeChain=[w](DivInstrumentLA32Envelope& env) {
+    int count=(int)env.point.size();
+    if (count>255) count=255;
+    if (count<1) count=1;
+    w->writeC(env.loopStart);
+    w->writeC(env.loopEnd);
+    w->writeC((unsigned char)count);
+    for (int i=0; i<count; i++) {
+      w->writeC(env.point[i].level);
+      w->writeC(env.point[i].rate);
+    }
+  };
+
+  w->writeC(1); // version
+  w->writeC(la32.cutoff);
+  w->writeC(la32.pulseWidth);
+  w->writeC(la32.resonance);
+  w->writeC(la32.resonanceDecay);
+  w->writeC((la32.sawtooth?1:0)|(la32.ring?2:0)|((la32.outputPair&3)<<2));
+  w->writeC(la32.relEnable?1:0);
+  writeChain(la32.rampA);
+  writeChain(la32.rampB);
+  writeChain(la32.rel);
+
+  FEATURE_END;
+}
+
 void DivInstrument::writeFeatureSM(SafeWriter* w) {
   FEATURE_BEGIN("SM");
 
@@ -1837,6 +1887,7 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
   bool feature64=false;
   bool featureGB=false;
   bool featureGP=false;
+  bool featureLA=false;
   bool featureSM=false;
   bool featureOx[4];
   bool featureLD=false;
@@ -1888,6 +1939,9 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
         featureGP=true;
         featureSM=true;
         if (!amiga.useWave) featureSL=true;
+        break;
+      case DIV_INS_LA32:
+        featureLA=true;
         break;
       case DIV_INS_PCE:
         checkForWL=true;
@@ -2142,6 +2196,9 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
     if (gp!=defaultIns.gp) {
       featureGP=true;
     }
+    if (la32!=defaultIns.la32) {
+      featureLA=true;
+    }
     if (amiga!=defaultIns.amiga) {
       featureSM=true;
       featureNE=true;
@@ -2287,6 +2344,9 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
   }
   if (featureGP) {
     writeFeatureGP(w);
+  }
+  if (featureLA) {
+    writeFeatureLA(w);
   }
   if (featureSM) {
     writeFeatureSM(w);
@@ -2820,6 +2880,44 @@ void DivInstrument::readFeatureGP(SafeReader& reader, short version) {
     if (gp.vol.point.empty()) gp.vol.point.push_back(DivInstrumentGPPoint(127,0xba));
     if (gp.rel.point.empty()) gp.rel.point.push_back(DivInstrumentGPPoint(0,0x40));
     if (gp.cut.point.empty()) gp.cut.point.push_back(DivInstrumentGPPoint(1,0xba));
+  }
+
+  READ_FEAT_END;
+}
+
+void DivInstrument::readFeatureLA(SafeReader& reader, short version) {
+  READ_FEAT_BEGIN;
+
+  int featVersion=reader.readC();
+  if (featVersion>=1) {
+    la32.cutoff=reader.readC();
+    la32.pulseWidth=reader.readC();
+    la32.resonance=reader.readC()&31;
+    la32.resonanceDecay=reader.readC()&7;
+    unsigned char flags=reader.readC();
+    la32.sawtooth=(flags&1)!=0;
+    la32.ring=(flags&2)!=0;
+    la32.outputPair=(flags>>2)&3;
+    la32.relEnable=(reader.readC()&1)!=0;
+
+    auto readChain=[&reader,this](DivInstrumentLA32Envelope& env) {
+      env.loopStart=reader.readC();
+      env.loopEnd=reader.readC();
+      int count=reader.readC()&0xff;
+      env.point.clear();
+      for (int i=0; i<count; i++) {
+        unsigned char l=reader.readC();
+        unsigned char r=reader.readC();
+        env.point.push_back(DivInstrumentLA32Point(l,r&0x7f));
+      }
+    };
+    if (reader.tell()<endOfFeat) readChain(la32.rampA);
+    if (reader.tell()<endOfFeat) readChain(la32.rampB);
+    if (reader.tell()<endOfFeat) readChain(la32.rel);
+    // never allow empty chains
+    if (la32.rampA.point.empty()) la32.rampA.point.push_back(DivInstrumentLA32Point(0,0));
+    if (la32.rampB.point.empty()) la32.rampB.point.push_back(DivInstrumentLA32Point(255,0x7f));
+    if (la32.rel.point.empty()) la32.rel.point.push_back(DivInstrumentLA32Point(0,0x40));
   }
 
   READ_FEAT_END;
@@ -3614,6 +3712,8 @@ DivDataErrors DivInstrument::readInsDataNew(SafeReader& reader, short version, b
     } else if (memcmp(featCode,"GP",2)==0) { // Roland GP
       gpFeatSeen=true;
       readFeatureGP(reader,version);
+    } else if (memcmp(featCode,"LA",2)==0) { // Roland LA32
+      readFeatureLA(reader,version);
     } else if (memcmp(featCode,"SM",2)==0) { // sample
       readFeatureSM(reader,version);
     } else if (memcmp(featCode,"O1",2)==0) { // op1 macros

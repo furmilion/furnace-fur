@@ -2876,6 +2876,13 @@ void DivEngine::registerSystems() {
     gpEffectHandlerMap
   );
 
+  sysDefs[DIV_SYSTEM_LA32]=new DivSysDef(
+    _("Roland LA32"), NULL, 0xeb, 0, 32, 1, 32,
+    false, true, 0, false, 0, 0, 0,
+    _("the Roland LA32 (Fujitsu MB87136A) partial synthesizer of the MT-32 family.\n32 synth partials (square/sawtooth) with two envelope ramps each."),
+    DivChanDefFunc(stockChanDef<DIV_CH_PULSE,DIV_INS_LA32>)
+  );
+
   sysDefs[DIV_SYSTEM_DUMMY]=new DivSysDef(
     _("Dummy System"), NULL, 0xfd, 0, 8, 1, 128,
     false, true, 0, false, 0, 0, 0,

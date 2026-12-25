@@ -66,6 +66,7 @@ the following instrument types are available:
 - [QSound](qsound.md) - for use with QSound sample chip.
 - [RF5C68](rf5c68.md) - for use with RF5C68 sample chip.
 - [Roland GP](gp.md) - for use with Roland GP, the Toshiba TC24SC201AF tone generator of the Roland SC-55 family.
+- [Roland LA32](la32.md) - for use with Roland LA32, the Fujitsu MB87136A partial synthesizer of the MT-32 family.
 - [SAA1099](saa.md) - for use with Philips SAA1099 PSG sound source.
 - [SegaPCM](segapcm.md) - for use with SegaPCM sample chip.
 - [Seta/Allumer X1-010](x1_010.md) - for use with Wavetable portion in Seta/Allumer X1-010.
