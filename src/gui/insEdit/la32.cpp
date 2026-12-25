@@ -262,7 +262,7 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     ImGui::EndDisabled();
 
     P(ImGui::Checkbox(_("Ring modulation"),&la.ring))
-    ImGui::SetItemTooltip("%s",_("on = ring modulation: the partial modulates the previous partial's oscillator\n(the carrier is the previous slot)"));
+    ImGui::SetItemTooltip("%s",_("on = ring modulation: this partial must be the second of a slot pair\n(channels 2, 4, 6, ...); its output becomes the product with the\nprevious partial's output. enable it on the previous partial too\nif its dry output should be muted, leaving only the product"));
 
     if (ImGui::BeginTabBar("LAEnvTabs")) {
       if (ImGui::BeginTabItem(_("Amplitude (ramp B)"))) {

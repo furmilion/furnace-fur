@@ -1,3 +1,4 @@
 probe_la32
 probe_switch
+probe_ring
 probe_tvfilter

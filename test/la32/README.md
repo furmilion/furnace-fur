@@ -118,6 +118,25 @@ an instrument change on a sounding channel reprograms the synth registers
 and pitch in `tick()` (`insChanged`), so square <-> saw already switches
 live; PCM partials (wave = Sample) are not implemented yet.
 
+Ring modulation (measured 2026-12-21, `probe_ring.cpp`): slots form
+adjacent pairs (2n, 2n+1); every slot's raw sum is held as the next
+slot's modulator. The odd slot's ring bit replaces its output with the
+product modulator x own sum (one split 14x8 multiply, ~= mod*sum/8192).
+Measured via the slot tap and dry-only reference renders:
+- ring on/on: even tap exactly 0, odd tap fits k*dry_even*dry_odd with
+  k = 1.223e-4 and relative residual 0.008 (multiplier truncation).
+- even ring off: modulator heard dry, product bit-identical.
+- odd ring off: carrier dry, bit-identical; even stays muted.
+- PCM sine 250 Hz modulator x square 500 Hz carrier: spectrum peaks
+  only at 750/250 Hz (40.2/40.1), the dry carrier's 500 Hz suppressed
+  to 0.2 (~200x down).
+- an interpolated PCM carrier is never ring modulated: it passes dry
+  bit-identical (sidebands at 500/1000 Hz >40 dB below the 750 Hz peak),
+  though interpolated PCM works fine as the modulator of the next slot.
+In Furnace terms (channel = slot): enable Ring modulation on channel
+2/4/6... (the carrier, second of the pair) for the product, and on the
+preceding channel too if the modulator's dry output should be muted.
+
 Two integration traps found by measurement, both fixed:
 the platform must answer `DIV_CMD_GET_VOLMAX` with 255, otherwise
 playback clamps the channel volume to 0 at the first note; and the
