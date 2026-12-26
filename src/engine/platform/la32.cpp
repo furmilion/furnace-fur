@@ -803,7 +803,7 @@ bool DivPlatformLA32::isSampleLoaded(int index, int sample) {
 }
 
 const DivMemoryComposition* DivPlatformLA32::getMemCompo(int index) {
-  return NULL;
+  return index == 0 ? &memCompo : NULL;
 }
 
 // Build the 512 KiB PCM wave ROM from the song's samples, encoded in the
@@ -830,6 +830,9 @@ const DivMemoryComposition* DivPlatformLA32::getMemCompo(int index) {
 void DivPlatformLA32::renderSamples(int chipID) {
   if (parent == NULL) return;
   pcmRom.assign(0x80000, 0);
+  memCompo=DivMemoryComposition();
+  memCompo.name="Wave ROM";
+  memCompo.capacity=0x80000;
   int n = parent->song.sampleLen;
   samplePage.assign(n, -1);
   sampleWindowLog2.assign(n, 0);
@@ -943,9 +946,16 @@ void DivPlatformLA32::renderSamples(int chipID) {
     sampleWindowLog2[i] = winLog2;
     sampleLoop[i] = loop ? 1 : 0;
     sampleLoaded[i] = 1;
+    memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE,s->name,i,
+                                              (size_t)pageCursor * 4096,
+                                              (size_t)(pageCursor + winPages) * 4096));
     pageCursor += winPages;
   }
   romUsed = (size_t)pageCursor * 4096;
+  memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED,"Silent page",-1,
+                                            (size_t)usablePages * 4096, (size_t)0x80000));
+  memCompo.used=romUsed;
+  memCompo.memory=pcmRom.data();
   la32.setPcmRom(pcmRom);
   la32.write(0x1c1, 0x40);
 }
@@ -1005,6 +1015,9 @@ void DivPlatformLA32::quit() {
 DivPlatformLA32::DivPlatformLA32():
   romUsed(0) {
   pcmRom.assign(0x80000, 0);
+  memCompo.name="Wave ROM";
+  memCompo.capacity=0x80000;
+  memCompo.memory=pcmRom.data();
 }
 
 DivPlatformLA32::~DivPlatformLA32() {

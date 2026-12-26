@@ -114,6 +114,7 @@ class DivPlatformLA32: public DivDispatch {
     // PCM wave ROM (512 KiB) built from the song's samples, encoded in
     // the chip's 14-bit log format; per-sample placement into pages.
     std::vector<uint8_t> pcmRom;
+  DivMemoryComposition memCompo;
     std::vector<int> samplePage;
     std::vector<int> sampleWindowLog2;
     std::vector<char> sampleLoop;

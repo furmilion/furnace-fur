@@ -205,8 +205,8 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     // --- synth parameters -------------------------------------------------
     // with "use sample" on, the wave comes from the Type macro instead
     // (0 square, 1 sawtooth, 2 sample; no Type macro = sample), so this
-    // slider is disabled
-    ImGui::BeginDisabled(ins->amiga.useSample);
+    // slider is hidden entirely
+    if (!ins->amiga.useSample) {
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Wave"));
     ImGui::SameLine();
@@ -216,11 +216,11 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
       la.wave=(unsigned char)wave;
       PARAMETER;
     }
-    ImGui::SetItemTooltip("%s",_("0 = square wave, 1 = sawtooth wave\nthe sawtooth partial rings an octave above the square fundamental;\nthe engine compensates by programming it one octave lower\n\nwith Use sample on (Sample tab) this is disabled: the Type macro\n(0 square, 1 sawtooth, 2 sample) selects the wave live instead,\nand without a Type macro the sample plays"));
+    ImGui::SetItemTooltip("%s",_("0 = square wave, 1 = sawtooth wave\nthe sawtooth partial rings an octave above the square fundamental;\nthe engine compensates by programming it one octave lower\n\nwith Use sample on (Sample tab) this slider is hidden: the Type macro\n(0 square, 1 sawtooth, 2 sample) selects the wave live instead,\nand without a Type macro the sample plays"));
     ImGui::SameLine();
     static const char* const waveCap[2]={"Square","Sawtooth"};
     ImGui::TextDisabled("%s",_(waveCap[wave]));
-    ImGui::EndDisabled();
+    }
 
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Cutoff"));
@@ -307,5 +307,7 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     ImGui::EndTabItem();
   }
 
-  insEditGenericSample(ins,255,255);
+  // Sample tab only: insEditGenericSample would also draw its own
+  // (generic) Macros tab, duplicating the LA32 one above
+  insTabSample(ins);
 }
