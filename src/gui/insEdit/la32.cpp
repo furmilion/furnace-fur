@@ -239,7 +239,6 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     P(CWSliderScalar("##LAPulseWidth",ImGuiDataType_U8,&la.pulseWidth,&_ZERO,&laMax255)) rightClickable
     ImGui::SetItemTooltip("%s",_("square pulse width (0-255): 0 = 50% duty, 64 = 25%, 128 = 12.5%, 192 = 6.25%"));
-    ImGui::BeginDisabled(la.wave!=0);
 
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Resonance"));
@@ -252,11 +251,8 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     P(CWSliderScalar("##LAResDecay",ImGuiDataType_U8,&la.resonanceDecay,&_ZERO,&laMax7)) rightClickable
-
-    ImGui::EndDisabled();
     }
 
-    ImGui::BeginDisabled(la.wave!=0);
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Output pair"));
     ImGui::SameLine();
@@ -267,8 +263,6 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
       PARAMETER;
     }
     ImGui::SetItemTooltip("%s",_("which of the chip's four stereo output pairs this partial feeds;\nthe pairs are summed to the stereo mix"));
-
-    ImGui::EndDisabled();
 
     P(ImGui::Checkbox(_("Ring modulation"),&la.ring))
     ImGui::SetItemTooltip("%s",_("on = ring modulation: this partial must be the second of a slot pair\n(channels 2, 4, 6, ...); its output becomes the product with the\nprevious partial's output. enable it on the previous partial too\nif its dry output should be muted, leaving only the product"));
