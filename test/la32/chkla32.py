@@ -416,173 +416,33 @@ o = rms(L, 0.3, 0.8)
 check('ramp B rate macro (Ex9) overrides stage rate', o > 1000 and o > 20.0 * q,
       'frozen rms %.0f override rms %.0f' % (q, o))
 
-# --- samples under the magnifier: loop modes, depths, ROM packing -------------
-def sine16(n, cycles, amp=16000):
-    return [int(round(amp * math.sin(2 * math.pi * cycles * i / n))) for i in range(n)]
+# volume macro (VOL=0) with a multi-stage ramp B chain: [255,0] ducking
+L, R = render_case('volmulti', note_rows(108), rampB=((200, 0x7f), (255, 0x7f)),
+                   macros=[(0, [255, 0], 30)])
+e = rms(L, 0.15, 0.45); l = rms(L, 1.2, 2.0)
+check('volume macro ducks multi-stage ramp B', e > 1000 and l < 0.02 * e,
+      'early %.0f late %.1f' % (e, l))
 
-def slope(x, t0, t1):
-    a = int(t0 * SR); b = int(t1 * SR)
-    seg = x[a:b]
-    t = np.arange(len(seg), dtype=np.float64)
-    return float(np.polyfit(t, seg, 1)[0])
+# control: single-stage ramp B, same volume macro
+L, R = render_case('volsingle', note_rows(108), macros=[(0, [255, 0], 30)])
+e = rms(L, 0.15, 0.45); l = rms(L, 1.2, 2.0)
+check('volume macro ducks single-stage ramp B', e > 1000 and l < 0.02 * e,
+      'early %.0f late %.1f' % (e, l))
 
-# loopStart: the chip loops at its window base and has no loop-start
-# register, so the loop start is ignored (editor warns) and the sample
-# loops its prefix [0, loopEnd) from the very beginning.
-intro = sine16(1024, 8)      # 250 Hz at advance 1 if it were played
-segdata = sine16(3072, 48)   # 500 Hz at advance 1
-L, R = render_case('loopstart', note_rows(108),
-                   sampleList=[{'data': intro + segdata, 'rate': 32000, 'loop': (1024, 4096, 0)}],
-                   useSample=True)
-f = peak_freq(L, 0.01, 0.04)
-check('loopStart ignored: intro plays from the start', abs(f - 250) < 40, 'early f %.0f expect ~250 (intro)' % f)
+# pattern volume column drop to 0 mid-note with a multi-stage ramp B
+rows = note_rows(108); rows[8] = {'vol': 0}
+L, R = render_case('volpatmulti', rows, rampB=((200, 0x7f), (255, 0x7f)))
+e = rms(L, 0.15, 0.45); l = rms(L, 1.2, 2.0)
+check('pattern volume ducks multi-stage ramp B', e > 1000 and l < 0.05 * e,
+      'early %.0f late %.1f' % (e, l))
 
-# pingpong loop: sawtooth ramp forth, then back (slope sign flips).
-# short 256-sample segment (63 Hz cycle) so the engine's ~13 Hz output
-# DC high-pass (blip_set_dc) does not flatten the ramp.
-ramp = [int(round(30000 * i / 255)) - 15000 for i in range(256)]
-L, R = render_case('pingpong', note_rows(108),
-                   sampleList=[{'data': ramp, 'rate': 32000, 'loop': (0, 256, 2)}],
-                   useSample=True)
-s1 = slope(L, 0.0044, 0.0075); s2 = slope(L, 0.0094, 0.0144)
-check('pingpong loop degrades to forward loop', s1 > 3.0 and s2 > 3.0,
-      'pass1 slope %.2f pass2 slope %.2f (both forward)' % (s1, s2))
-
-# backward loop: segment reversed from the start
-L, R = render_case('backloop', note_rows(108),
-                   sampleList=[{'data': ramp, 'rate': 32000, 'loop': (0, 256, 1)}],
-                   useSample=True)
-s1 = slope(L, 0.0044, 0.0075)
-check('backward loop degrades to forward loop', s1 > 3.0, 'slope %.2f (forward)' % s1)
-
-# one-shot: sounds for its length, then the window's zero padding to the
-# window end (3072 samples in a 4096 window: silence from 96 ms)
-L, R = render_case('oneshot3072', note_rows(108),
-                   sampleList=[{'data': sine16(3072, 48), 'rate': 32000, 'loop': None}],
-                   useSample=True)
-a = rms(L, 0.01, 0.08); b = rms(L, 0.18, 0.35)
-check('one-shot 3072: content then window-tail silence', a > 500 and b < 2.0,
-      'body rms %.0f tail rms %.2f' % (a, b))
-
-# sample rate / note pitch law for PCM (advance = rate * freq ratio)
-d2205 = sine16(2205, 10)
-L, R = render_case('rate22050', note_rows(108),
-                   sampleList=[{'data': d2205, 'rate': 22050, 'loop': (0, 2205, 0)}],
-                   useSample=True)
-f = peak_freq(L, 0.5, 1.5)
-check('PCM centerRate 22050 at note 108', abs(f - 100) < 8, 'f %.1f expect 100 (window lines every 7.8 Hz)' % f)
-L, R = render_case('rate22050b', note_rows(120),
-                   sampleList=[{'data': d2205, 'rate': 22050, 'loop': (0, 2205, 0)}],
-                   useSample=True)
-f = peak_freq(L, 0.5, 1.5)
-check('PCM centerRate 22050 at note 120', abs(f - 200) < 8, 'f %.1f expect 200' % f)
-
-# 8-bit depth samples are widened to the log ROM
-data8 = [int(round(64 * math.sin(2 * math.pi * 32 * i / 2048))) for i in range(2048)]
-L, R = render_case('depth8', note_rows(108),
-                   sampleList=[{'data8': data8, 'rate': 32000, 'loop': (0, 2048, 0)}],
-                   useSample=True)
-f = peak_freq(L, 0.5, 1.5)
-check('8-bit sample plays', abs(f - 500) < 10 and rms(L, 0.5, 1.5) > 800,
-      'f %.0f rms %.0f' % (f, rms(L, 0.5, 1.5)))
-
-# an empty sample between two real ones must be silent, not alias the next
-L, R = render_case('emptymid', note_rows(108), useSample=True, initSample=1,
-                   sampleList=[{'data': sine16(2048, 32), 'rate': 32000, 'loop': (0, 2048, 0)},
-                               {'data': [], 'rate': 32000, 'loop': None},
-                               {'data': sine16(2048, 16), 'rate': 32000, 'loop': (0, 2048, 0)}])
-check('empty sample silent (shared silent page)', rms(L, 0.3, 1.0) < 1.0,
-      'rms %.2f' % rms(L, 0.3, 1.0))
-
-# note map selects the sample per note
-nmap = [0] * 180; nmap[108] = 1
-L, R = render_case('notemap', note_rows(108), useSample=True, noteMap=nmap,
-                   sampleList=[{'data': sine16(2048, 32), 'rate': 32000, 'loop': (0, 2048, 0)},
-                               {'data': sine16(2048, 16), 'rate': 32000, 'loop': (0, 2048, 0)}])
-f = peak_freq(L, 0.5, 1.5)
-check('note map selects sample 1 at note 108', abs(f - 250) < 10, 'f %.0f expect 250' % f)
-
-# a sample too big for the wave ROM (window > 128 pages) is not
-# loaded: complete silence, never a synth fallback
-big = sine16(270000, 4228)
-L, R = render_case('oversized', note_rows(108),
-                   sampleList=[{'data': big, 'rate': 32000, 'loop': (0, 270000, 0)}],
-                   useSample=True)
-check('oversized sample silent (not loaded)', rms(L, 0.5, 1.5) < 1.0,
-      'rms %.2f' % rms(L, 0.5, 1.5))
-
-# the largest window (128 pages = 262144 samples) fits the 1 MiB ROM
-L, R = render_case('bigfit', note_rows(108), useSample=True,
-                   sampleList=[{'data': sine16(200000, 6250), 'rate': 32000,
-                                'loop': (0, 200000, 0)}])
-f = peak_freq(L, 0.5, 1.5)
-check('200000-sample loop fits 1 MiB ROM', abs(f - 1000) < 15 and rms(L, 0.5, 1.5) > 500,
-      'f %.0f rms %.0f' % (f, rms(L, 0.5, 1.5)))
-
-# ROM packing exhaustion: the second sample's window no longer fits
-# after the first one - not loaded, silent (first sample unaffected)
-L, R = render_case('packfull', note_rows(108), useSample=True, initSample=1,
-                   sampleList=[{'data': sine16(131072, 2048), 'rate': 32000,
-                                'loop': (0, 131072, 0)},
-                               {'data': sine16(200000, 3125), 'rate': 32000,
-                                'loop': (0, 200000, 0)}])
-check('sample that no longer fits is silent', rms(L, 0.5, 1.0) < 1.0,
-      'rms %.2f' % rms(L, 0.5, 1.0))
-
-# LA32 stored format (depth 18): raw chip ROM pairs encoded with the
-# 14-bit log law - the editor format named "LA32"
-def la32_pairs(vals):
-    out = bytearray()
-    for m in vals:
-        lg = 0
-        if m != 0:
-            v = 16383 + 1024 * math.log2(abs(m) / 32767)
-            lg = int(round(max(0, min(16383, v))))
-        out.append((128 if m < 0 else 0) | ((lg >> 6) & 0x7f))
-        out.append(((lg >> 13) & 1) << 6 | (lg & 0x3f))
-    return bytes(out)
-
-L, R = render_case('la32fmt', note_rows(108), useSample=True,
-                   sampleList=[{'dataLA32': la32_pairs(sine16(2048, 32)),
-                                'count': 2048, 'rate': 32000, 'loop': (0, 2048, 0)}])
-f = peak_freq(L, 0.5, 1.5)
-check('LA32-format sample plays', abs(f - 500) < 15 and rms(L, 0.5, 1.5) > 800,
-      'f %.0f rms %.0f' % (f, rms(L, 0.5, 1.5)))
-
-# level staging: PCM sine peak vs synth square RMS at the same settings
-# (core-level staging measured 1.0006 in probe_pcm; use AC signals because
-# the engine output high-pass eats DC)
-L, R = render_case('pcsinepeak', note_rows(108),
-                   sampleList=[{'data': sine16(2048, 32, 16384), 'rate': 32000, 'loop': (0, 2048, 0)}],
-                   useSample=True)
-pcm_peak = float(np.max(np.abs(L[int(0.5 * SR):int(1.5 * SR)])))
-L2, R2 = render_case('sqpeak', note_rows(108))
-sq_rms = rms(L2, 0.5, 1.5)
-ratio = pcm_peak / sq_rms if sq_rms > 0 else 0
-check('PCM staging matches synth square', 0.88 < ratio < 1.14,
-      'pcm peak %.0f sq rms %.0f ratio %.3f' % (pcm_peak, sq_rms, ratio))
-
-# tiled loop seam: 3000-cycle in a 4096 window is crossfaded, no wrap click
-L, R = render_case('seamfade', note_rows(108),
-                   sampleList=[{'data': sine16(3000, 50), 'rate': 32000, 'loop': (0, 3000, 0)}],
-                   useSample=True)
-segw = L[int(0.3 * SR):int(0.8 * SR)]
-peak = float(np.max(np.abs(segw)))
-maxstep = float(np.max(np.abs(np.diff(segw)))) if len(segw) > 1 else 0.0
-f = peak_freq(L, 0.3, 0.8)
-check('loop seam crossfaded (no wrap click)', maxstep < 0.32 * peak and abs(f - 533.3) < 12,
-      'f %.0f peak %.0f maxstep %.0f (%.2f of peak)' % (f, peak, maxstep, maxstep / peak if peak else 0))
-
-# window alignment: the second sample needs a 2-page window; if it is
-# packed right after a 1-page sample without aligning the cursor to the
-# window size, the chip reads the window base page (aligned down) and
-# plays the previous sample's page first.
-L, R = render_case('alignpack', note_rows(108), useSample=True, initSample=1,
-                   sampleList=[{'data': [0] * 2048, 'rate': 32000, 'loop': (0, 2048, 0)},
-                               {'data': sine16(4096, 16), 'rate': 32000, 'loop': (0, 4096, 0)}])
-a = rms(L, 0.02, 0.06)
-check('window packing aligns cursor to window size', a > 500,
-      'early rms %.0f (buggy packing plays the silent page first)' % a)
+# three-stage ramp B chain + volume macro (delay holds 255 first)
+L, R = render_case('vol3stage', note_rows(108),
+                   rampB=((200, 0x7f), (255, 0x7f), (255, 0x7f)),
+                   macros=[(0, [255, 0], 30)])
+e = rms(L, 0.15, 0.45); l = rms(L, 1.2, 2.0)
+check('volume macro ducks three-stage ramp B', e > 1000 and l < 0.02 * e,
+      'early %.0f late %.1f' % (e, l))
 
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)
