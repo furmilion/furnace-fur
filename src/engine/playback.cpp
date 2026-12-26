@@ -341,7 +341,17 @@ const char* cmdName[]={
   "KLATTSCH_BW_SCALE",
   "KLATTSCH_FORMANT_SHIFT",
 
-  "TEST_REG"
+  "TEST_REG",
+  "GP_REVERB_SEND",
+  "GP_CHORUS_SEND",
+  "GP_CUTOFF",
+  "GP_DAMPING",
+  "GP_CUTOFF_RAMP_SPEED",
+  "GP_CUTOFF_RAMP_TARGET",
+  "GP_VOLUME_RAMP_SPEED",
+  "GP_VOLUME_RAMP_TARGET",
+  "GP_DSP_REG_SEL",
+  "GP_DSP_REG_VAL"
 };
 
 // fail build if you forgot to update the array
@@ -3248,6 +3258,11 @@ void DivEngine::nextBuf(float** in, float** out, int inChans, int outChans, unsi
           }
           // increase total loop count
           totalLoops++;
+          // let the dispatches know the song went around (nextTick() reports
+          // the loop, but DivEngine::reset() is not called on this path)
+          for (int i=0; i<song.systemLen; i++) {
+            disCont[i].dispatch->onSongLoop();
+          }
           // stop playing once we hit a specific number of loops (set during audio export)
           if (remainingLoops>0) {
             remainingLoops--;

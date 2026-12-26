@@ -1,7 +1,7 @@
 name: Build furnace
 
 on:
-  push:
+  push: 
     branches: ["*"]
   pull_request:
     branches: ["*"]

@@ -2849,6 +2849,40 @@ void DivEngine::registerSystems() {
     }
   );
 
+  // Roland GP effect handlers. IDs 11xx/12xx follow the QSound convention
+  // (11xx sets the per-channel send into the chip's effect section) and the
+  // SC-55's adjacent CC91 (reverb send) / CC93 (chorus send).
+  // 13xx-18xx are the per-voice TVF controls (the C64 in this tracker uses
+  // 13xx for resonance and 14xx for the filter mode; here 13xx is the cutoff
+  // level and 14xx carries the damping and the lowpass/highpass tap bit).
+  EffectHandlerMap gpEffectHandlerMap={
+      {0x11, {DIV_CMD_GP_REVERB_SEND, _("11xx: Set reverb send level (00 to FF)")}},
+      {0x12, {DIV_CMD_GP_CHORUS_SEND, _("12xx: Set chorus send level (00 to FF)")}},
+      {0x13, {DIV_CMD_GP_CUTOFF, _("13xx: Set filter cutoff level (00 to FF)")}},
+      {0x14, {DIV_CMD_GP_DAMPING, _("14xx: Set filter damping (0 to 7F, 0 = self-oscillation) and type (bit 7: 0 = lowpass; 1 = highpass)")}},
+      {0x15, {DIV_CMD_GP_CUTOFF_RAMP_SPEED, _("15xx: Set filter ramp speed (00 to FF)")}},
+      {0x16, {DIV_CMD_GP_CUTOFF_RAMP_TARGET, _("16xx: Set filter ramp target (00 to FF; sweeps while a ramp is running, sets directly when idle)")}},
+      {0x17, {DIV_CMD_GP_VOLUME_RAMP_SPEED, _("17xx: Set volume ramp speed (00 to FF)")}},
+      {0x18, {DIV_CMD_GP_VOLUME_RAMP_TARGET, _("18xx: Set volume ramp target (00 to FF; sweeps while a ramp is running, sets directly when idle)")}},
+      {0x19, {DIV_CMD_GP_DSP_REG_SEL, _("19xx: Select DSP effect register byte (00-17 fxa, 18-2F fxb, 30-47 dac, 48-5F lfo, 60-68 chorus line)")}},
+      {0x1A, {DIV_CMD_GP_DSP_REG_VAL, _("1Axx: Write value to the selected DSP effect register byte (even index = low byte, odd = high byte)")}},
+  };
+
+  sysDefs[DIV_SYSTEM_GP]=new DivSysDef(
+    _("Roland GP"), NULL, 0xea, 0, 28, 1, 28,
+    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_FCE_DPCM), 0, 0,
+    _("the Toshiba TC24SC201AF tone generator at the heart of the Roland SC-55 family.\n28 channels of DPCM sample playback with a filter and a reverb/chorus section."),
+    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_GP,DIV_INS_AMIGA>),
+    gpEffectHandlerMap
+  );
+
+  sysDefs[DIV_SYSTEM_LA32]=new DivSysDef(
+    _("Roland LA32"), NULL, 0xeb, 0, 32, 1, 32,
+    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_LA32), 0, 0,
+    _("the Roland LA32 (Fujitsu MB87136A) partial synthesizer of the MT-32 family.\n32 synth partials (square/sawtooth) with two envelope ramps each."),
+    DivChanDefFunc(stockChanDef<DIV_CH_PULSE,DIV_INS_LA32>)
+  );
+
   sysDefs[DIV_SYSTEM_DUMMY]=new DivSysDef(
     _("Dummy System"), NULL, 0xfd, 0, 8, 1, 128,
     false, true, 0, false, 0, 0, 0,

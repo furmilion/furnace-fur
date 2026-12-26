@@ -42,6 +42,9 @@ extern const char* macroDummyMode;
 
 void macroHoverNote(int id, float val, void* u);
 void macroLFOWaves(int id, float val, void* u);
+// Roland GP: hover text for a Cutoff macro step, showing the TVF cutoff
+// frequency that coefficient index selects
+void macroHoverGPCutoffHz(int id, float val, void* u);
 
 enum FMParams {
   FM_ALG=0,

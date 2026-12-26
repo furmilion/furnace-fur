@@ -637,6 +637,46 @@ bool DivInstrumentGB::operator==(const DivInstrumentGB& other) {
   );
 }
 
+bool DivInstrumentGP::operator==(const DivInstrumentGP& other) {
+  if (!( _C(volInit) && _C(volEnvEnable) && _C(relEnable) && _C(cutInit) && _C(cutEnvEnable) && _C(cutDamp) && _C(cutHighpass) && _C(sendA) && _C(sendB) )) return false;
+  if (vol.point.size()!=other.vol.point.size()) return false;
+  if (rel.point.size()!=other.rel.point.size()) return false;
+  if (cut.point.size()!=other.cut.point.size()) return false;
+  if (vol.loopStart!=other.vol.loopStart || vol.loopEnd!=other.vol.loopEnd) return false;
+  if (rel.loopStart!=other.rel.loopStart || rel.loopEnd!=other.rel.loopEnd) return false;
+  if (cut.loopStart!=other.cut.loopStart || cut.loopEnd!=other.cut.loopEnd) return false;
+  for (size_t i=0; i<vol.point.size(); i++) {
+    if (vol.point[i].level!=other.vol.point[i].level || vol.point[i].rate!=other.vol.point[i].rate) return false;
+  }
+  for (size_t i=0; i<rel.point.size(); i++) {
+    if (rel.point[i].level!=other.rel.point[i].level || rel.point[i].rate!=other.rel.point[i].rate) return false;
+  }
+  for (size_t i=0; i<cut.point.size(); i++) {
+    if (cut.point[i].level!=other.cut.point[i].level || cut.point[i].rate!=other.cut.point[i].rate) return false;
+  }
+  return true;
+}
+
+bool DivInstrumentLA32::operator==(const DivInstrumentLA32& other) {
+  if (!( _C(wave) && _C(cutoff) && _C(pulseWidth) && _C(resonance) && _C(resonanceDecay) && _C(outputPair) && _C(ring) && _C(relEnable) )) return false;
+  if (rampA.point.size()!=other.rampA.point.size()) return false;
+  if (rampB.point.size()!=other.rampB.point.size()) return false;
+  if (rel.point.size()!=other.rel.point.size()) return false;
+  if (rampA.loopStart!=other.rampA.loopStart || rampA.loopEnd!=other.rampA.loopEnd) return false;
+  if (rampB.loopStart!=other.rampB.loopStart || rampB.loopEnd!=other.rampB.loopEnd) return false;
+  if (rel.loopStart!=other.rel.loopStart || rel.loopEnd!=other.rel.loopEnd) return false;
+  for (size_t i=0; i<rampA.point.size(); i++) {
+    if (rampA.point[i].level!=other.rampA.point[i].level || rampA.point[i].rate!=other.rampA.point[i].rate) return false;
+  }
+  for (size_t i=0; i<rampB.point.size(); i++) {
+    if (rampB.point[i].level!=other.rampB.point[i].level || rampB.point[i].rate!=other.rampB.point[i].rate) return false;
+  }
+  for (size_t i=0; i<rel.point.size(); i++) {
+    if (rel.point[i].level!=other.rel.point[i].level || rel.point[i].rate!=other.rel.point[i].rate) return false;
+  }
+  return true;
+}
+
 bool DivInstrumentC64::operator==(const DivInstrumentC64& other) {
   return (
     _C(triOn) &&
@@ -1304,6 +1344,75 @@ void DivInstrument::writeFeatureGB(SafeWriter* w) {
   FEATURE_END;
 }
 
+void DivInstrument::writeFeatureGP(SafeWriter* w) {
+  FEATURE_BEGIN("GP");
+
+  auto writeChain=[w](DivInstrumentGPEnvelope& env) {
+    int count=(int)env.point.size();
+    if (count>255) count=255;
+    if (count<1) count=1;
+    w->writeC(env.loopStart);
+    w->writeC(env.loopEnd);
+    w->writeC((unsigned char)count);
+    for (int i=0; i<count; i++) {
+      w->writeC(env.point[i].level);
+      w->writeC(env.point[i].rate);
+    }
+  };
+
+  w->writeC(6); // version
+  w->writeC(gp.volInit);
+  writeChain(gp.vol);
+  w->writeC(gp.relEnable?1:0);
+  writeChain(gp.rel);
+  w->writeC(gp.cutInit);
+  writeChain(gp.cut);
+  w->writeC(gp.cutDamp);
+  w->writeC(gp.cutHighpass?1:0);
+  w->writeC(gp.sendA);
+  w->writeC(gp.sendB);
+  // v5: the two "Use envelope" flags. written last so older readers stop
+  // before them and keep the default (envelope in use).
+  w->writeC(gp.volEnvEnable?1:0);
+  w->writeC(gp.cutEnvEnable?1:0);
+  // v6: the Cutoff macro scale flag. always 1 in practice now (the macro is
+  // always the full-range coefficient index; legacy values are converted on
+  // load and the flag set), but the byte stays so v6 readers can tell.
+  w->writeC(gp.cutMacroWide?1:0);
+
+  FEATURE_END;
+}
+
+void DivInstrument::writeFeatureLA(SafeWriter* w) {
+  FEATURE_BEGIN("LA");
+
+  auto writeChain=[w](DivInstrumentLA32Envelope& env) {
+    int count=(int)env.point.size();
+    if (count>255) count=255;
+    if (count<1) count=1;
+    w->writeC(env.loopStart);
+    w->writeC(env.loopEnd);
+    w->writeC((unsigned char)count);
+    for (int i=0; i<count; i++) {
+      w->writeC(env.point[i].level);
+      w->writeC(env.point[i].rate);
+    }
+  };
+
+  w->writeC(1); // version
+  w->writeC(la32.cutoff);
+  w->writeC(la32.pulseWidth);
+  w->writeC(la32.resonance);
+  w->writeC(la32.resonanceDecay);
+  w->writeC((la32.wave&3)|(la32.ring?4:0)|((la32.outputPair&3)<<3));
+  w->writeC(la32.relEnable?1:0);
+  writeChain(la32.rampA);
+  writeChain(la32.rampB);
+  writeChain(la32.rel);
+
+  FEATURE_END;
+}
+
 void DivInstrument::writeFeatureSM(SafeWriter* w) {
   FEATURE_BEGIN("SM");
 
@@ -1777,6 +1886,8 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
   bool featureMA=false;
   bool feature64=false;
   bool featureGB=false;
+  bool featureGP=false;
+  bool featureLA=false;
   bool featureSM=false;
   bool featureOx[4];
   bool featureLD=false;
@@ -1821,6 +1932,16 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
         feature64=true;
         break;
       case DIV_INS_AMIGA:
+        featureSM=true;
+        if (!amiga.useWave) featureSL=true;
+        break;
+      case DIV_INS_GP:
+        featureGP=true;
+        featureSM=true;
+        if (!amiga.useWave) featureSL=true;
+        break;
+      case DIV_INS_LA32:
+        featureLA=true;
         featureSM=true;
         if (!amiga.useWave) featureSL=true;
         break;
@@ -2074,6 +2195,12 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
     if (gb!=defaultIns.gb) {
       featureGB=true;
     }
+    if (gp!=defaultIns.gp) {
+      featureGP=true;
+    }
+    if (la32!=defaultIns.la32) {
+      featureLA=true;
+    }
     if (amiga!=defaultIns.amiga) {
       featureSM=true;
       featureNE=true;
@@ -2216,6 +2343,12 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
   }
   if (featureGB) {
     writeFeatureGB(w);
+  }
+  if (featureGP) {
+    writeFeatureGP(w);
+  }
+  if (featureLA) {
+    writeFeatureLA(w);
   }
   if (featureSM) {
     writeFeatureSM(w);
@@ -2658,6 +2791,135 @@ void DivInstrument::readFeatureGB(SafeReader& reader, short version) {
   for (int i=0; i<gb.hwSeqLen; i++) {
     gb.hwSeq[i].cmd=reader.readC();
     gb.hwSeq[i].data=reader.readS();
+  }
+
+  READ_FEAT_END;
+}
+
+void DivInstrument::readFeatureGP(SafeReader& reader, short version) {
+  READ_FEAT_BEGIN;
+  // until proven otherwise by the v5 bytes below, both envelopes are in use -
+  // that is what every module written before v5 meant.
+  gp.volEnvEnable=true;
+  gp.cutEnvEnable=true;
+  // until the v6 byte below says otherwise, the Cutoff macro on disk is the
+  // legacy 0..255 level scale - that is what every module written before v6
+  // meant. readInsDataNew() converts those values to the full-range
+  // coefficient index once all chunks are read (and sets this true). The
+  // constructor's default for a NEW instrument is true; loading overrides
+  // it here.
+  gp.cutMacroWide=false;
+
+  if (featLen==8) {
+    // legacy layout: init/target/rate + cut init/target/rate + release
+    unsigned char volInit=reader.readC();
+    unsigned char volTarget=reader.readC();
+    unsigned char volRate=reader.readC();
+    unsigned char cutInit=reader.readC();
+    unsigned char cutTarget=reader.readC();
+    unsigned char cutRate=reader.readC();
+    bool relEnable=(reader.readC()&1);
+    unsigned char relRate=reader.readC();
+    gp.volInit=volInit;
+    gp.vol.point.clear();
+    gp.vol.point.push_back(DivInstrumentGPPoint(volTarget,volRate));
+    gp.cutInit=cutInit;
+    gp.cut.point.clear();
+    gp.cut.point.push_back(DivInstrumentGPPoint(cutTarget,cutRate));
+    gp.relEnable=relEnable;
+    gp.rel.point.clear();
+    gp.rel.point.push_back(DivInstrumentGPPoint(0,relRate));
+  } else {
+    int featVersion=reader.readC();
+    gp.volInit=reader.readC();
+    gp.vol.loopStart=reader.readC();
+    gp.vol.loopEnd=reader.readC();
+    int volCount=reader.readC()&0xff;
+    gp.vol.point.clear();
+    for (int i=0; i<volCount; i++) {
+      unsigned char l=reader.readC();
+      unsigned char r=reader.readC();
+      gp.vol.point.push_back(DivInstrumentGPPoint(l,r));
+    }
+    gp.relEnable=(reader.readC()&1);
+    gp.rel.loopStart=reader.readC();
+    gp.rel.loopEnd=reader.readC();
+    int relCount=reader.readC()&0xff;
+    gp.rel.point.clear();
+    for (int i=0; i<relCount; i++) {
+      unsigned char l=reader.readC();
+      unsigned char r=reader.readC();
+      gp.rel.point.push_back(DivInstrumentGPPoint(l,r));
+    }
+    gp.cutInit=reader.readC();
+    gp.cut.loopStart=reader.readC();
+    gp.cut.loopEnd=reader.readC();
+    int cutCount=reader.readC()&0xff;
+    gp.cut.point.clear();
+    for (int i=0; i<cutCount; i++) {
+      unsigned char l=reader.readC();
+      unsigned char r=reader.readC();
+      gp.cut.point.push_back(DivInstrumentGPPoint(l,r));
+    }
+    if (featVersion>=3 && reader.tell()<endOfFeat) {
+      gp.cutDamp=reader.readC();
+      gp.cutHighpass=(reader.readC()&1);
+    }
+    if (featVersion>=4 && reader.tell()<endOfFeat) {
+      gp.sendA=reader.readC();
+      gp.sendB=reader.readC();
+    }
+    // read in the order writeFeatureGP writes: v5 (the two "Use envelope"
+    // flags) comes BEFORE v6 (the Cutoff macro scale flag)
+    if (featVersion>=5 && reader.tell()<endOfFeat) {
+      gp.volEnvEnable=(reader.readC()&1);
+      gp.cutEnvEnable=(reader.readC()&1);
+    }
+    if (featVersion>=6 && reader.tell()<endOfFeat) {
+      gp.cutMacroWide=(reader.readC()&1);
+    }
+    // never allow empty chains
+    if (gp.vol.point.empty()) gp.vol.point.push_back(DivInstrumentGPPoint(127,0xba));
+    if (gp.rel.point.empty()) gp.rel.point.push_back(DivInstrumentGPPoint(0,0x40));
+    if (gp.cut.point.empty()) gp.cut.point.push_back(DivInstrumentGPPoint(1,0xba));
+  }
+
+  READ_FEAT_END;
+}
+
+void DivInstrument::readFeatureLA(SafeReader& reader, short version) {
+  READ_FEAT_BEGIN;
+
+  int featVersion=reader.readC();
+  if (featVersion>=1) {
+    la32.cutoff=reader.readC();
+    la32.pulseWidth=reader.readC();
+    la32.resonance=reader.readC()&31;
+    la32.resonanceDecay=reader.readC()&7;
+    unsigned char flags=reader.readC();
+    la32.wave=flags&3;
+    la32.ring=(flags&4)!=0;
+    la32.outputPair=(flags>>3)&3;
+    la32.relEnable=(reader.readC()&1)!=0;
+
+    auto readChain=[&reader,this](DivInstrumentLA32Envelope& env) {
+      env.loopStart=reader.readC();
+      env.loopEnd=reader.readC();
+      int count=reader.readC()&0xff;
+      env.point.clear();
+      for (int i=0; i<count; i++) {
+        unsigned char l=reader.readC();
+        unsigned char r=reader.readC();
+        env.point.push_back(DivInstrumentLA32Point(l,r&0x7f));
+      }
+    };
+    if (reader.tell()<endOfFeat) readChain(la32.rampA);
+    if (reader.tell()<endOfFeat) readChain(la32.rampB);
+    if (reader.tell()<endOfFeat) readChain(la32.rel);
+    // never allow empty chains
+    if (la32.rampA.point.empty()) la32.rampA.point.push_back(DivInstrumentLA32Point(0,0));
+    if (la32.rampB.point.empty()) la32.rampB.point.push_back(DivInstrumentLA32Point(255,0x7f));
+    if (la32.rel.point.empty()) la32.rel.point.push_back(DivInstrumentLA32Point(0,0x40));
   }
 
   READ_FEAT_END;
@@ -3417,6 +3679,7 @@ void DivInstrument::readFeatureKT(SafeReader& reader, short version) {
 DivDataErrors DivInstrument::readInsDataNew(SafeReader& reader, short version, bool fui, DivSong* song) {
   unsigned char featCode[2];
   bool volIsCutoff=false;
+  bool gpFeatSeen=false;
 
   int dataLen=reader.size()-4;
   if (!fui) {
@@ -3448,6 +3711,11 @@ DivDataErrors DivInstrument::readInsDataNew(SafeReader& reader, short version, b
       readFeature64(reader,volIsCutoff,version);
     } else if (memcmp(featCode,"GB",2)==0) { // Game Boy
       readFeatureGB(reader,version);
+    } else if (memcmp(featCode,"GP",2)==0) { // Roland GP
+      gpFeatSeen=true;
+      readFeatureGP(reader,version);
+    } else if (memcmp(featCode,"LA",2)==0) { // Roland LA32
+      readFeatureLA(reader,version);
     } else if (memcmp(featCode,"SM",2)==0) { // sample
       readFeatureSM(reader,version);
     } else if (memcmp(featCode,"O1",2)==0) { // op1 macros
@@ -3506,6 +3774,28 @@ DivDataErrors DivInstrument::readInsDataNew(SafeReader& reader, short version, b
       unsigned short skip=reader.readS();
       reader.seek(skip,SEEK_CUR);
     }
+  }
+
+  // Roland GP: convert a legacy-scale Cutoff macro to the full range.
+  // Modules written before the widening carry 0..255 level bytes in the
+  // Cutoff (alg) macro; the engine now always reads that macro as the TVF
+  // coefficient index 0..8192. A legacy level L wrote L<<7 into TvCutoff-
+  // Level, which decodes to coarse=L>>1, fine=(L&1)*64, i.e. coefficient
+  // numerator 64*coarse+fine = ((L+1)>>1)*64 - so converting each value to
+  // that index keeps the identical filter coefficient (and frequency).
+  // Even levels keep the identical register word; odd levels take their
+  // even neighbour's word, which already had the same coefficient (the two
+  // legacy neighbours were only ever 1-4 LSB apart through the chip's
+  // separate coarse/fine rounding - measured in test/gp/probe_cutconv.cpp
+  // and by engine A/B renders in test/gp/chklegacy.py). A missing GP
+  // feature chunk means the defaults in effect, i.e. also pre-widening
+  // values, so it converts too. After this the instrument is always wide.
+  if (type==DIV_INS_GP && (!gpFeatSeen || !gp.cutMacroWide)) {
+    for (int i=0; i<std.algMacro.len; i++) {
+      int level=std.algMacro.val[i]&255;
+      std.algMacro.val[i]=((level+1)>>1)*64;
+    }
+    gp.cutMacroWide=true;
   }
 
   // <187 C64 cutoff macro compatibility

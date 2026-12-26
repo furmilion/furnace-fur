@@ -393,6 +393,8 @@ enum FurnaceGUIColors {
   GUI_COLOR_INSTR_UPD1771C,
   GUI_COLOR_INSTR_SID3,
   GUI_COLOR_INSTR_KLATTSCH,
+  GUI_COLOR_INSTR_GP,
+  GUI_COLOR_INSTR_LA32,
   GUI_COLOR_INSTR_UNKNOWN,
 
   GUI_COLOR_CHANNEL_BG,
@@ -1509,8 +1511,11 @@ struct FurnaceGUIMacroDesc {
   void* hoverFuncUser;
   bool isArp;
   bool isPitch;
+  // extra help shown when hovering the macro's name. NULL = show only the
+  // macro index, as before.
+  const char* tooltip;
 
-  FurnaceGUIMacroDesc(const char* name, DivInstrumentMacro* m, int macroMin, int macroMax, float macroHeight, ImVec4 col=ImVec4(1.0f,1.0f,1.0f,1.0f), bool block=false, const char* mName=NULL, void (*hf)(int,float,void*)=NULL, bool bitfield=false, const char** bfVal=NULL, bool bit30Special=false, void* hfu=NULL, bool isArp=false, bool isPitch=false):
+  FurnaceGUIMacroDesc(const char* name, DivInstrumentMacro* m, int macroMin, int macroMax, float macroHeight, ImVec4 col=ImVec4(1.0f,1.0f,1.0f,1.0f), bool block=false, const char* mName=NULL, void (*hf)(int,float,void*)=NULL, bool bitfield=false, const char** bfVal=NULL, bool bit30Special=false, void* hfu=NULL, bool isArp=false, bool isPitch=false, const char* tip=NULL):
     ins(NULL),
     macro(m),
     height(macroHeight),
@@ -1524,7 +1529,8 @@ struct FurnaceGUIMacroDesc {
     hoverFunc(hf),
     hoverFuncUser(hfu),
     isArp(isArp),
-    isPitch(isPitch) {
+    isPitch(isPitch),
+    tooltip(tip) {
     // MSVC -> hell
     this->min=macroMin;
     this->max=macroMax;
@@ -3224,8 +3230,11 @@ class FurnaceGUI {
   void insEditSTD(DivInstrument* ins);
   void insEditOPN(DivInstrument* ins);
   void insEditGB(DivInstrument* ins);
+  void drawGPEnv(unsigned char init, const DivInstrumentGPEnvelope& env, const DivInstrumentGPEnvelope* rel, const ImVec2& size, bool freqAxis=false);
+  void insEditGP(DivInstrument* ins);
+  void insEditLA32(DivInstrument* ins);
   void insEditC64(DivInstrument* ins);
-  void insEditGenericSample(DivInstrument* ins);
+  void insEditGenericSample(DivInstrument* ins, int volMacroMax=64, int panMacroMax=127);
   void insEditPCE(DivInstrument* ins);
   void insEditAY(DivInstrument* ins);
   void insEditAY8930(DivInstrument* ins);

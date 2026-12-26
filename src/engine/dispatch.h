@@ -351,6 +351,16 @@ enum DivDispatchCmds {
   DIV_CMD_KLATTSCH_FORMANT_SHIFT,
 
   DIV_CMD_TEST_REG, // (register, value)
+  DIV_CMD_GP_REVERB_SEND, // (value) Roland GP: set reverb (Send A) level
+  DIV_CMD_GP_CHORUS_SEND, // (value) Roland GP: set chorus (Send B) level
+  DIV_CMD_GP_CUTOFF, // (value) Roland GP: set filter cutoff level
+  DIV_CMD_GP_DAMPING, // (value) Roland GP: set filter damping and type
+  DIV_CMD_GP_CUTOFF_RAMP_SPEED, // (value) Roland GP: set filter ramp speed
+  DIV_CMD_GP_CUTOFF_RAMP_TARGET, // (value) Roland GP: set filter ramp target
+  DIV_CMD_GP_VOLUME_RAMP_SPEED, // (value) Roland GP: set volume ramp speed
+  DIV_CMD_GP_VOLUME_RAMP_TARGET, // (value) Roland GP: set volume ramp target
+  DIV_CMD_GP_DSP_REG_SEL, // (value) Roland GP: select a byte of the DSP effect program's registers
+  DIV_CMD_GP_DSP_REG_VAL, // (value) Roland GP: write a byte to the selected DSP effect register
 
   DIV_CMD_MAX
 };
@@ -1329,6 +1339,13 @@ class DivDispatch {
      * used in register dump exports.
      */
     virtual void softReset();
+
+    /**
+     * the song looped back to the first order. DivEngine::reset() is not
+     * called on this path, so a platform that lets the pattern change chip
+     * state has to undo it here.
+     */
+    virtual void onSongLoop();
 
     /**
      * send a command to this dispatch.
