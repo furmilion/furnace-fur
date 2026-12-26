@@ -102,9 +102,12 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     if macros:
         # MA feature: u16 header len 8, macro records
         # [type][len][loop][rel][mode][open|wordSize][delay][speed] + u8 vals
-        def mac_rec(t, vals, delay=0):
-            return bytes([t, len(vals), 255, 255, 0, 0, delay & 255, 1] + [v & 255 for v in vals])
-        ma = struct.pack('<H', 8) + b''.join(mac_rec(t, vals, d) for (t, vals, d) in macros) + b'\xff'
+        def mac_rec(t, vals, delay=0, loop=255, speed=1):
+            return bytes([t, len(vals), loop & 255, 255, 0, 0, delay & 255, speed & 255] + [v & 255 for v in vals])
+        def mac_all(m):
+            return mac_rec(m[0], m[1], m[2] if len(m) > 2 else 0,
+                           m[3] if len(m) > 3 else 255, m[4] if len(m) > 4 else 1)
+        ma = struct.pack('<H', 8) + b''.join(mac_all(m) for m in macros) + b'\xff'
         ins2 += feat(b'MA', ma)
     ins2 += b'EN'
     def smp_chunk(sm):
@@ -443,6 +446,16 @@ L, R = render_case('vol3stage', note_rows(108),
 e = rms(L, 0.15, 0.45); l = rms(L, 1.2, 2.0)
 check('volume macro ducks three-stage ramp B', e > 1000 and l < 0.02 * e,
       'early %.0f late %.1f' % (e, l))
+
+# looping volume macro [255,0] against a slow second stage: the volume
+# rescale must move promptly, not at the stage rate - at the stage rate
+# the counter just averages the toggling targets and the macro vanishes
+L, R = render_case('volloopx', note_rows(108), vol=0xff,
+                   rampB=((255, 0x7f), (255, 0x30)),
+                   macros=[(0, [255, 0], 0, 0)])
+r = rms(L, 1.0, 3.0)
+check('looping volume macro not low-passed by slow stage', 2000 < r < 3800,
+      'rms %.0f expect ~3100 (toggling 255/0), ~4400 if averaged' % r)
 
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)

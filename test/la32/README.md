@@ -191,7 +191,13 @@ sounding synth partial live without retriggering - chip phase/ramp
 state is shared across the type bit. Ex2-Ex7 override
 cutoff/resonance/resonance-decay/ramp-A level/pulse width/ring live;
 Ex5 (ramp A level) bypasses the ramp A chain; Ex8 overrides the ramp
-A (filter) rate of every stage, and Ex9 does the same for ramp B. The single Panning macro (PanL slot,
+A (filter) rate of every stage, and Ex9 does the same for ramp B.
+Volume (pattern/macro) rescales of the current ramp B stage move
+promptly (rate `7F`, unless Ex9 overrides): at the stage rate a fast
+looping volume macro would be averaged away by a slow stage (caught
+by the `volloopx` fixture: RMS 4283 averaged vs 2801 toggling). The
+chip register file is exposed as a register pool (512 bytes) for the
+register viewer/debugger. The single Panning macro (PanL slot,
 0..7) writes the chip pan register directly.
 
 Two integration traps found by measurement, both fixed:

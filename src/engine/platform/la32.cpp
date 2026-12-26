@@ -83,10 +83,15 @@ static const int LA32_SILENT_PAGE = 255;
 #define LA32_R4_CTRL 4
 #define LA32_R5_MOD 5
 
+void DivPlatformLA32::regWrite(uint32_t addr, uint8_t val) {
+  la32.write(addr, val);
+  if (addr < 0x200) regPool[addr] = val;
+}
+
 void DivPlatformLA32::writeWord(int ch, int file, unsigned short word) {
   uint32_t offset = (file * 0x40) + (ch & 31) * 2;
-  la32.write(offset, (uint8_t)(word & 0xff));
-  la32.write(offset + 1, (uint8_t)(word >> 8));
+  regWrite(offset, (uint8_t)(word & 0xff));
+  regWrite(offset + 1, (uint8_t)(word >> 8));
 }
 
 int DivPlatformLA32::rampLevel(int ch, int which) {
@@ -530,9 +535,13 @@ void DivPlatformLA32::tick(bool sysTick) {
     // This also covers the first note: playback sends the pattern volume
     // after NOTE_ON, when the channel volume may still read 0.
     if (chan[i].activePitch && chan[i].rampBProgrammed && chan[i].outVol != chan[i].lastOutVol) {
-      int rate = chan[i].rampBStageRate;
-      if (rate <= 0) rate = 0x7f; // move to the rescaled target promptly
-      programRamp(i, 1, chan[i].rampBStageLevel, rate);
+      // volume rescales move promptly (0x7f), NOT at the stage rate:
+      // the stage rate governs stage-to-stage envelope moves, but using
+      // it here low-passes fast volume macros away - a looping
+      // [255,0] volume macro against a slow stage never arrives (the
+      // counter just averages the toggling targets). Ex9 still
+      // overrides the rate inside programRamp when present.
+      programRamp(i, 1, chan[i].rampBStageLevel, 0x7f);
     }
 
     if (NEW_ARP_STRAT) {
@@ -812,8 +821,16 @@ void DivPlatformLA32::notifyPitchTable(int sample) {
 
 void DivPlatformLA32::poke(unsigned int addr, unsigned short val) {
   // addr is a chip register word index (file * 32 + slot)
-  la32.write((addr & 0x1ff) << 1, (uint8_t)(val & 0xff));
-  la32.write(((addr & 0x1ff) << 1) | 1, (uint8_t)(val >> 8));
+  regWrite((addr & 0x1ff) << 1, (uint8_t)(val & 0xff));
+  regWrite(((addr & 0x1ff) << 1) | 1, (uint8_t)(val >> 8));
+}
+
+unsigned char* DivPlatformLA32::getRegisterPool() {
+  return regPool;
+}
+
+int DivPlatformLA32::getRegisterPoolSize() {
+  return 0x200;
 }
 
 void DivPlatformLA32::poke(std::vector<DivRegWrite>& wlist) {
@@ -1002,7 +1019,7 @@ void DivPlatformLA32::renderSamples(int chipID) {
   memCompo.used=romUsed;
   memCompo.memory=pcmRom.data();
   la32.setPcmRom(pcmRom);
-  la32.write(0x1c1, 0x40);
+  regWrite(0x1c1, 0x40);
 }
 
 void DivPlatformLA32::setFlags(const DivConfig& flags) {
@@ -1026,9 +1043,10 @@ int DivPlatformLA32::init(DivEngine* p, int channels, int sugRate, const DivConf
 }
 
 void DivPlatformLA32::reset() {
+  memset(regPool, 0, sizeof(regPool));
   la32.reset();
   la32.setPcmRom(pcmRom);
-  la32.write(0x1c1, 0x40); // decode the 14-bit log PCM format
+  regWrite(0x1c1, 0x40); // decode the 14-bit log PCM format
   // neutral group modulation for every group of 8 partials: the chip
   // smooths the state words towards target/2, settling at
   // 4000h (pulse width offset 0) / 4000h (cutoff offset 0) / 7FFEh
@@ -1059,6 +1077,7 @@ void DivPlatformLA32::quit() {
 
 DivPlatformLA32::DivPlatformLA32():
   romUsed(0) {
+  memset(regPool, 0, sizeof(regPool));
   pcmRom.assign(0x100000, 0);
   memCompo.name="Wave ROM";
   memCompo.capacity=0x100000;

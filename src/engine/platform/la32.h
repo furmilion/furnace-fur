@@ -118,6 +118,11 @@ class DivPlatformLA32: public DivDispatch {
     // PCM wave ROM (1 MiB) built from the song's samples, encoded in
     // the chip's 14-bit log format; per-sample placement into pages.
     std::vector<uint8_t> pcmRom;
+
+    // shadow of every byte written to the chip (register pool viewer);
+    // covers the voice register files (0x000-0x13f), the group block
+    // (0x140-) and the control block (0x1c0-0x1c3)
+    unsigned char regPool[0x200];
   DivMemoryComposition memCompo;
     std::vector<int> samplePage;
     std::vector<int> sampleWindowLog2;
@@ -178,8 +183,11 @@ class DivPlatformLA32: public DivDispatch {
     void notifyPitchTable(int sample=-1);
     unsigned int getMaxFreq(int ch);
     int getPortaFloor(int ch);
+    void regWrite(uint32_t addr, uint8_t val);
     void poke(unsigned int addr, unsigned short val);
     void poke(std::vector<DivRegWrite>& wlist);
+    unsigned char* getRegisterPool();
+    int getRegisterPoolSize();
     const void* getSampleMem(int index = 0);
     size_t getSampleMemCapacity(int index = 0);
     size_t getSampleMemUsage(int index = 0);

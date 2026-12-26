@@ -222,6 +222,10 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     ImGui::TextDisabled("%s",_(waveCap[wave]));
     }
 
+    // with "use sample" on the partial plays PCM through wave 2: the
+    // filter (cutoff/resonance), the pulse width and the whole ramp A
+    // (cutoff envelope) do not apply, so they are hidden entirely
+    if (!ins->amiga.useSample) {
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Cutoff"));
     ImGui::SameLine();
@@ -249,6 +253,10 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     P(CWSliderScalar("##LAResDecay",ImGuiDataType_U8,&la.resonanceDecay,&_ZERO,&laMax7)) rightClickable
 
+    ImGui::EndDisabled();
+    }
+
+    ImGui::BeginDisabled(la.wave!=0);
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Output pair"));
     ImGui::SameLine();
@@ -270,7 +278,7 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
         stageList(la.rampB,selB,"LABStages",true);
         ImGui::EndTabItem();
       }
-      if (ImGui::BeginTabItem(_("Cutoff (ramp A)"))) {
+      if (!ins->amiga.useSample && ImGui::BeginTabItem(_("Cutoff (ramp A)"))) {
         stageList(la.rampA,selA,"LAStages",true);
         ImGui::EndTabItem();
       }
@@ -300,13 +308,18 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     if (!ins->amiga.useSample) {
       macroList.push_back(FurnaceGUIMacroDesc(_("Type"),&ins->std.ex1Macro,0,1,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     }
-    macroList.push_back(FurnaceGUIMacroDesc(_("Cutoff"),&ins->std.ex2Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
-    macroList.push_back(FurnaceGUIMacroDesc(_("Resonance"),&ins->std.ex3Macro,0,31,158,uiColors[GUI_COLOR_MACRO_OTHER]));
-    macroList.push_back(FurnaceGUIMacroDesc(_("Resonance decay"),&ins->std.ex4Macro,0,7,158,uiColors[GUI_COLOR_MACRO_OTHER]));
-    macroList.push_back(FurnaceGUIMacroDesc(_("Ramp A level"),&ins->std.ex5Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
-    macroList.push_back(FurnaceGUIMacroDesc(_("Pulse width"),&ins->std.ex6Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    // the filter macros only exist without "use sample" (PCM partials
+    // are not filtered): Ex2/Ex3/Ex4 cutoff/resonance, Ex5 ramp A level,
+    // Ex6 pulse width, Ex8 ramp A rate
+    if (!ins->amiga.useSample) {
+      macroList.push_back(FurnaceGUIMacroDesc(_("Cutoff"),&ins->std.ex2Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Resonance"),&ins->std.ex3Macro,0,31,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Resonance decay"),&ins->std.ex4Macro,0,7,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Ramp A level"),&ins->std.ex5Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Pulse width"),&ins->std.ex6Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+      macroList.push_back(FurnaceGUIMacroDesc(_("Ramp A rate"),&ins->std.ex8Macro,0,127,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    }
     macroList.push_back(FurnaceGUIMacroDesc(_("Ring modulation"),&ins->std.ex7Macro,0,1,158,uiColors[GUI_COLOR_MACRO_OTHER]));
-    macroList.push_back(FurnaceGUIMacroDesc(_("Ramp A rate"),&ins->std.ex8Macro,0,127,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Ramp B rate"),&ins->std.ex9Macro,0,127,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     drawMacros(macroList,macroEditStateMacros,ins);
     ImGui::EndTabItem();
