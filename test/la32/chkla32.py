@@ -496,6 +496,17 @@ f = peak_freq(L, 0.3, 0.8)
 check('loop seam crossfaded (no wrap click)', maxstep < 0.32 * peak and abs(f - 533.3) < 12,
       'f %.0f peak %.0f maxstep %.0f (%.2f of peak)' % (f, peak, maxstep, maxstep / peak if peak else 0))
 
+# window alignment: the second sample needs a 2-page window; if it is
+# packed right after a 1-page sample without aligning the cursor to the
+# window size, the chip reads the window base page (aligned down) and
+# plays the previous sample's page first.
+L, R = render_case('alignpack', note_rows(108), useSample=True, initSample=1,
+                   sampleList=[{'data': [0] * 2048, 'rate': 32000, 'loop': (0, 2048, 0)},
+                               {'data': sine16(4096, 16), 'rate': 32000, 'loop': (0, 4096, 0)}])
+a = rms(L, 0.02, 0.06)
+check('window packing aligns cursor to window size', a > 500,
+      'early rms %.0f (buggy packing plays the silent page first)' % a)
+
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)
 check('cutoff 0 silent', rms(L, 0.5, 1.0) < 1.0, 'rms %.2f' % rms(L, 0.5, 1.0))

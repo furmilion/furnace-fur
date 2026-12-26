@@ -810,7 +810,8 @@ const DivMemoryComposition* DivPlatformLA32::getMemCompo(int index) {
 // chip's 14-bit log format (measured in test/la32/probe_la32.cpp:
 // log = clamp(round(3FFFh + 1024*log2(|m|/32767)), 0, 3FFFh), sign in
 // bit 7 of the first byte). Each sample gets a power-of-two page window
-// (2048 samples per page); samples are packed sequentially into pages
+// (2048 samples per page); samples are packed sequentially (each
+// window aligned to its own size) into pages
 // 0..126 and a sample that does not fit simply is not loaded (the
 // partial falls back to a square wave). Page 127 is reserved as a shared
 // silent page for empty samples, so they never alias another sample's
@@ -874,6 +875,12 @@ void DivPlatformLA32::renderSamples(int chipID) {
     const auto cycleVal = [cycleLen, &sampleVal, loop](unsigned int cpos) -> int32_t {
       return loop ? sampleVal(cpos % cycleLen) : 0;
     };
+    // the chip derives the window base by masking the page register,
+    // so a window must start at a page aligned to its own size; the
+    // packing cursor is padded up (padding pages stay silent)
+    const auto alignedCursor = [](int cursor, int pages) {
+      return (cursor + pages - 1) & ~(pages - 1);
+    };
     unsigned int need = loop ? cycleLen : len;
     int winLog2 = 0;
     while (winLog2 < 30 && (2048U << winLog2) < need) winLog2++;
@@ -886,7 +893,7 @@ void DivPlatformLA32::renderSamples(int chipID) {
       int chosen = -1;
       for (int cand = winLog2; cand <= winLog2 + 2 && cand <= 7; cand++) {
         int candPages = 1 << cand;
-        if (pageCursor + candPages > usablePages) break;
+        if (alignedCursor(pageCursor, candPages) + candPages > usablePages) break;
         unsigned int winLen = (unsigned int)candPages * 2048U;
         int32_t seam = cycleVal(winLen % cycleLen) - cycleVal(0);
         if (seam >= -64 && seam <= 64) {
@@ -895,14 +902,15 @@ void DivPlatformLA32::renderSamples(int chipID) {
         }
       }
       if (chosen < 0) {
-        if (pageCursor + (1 << winLog2) > usablePages) continue;
+        if (alignedCursor(pageCursor, 1 << winLog2) + (1 << winLog2) > usablePages) continue;
         chosen = winLog2; // the tail crossfade below handles the wrap
       }
       winLog2 = chosen;
     } else {
-      if (pageCursor + (1 << winLog2) > usablePages) continue;
+      if (alignedCursor(pageCursor, 1 << winLog2) + (1 << winLog2) > usablePages) continue;
     }
     int winPages = 1 << winLog2;
+    int placePage = alignedCursor(pageCursor, winPages);
     unsigned int winLen = (unsigned int)winPages * 2048U;
     std::vector<int32_t> wave(winLen);
     for (unsigned int pos = 0; pos < winLen; pos++) {
@@ -929,7 +937,7 @@ void DivPlatformLA32::renderSamples(int chipID) {
         }
       }
     }
-    size_t base = (size_t)pageCursor * 4096;
+    size_t base = (size_t)placePage * 4096;
     for (unsigned int pos = 0; pos < winLen; pos++) {
       int32_t m = wave[pos];
       uint16_t lg = 0;
@@ -942,14 +950,14 @@ void DivPlatformLA32::renderSamples(int chipID) {
       pcmRom[base + pos * 2] = (uint8_t)((m < 0 ? 0x80 : 0) | ((lg >> 6) & 0x7f));
       pcmRom[base + pos * 2 + 1] = (uint8_t)(((lg >> 13) & 1) << 6 | (lg & 0x3f));
     }
-    samplePage[i] = pageCursor;
+    samplePage[i] = placePage;
     sampleWindowLog2[i] = winLog2;
     sampleLoop[i] = loop ? 1 : 0;
     sampleLoaded[i] = 1;
     memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE,s->name,i,
-                                              (size_t)pageCursor * 4096,
-                                              (size_t)(pageCursor + winPages) * 4096));
-    pageCursor += winPages;
+                                              (size_t)placePage * 4096,
+                                              (size_t)(placePage + winPages) * 4096));
+    pageCursor = placePage + winPages;
   }
   romUsed = (size_t)pageCursor * 4096;
   memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED,"Silent page",-1,

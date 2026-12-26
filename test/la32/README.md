@@ -158,7 +158,11 @@ at the window end after playing any encoded zeros; tiled loops whose
 cycle does not divide the window click at the wrap (9.6x the natural
 max step) unless the window is enlarged or its tail crossfaded - the
 platform does both. PCM staging matches synth staging (probe ratio
-1.0006, wrapper sine-peak/square-RMS 1.009). Loop start points are ignored on LA32 (no loop-start register; the
+1.0006, wrapper sine-peak/square-RMS 1.009). Windows must be aligned to their size (the chip masks the page
+register to derive the window base) - the packer pads the cursor up
+to the window alignment or the sample plays the previous sample's
+last page first (caught by the `alignpack` fixture).
+Loop start points are ignored on LA32 (no loop-start register; the
 sample editor warns YM2608-style and the sample loops from its start),
 and backward/ping-pong modes degrade to a forward loop (editor warns)
 instead of being unrolled into the window. Fixture caveats found the
