@@ -307,6 +307,7 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     macroList.push_back(FurnaceGUIMacroDesc(_("Pulse width"),&ins->std.ex6Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Ring modulation"),&ins->std.ex7Macro,0,1,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Ramp A rate"),&ins->std.ex8Macro,0,127,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    macroList.push_back(FurnaceGUIMacroDesc(_("Ramp B rate"),&ins->std.ex9Macro,0,127,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     drawMacros(macroList,macroEditStateMacros,ins);
     ImGui::EndTabItem();
   }

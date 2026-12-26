@@ -407,6 +407,15 @@ o = rms(L, 0.3, 0.8)
 check('ramp A rate macro (Ex8) overrides stage rate', o > 500 and o > 3.0 * q,
       'frozen rms %.0f override rms %.0f' % (q, o))
 
+# ramp B rate macro (Ex9=20): a frozen amplitude stage overridden fast
+L, R = render_case('rampbfrozen', note_rows(108), rampB=((255, 0),))
+q = rms(L, 0.3, 0.8)
+L, R = render_case('rampbfast', note_rows(108), rampB=((255, 0),),
+                   macros=[(20, [127], 0)])
+o = rms(L, 0.3, 0.8)
+check('ramp B rate macro (Ex9) overrides stage rate', o > 1000 and o > 20.0 * q,
+      'frozen rms %.0f override rms %.0f' % (q, o))
+
 # --- samples under the magnifier: loop modes, depths, ROM packing -------------
 def sine16(n, cycles, amp=16000):
     return [int(round(amp * math.sin(2 * math.pi * cycles * i / n))) for i in range(n)]

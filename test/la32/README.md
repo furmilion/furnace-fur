@@ -191,7 +191,7 @@ sounding synth partial live without retriggering - chip phase/ramp
 state is shared across the type bit. Ex2-Ex7 override
 cutoff/resonance/resonance-decay/ramp-A level/pulse width/ring live;
 Ex5 (ramp A level) bypasses the ramp A chain; Ex8 overrides the ramp
-A (filter) rate of every stage. The single Panning macro (PanL slot,
+A (filter) rate of every stage, and Ex9 does the same for ramp B. The single Panning macro (PanL slot,
 0..7) writes the chip pan register directly.
 
 Two integration traps found by measurement, both fixed:

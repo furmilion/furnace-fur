@@ -98,6 +98,8 @@ void DivPlatformLA32::programRamp(int ch, int which, int level, int rate) {
   if (level > 255) level = 255;
   // the Ex8 macro overrides the ramp A (filter) rate of every stage
   if (which == 0 && chan[ch].effRampARate >= 0) rate = chan[ch].effRampARate;
+  // the Ex9 macro overrides the ramp B (amplitude) rate of every stage
+  if (which == 1 && chan[ch].effRampBRate >= 0) rate = chan[ch].effRampBRate;
   int rawLevel = level;
   if (which == 1) {
     // the ramp level is a 14-bit LOG level (level << 6, the same law as
@@ -316,7 +318,7 @@ bool DivPlatformLA32::sampleUsable(int s) {
 // instrument change. Macro assignment: Ex1 type (0 square, 1 sawtooth -
 // only consulted WITHOUT "use sample"), Ex2 cutoff, Ex3 resonance,
 // Ex4 resonance decay, Ex5 ramp A level, Ex6 pulse width, Ex7 ring,
-// Ex8 ramp A rate, PanL slot = single 8-level pan macro.
+// Ex8 ramp A rate, Ex9 ramp B rate, PanL slot = single 8-level pan macro.
 void DivPlatformLA32::refreshInsParams(int ch) {
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
   chan[ch].sample = -1;
@@ -340,6 +342,7 @@ void DivPlatformLA32::refreshInsParams(int ch) {
   }
   chan[ch].type = t;
   chan[ch].effRampARate = ins->std.ex8Macro.len > 0 ? (chan[ch].std.ex8.val & 127) : -1;
+  chan[ch].effRampBRate = ins->std.ex9Macro.len > 0 ? (chan[ch].std.ex9.val & 127) : -1;
   chan[ch].effCutoff = ins->std.ex2Macro.len > 0 ? (chan[ch].std.ex2.val & 255) : ins->la32.cutoff;
   chan[ch].effResonance = ins->std.ex3Macro.len > 0 ? (chan[ch].std.ex3.val & 31) : ins->la32.resonance;
   chan[ch].effResDecay = ins->std.ex4Macro.len > 0 ? (chan[ch].std.ex4.val & 7) : ins->la32.resonanceDecay;
@@ -564,7 +567,7 @@ void DivPlatformLA32::tick(bool sysTick) {
 
     // partial macros: Ex1 type (live synth switch), Ex2 cutoff, Ex3
     // resonance, Ex4 resonance decay, Ex5 ramp A level, Ex6 pulse width,
-    // Ex7 ring, Ex8 ramp A rate.
+    // Ex7 ring, Ex8 ramp A rate, Ex9 ramp B rate.
     // Values are stored into the effective state as they arrive; register
     // writes happen on sounding partials (key-on resolves everything via
     // refreshInsParams).
@@ -589,6 +592,10 @@ void DivPlatformLA32::tick(bool sysTick) {
             programStage(i, 0);
           }
         }
+      }
+      if (chan[i].std.ex9.had) {
+        chan[i].effRampBRate = chan[i].std.ex9.val & 127;
+        if (live) programStage(i, 1);
       }
       bool synthDirty = false;
       if (chan[i].std.ex2.had) { chan[i].effCutoff = chan[i].std.ex2.val & 255; synthDirty = true; }
