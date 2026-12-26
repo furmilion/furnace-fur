@@ -810,12 +810,23 @@ const DivMemoryComposition* DivPlatformLA32::getMemCompo(int index) {
 // chip's 14-bit log format (measured in test/la32/probe_la32.cpp:
 // log = clamp(round(3FFFh + 1024*log2(|m|/32767)), 0, 3FFFh), sign in
 // bit 7 of the first byte). Each sample gets a power-of-two page window
-// (2048 samples per page, 128 pages total); samples are packed
-// sequentially and a sample that does not fit simply is not loaded (the
-// partial falls back to a square wave). Looping uses the chip window
-// loop: a forward-looped sample loops its [0, loopEnd) content (tiled
-// across the window so the loop is gapless), other loop modes play the
-// whole sample one-shot. Empty samples load as one silent page.
+// (2048 samples per page); samples are packed sequentially into pages
+// 0..126 and a sample that does not fit simply is not loaded (the
+// partial falls back to a square wave). Page 127 is reserved as a shared
+// silent page for empty samples, so they never alias another sample's
+// window.
+//
+// Looping uses the chip window loop, which wraps to the window base -
+// the chip has no loop-start register. A looped sample's window content
+// is therefore its loop segment [loopStart, loopEnd) tiled across the
+// window (forward: the segment, backward: the segment reversed,
+// pingpong: the segment forth and back); the intro before loopStart is
+// not played for looped samples. When the cycle length does not divide
+// the window length the wrap would click (measured in probe_pcm.cpp):
+// a slightly larger window is chosen when one wraps seamlessly,
+// otherwise the last 128 samples of the window are crossfaded into the
+// cycle wrap. One-shot samples play their whole length and then the
+// window's zero padding until the chip mutes the read at the window end.
 void DivPlatformLA32::renderSamples(int chipID) {
   if (parent == NULL) return;
   pcmRom.assign(0x80000, 0);
@@ -825,49 +836,113 @@ void DivPlatformLA32::renderSamples(int chipID) {
   sampleLoop.assign(n, 0);
   sampleLoaded.assign(n, 0);
   int pageCursor = 0;
+  const int usablePages = 127; // page 127 stays silent for empty samples
   for (int i = 0; i < n; i++) {
     DivSample* s = parent->song.sample[i];
     if (s == NULL) continue;
+    if (!s->renderOn[0][chipID]) continue; // not rendered on this system
+    unsigned int len = s->samples;
     const short* data16 = NULL;
     const signed char* data8 = NULL;
-    if (s->depth == DIV_SAMPLE_DEPTH_16BIT) {
-      data16 = s->data16;
-    } else if (s->depth == DIV_SAMPLE_DEPTH_8BIT) {
-      data8 = s->data8;
-    } else {
-      s->render(1U << DIV_SAMPLE_DEPTH_16BIT);
-      data16 = s->data16;
-    }
-    unsigned int len = s->samples;
-    if (len < 1 || (data16 == NULL && data8 == NULL)) {
-      if (pageCursor < 128) {
-        samplePage[i] = pageCursor;
-        sampleLoaded[i] = 1;
+    if (len >= 1) {
+      if (s->depth == DIV_SAMPLE_DEPTH_16BIT) {
+        data16 = s->data16;
+      } else if (s->depth == DIV_SAMPLE_DEPTH_8BIT) {
+        data8 = s->data8;
+      } else {
+        s->render(1U << DIV_SAMPLE_DEPTH_16BIT);
+        data16 = s->data16;
       }
+    }
+    if (len < 1 || (data16 == NULL && data8 == NULL)) {
+      // empty sample: play the reserved silent page
+      samplePage[i] = usablePages;
+      sampleLoaded[i] = 1;
       continue;
     }
-    int pagesNeeded = (int)((len + 2047) / 2048);
+    const auto sampleVal = [data16, data8](unsigned int idx) -> int32_t {
+      return data16 != NULL ? (int32_t)data16[idx] : ((int32_t)data8[idx] << 8);
+    };
+    bool loop = s->loop && s->loopStart >= 0 && s->loopEnd > s->loopStart &&
+                (unsigned int)s->loopEnd <= len;
+    unsigned int segLen = loop ? (unsigned int)(s->loopEnd - s->loopStart) : 0;
+    unsigned int cycleLen = segLen;
+    if (loop && s->loopMode == DIV_SAMPLE_LOOP_PINGPONG && segLen > 1) {
+      cycleLen = 2 * segLen - 2;
+    }
+    const auto cycleVal = [this, s, segLen, cycleLen, &sampleVal, loop](unsigned int cpos) -> int32_t {
+      // position inside the loop cycle -> source sample value
+      if (!loop) return 0;
+      unsigned int idx;
+      if (s->loopMode == DIV_SAMPLE_LOOP_PINGPONG && segLen > 1) {
+        unsigned int p = cpos % cycleLen;
+        idx = p < segLen ? (unsigned int)(s->loopStart + p)
+                         : (unsigned int)(s->loopEnd - 2 - (int)(p - segLen));
+      } else if (s->loopMode == DIV_SAMPLE_LOOP_BACKWARD) {
+        idx = (unsigned int)(s->loopEnd - 1 - (int)(cpos % segLen));
+      } else {
+        idx = (unsigned int)(s->loopStart + (int)(cpos % segLen));
+      }
+      return sampleVal(idx);
+    };
+    unsigned int need = loop ? cycleLen : len;
     int winLog2 = 0;
-    while ((1 << winLog2) < pagesNeeded) winLog2++;
+    while (winLog2 < 30 && (2048U << winLog2) < need) winLog2++;
+    if (winLog2 > 7) continue; // larger than the whole ROM: not loaded
+    if (loop) {
+      // prefer a window whose length the cycle divides (or that wraps
+      // onto a matching value), so the chip's wrap to the window base
+      // continues the cycle seamlessly; stay within the first three
+      // candidate sizes so one sample cannot starve the rest
+      int chosen = -1;
+      for (int cand = winLog2; cand <= winLog2 + 2 && cand <= 7; cand++) {
+        int candPages = 1 << cand;
+        if (pageCursor + candPages > usablePages) break;
+        unsigned int winLen = (unsigned int)candPages * 2048U;
+        int32_t seam = cycleVal(winLen % cycleLen) - cycleVal(0);
+        if (seam >= -64 && seam <= 64) {
+          chosen = cand;
+          break;
+        }
+      }
+      if (chosen < 0) {
+        if (pageCursor + (1 << winLog2) > usablePages) continue;
+        chosen = winLog2; // the tail crossfade below handles the wrap
+      }
+      winLog2 = chosen;
+    } else {
+      if (pageCursor + (1 << winLog2) > usablePages) continue;
+    }
     int winPages = 1 << winLog2;
-    if (pageCursor + winPages > 128) continue;
-    bool loop = s->loop && s->loopMode == DIV_SAMPLE_LOOP_FORWARD &&
-                s->loopEnd > s->loopStart && (unsigned int)s->loopEnd <= len;
-    unsigned int contentLen = loop ? (unsigned int)s->loopEnd : len;
-    if (contentLen < 1) {
-      contentLen = len;
-      loop = false;
+    unsigned int winLen = (unsigned int)winPages * 2048U;
+    std::vector<int32_t> wave(winLen);
+    for (unsigned int pos = 0; pos < winLen; pos++) {
+      if (loop) {
+        wave[pos] = cycleVal(pos);
+      } else {
+        wave[pos] = pos < len ? sampleVal(pos) : 0;
+      }
+    }
+    if (loop) {
+      int32_t seam = cycleVal(winLen % cycleLen) - cycleVal(0);
+      if (seam < -64 || seam > 64) {
+        // crossfade the window tail into the values that precede the
+        // cycle start, so the chip's wrap to the base is continuous
+        unsigned int fade = cycleLen < 128 ? cycleLen : 128;
+        if (fade > winLen) fade = winLen;
+        unsigned int winMod = winLen % cycleLen;
+        for (unsigned int k = 0; k < fade; k++) {
+          unsigned int pos = winLen - fade + k;
+          double a = double(k + 1) / double(fade);
+          unsigned int cpos = (pos + cycleLen - winMod) % cycleLen;
+          double target = double(cycleVal(cpos));
+          wave[pos] = (int32_t)((1.0 - a) * double(wave[pos]) + a * target);
+        }
+      }
     }
     size_t base = (size_t)pageCursor * 4096;
-    int total = winPages * 2048;
-    for (int pos = 0; pos < total; pos++) {
-      int32_t m = 0;
-      if (loop) {
-        unsigned int src = (unsigned int)pos % contentLen;
-        m = data16 != NULL ? (int32_t)data16[src] : ((int32_t)data8[src] << 8);
-      } else if ((unsigned int)pos < len) {
-        m = data16 != NULL ? (int32_t)data16[pos] : ((int32_t)data8[pos] << 8);
-      }
+    for (unsigned int pos = 0; pos < winLen; pos++) {
+      int32_t m = wave[pos];
       uint16_t lg = 0;
       if (m != 0) {
         double v = 16383.0 + 1024.0 * (log(fabs((double)m) / 32767.0) / log(2.0));

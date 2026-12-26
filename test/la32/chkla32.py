@@ -44,8 +44,17 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
               rampB=((255, 0x7f),), rampBLoop=(255, 255),
               relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
               vol=0x80, sampleData=None, sampleRate=32000, sampleLoop=False,
-              useSample=False, macros=()):
+              useSample=False, macros=(), sampleList=None, initSample=0,
+              noteMap=None):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
+    # sample list: dicts {data|data8, rate, loop=(start,end,mode)|None}
+    if sampleList is not None:
+        samples = sampleList
+    elif sampleData is not None:
+        samples = [{'data': sampleData, 'rate': sampleRate,
+                    'loop': (0, len(sampleData), 0) if sampleLoop else None}]
+    else:
+        samples = [{'data': [0] * 16, 'rate': SR, 'loop': None}]
     inf2 = b''
     for s in ('chla32', 'test', 'Roland LA32', '', '', '', '', ''):
         inf2 += cstr(s)
@@ -55,7 +64,8 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     inf2 += b'\x01' + struct.pack('<I', 1) + struct.pack('<I', 0)
     inf2 += b'\x02' + struct.pack('<I', 1) + struct.pack('<I', 0)
     inf2 += b'\x04' + struct.pack('<I', 1) + struct.pack('<I', 0)
-    inf2 += b'\x06' + struct.pack('<I', 1) + b'\x00' * 4
+    sampleSlotBase = len(inf2) + 5
+    inf2 += b'\x06' + struct.pack('<I', len(samples)) + b'\x00' * (4 * len(samples))
     inf2 += b'\x07' + struct.pack('<I', 1) + b'\x00' * 4 + b'\x00'
     sng2 = struct.pack('<f', 50.0) + struct.pack('<BB', 1, 0) + struct.pack('<HH', PATLEN, 1)
     sng2 += struct.pack('<BB', 4, 16) + struct.pack('<HH', 150, 150) + struct.pack('<B', 1)
@@ -82,8 +92,13 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
               chain_bytes(rel, relLoop[0], relLoop[1]))
     ins2 = struct.pack('<HBB', 260, 69, 0) + feat(b'NA', cstr('tone')) + feat(b'LA', lafeat)
     if useSample:
-        # SM feature: initSample 0, flags bit1 = useSample, no note map
-        ins2 += feat(b'SM', struct.pack('<hBB', 0, 2, 0))
+        # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
+        sm = struct.pack('<hBB', initSample, 2 | (1 if noteMap is not None else 0), 0)
+        if noteMap is not None:
+            # file version 244 stores note-map entries for notes 60..179 only
+            for nn in range(60, 180):
+                sm += struct.pack('<hh', nn, noteMap[nn] if nn < len(noteMap) else 0)
+        ins2 += feat(b'SM', sm)
     if macros:
         # MA feature: u16 header len 8, macro records
         # [type][len][loop][rel][mode][open|wordSize][delay][speed] + u8 vals
@@ -92,19 +107,19 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
         ma = struct.pack('<H', 8) + b''.join(mac_rec(t, vals, d) for (t, vals, d) in macros) + b'\xff'
         ins2 += feat(b'MA', ma)
     ins2 += b'EN'
-    # one dummy 16-sample silent sample (synth partials do not use samples)
-    if sampleData is not None:
-        smp2 = cstr('sine') + struct.pack('<III', len(sampleData), sampleRate, sampleRate) + bytes([16, 0, 0, 0])
-        smp2 += struct.pack('<ii', 0, len(sampleData)) if sampleLoop else struct.pack('<ii', -1, -1)
-        for i in range(4):
-            smp2 += struct.pack('<I', 0xffffffff)
-        smp2 += struct.pack('<%dh' % len(sampleData), *sampleData)
-    else:
-        smp2 = cstr('dummy') + struct.pack('<III', 16, SR, SR) + bytes([16, 0, 0, 0])
-        smp2 += struct.pack('<ii', -1, -1)
-        for i in range(4):
-            smp2 += struct.pack('<I', 0xffffffff)
-        smp2 += b'\x00' * 32
+    def smp_chunk(sm):
+        data8 = sm.get('data8')
+        depth = 8 if data8 is not None else 16
+        data = data8 if data8 is not None else sm['data']
+        n = len(data)
+        lp = sm.get('loop')
+        mode = lp[2] if lp else 0
+        ls, le = (lp[0], lp[1]) if lp else (-1, -1)
+        c = cstr(sm.get('name', 's')) + struct.pack('<III', n, sm.get('rate', SR), sm.get('rate', SR))
+        c += bytes([depth, mode & 255, 0, 0]) + struct.pack('<ii', ls, le)
+        c += struct.pack('<I', 0xffffffff) * 4
+        c += struct.pack('<%db' % n, *data) if data8 is not None else struct.pack('<%dh' % n, *data)
+        return c
 
     def build_pat(rows, chan):
         pat = b''
@@ -135,7 +150,10 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     sng2_pos = len(out); out += chunk(b'SNG2', sng2)
     flag_pos = len(out); out += chunk(b'FLAG', flag)
     ins2_pos = len(out); out += chunk(b'INS2', ins2)
-    smp2_pos = len(out); out += chunk(b'SMP2', smp2)
+    smp2_positions = []
+    for sm in samples:
+        smp2_positions.append(len(out))
+        out += chunk(b'SMP2', smp_chunk(sm))
     patn_pos = len(out); out += chunk(b'PATN', patn)
     body = bytes(out[inf2_pos + 8:inf2_pos + 8 + len(inf2)])
 
@@ -146,7 +164,8 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     patch(find_ptr(b'\x01\x01\x00\x00\x00'), sng2_pos)
     patch(find_ptr(b'\x02\x01\x00\x00\x00'), flag_pos)
     patch(find_ptr(b'\x04\x01\x00\x00\x00'), ins2_pos)
-    patch(find_ptr(b'\x06' + struct.pack('<I', 1)), smp2_pos)
+    for j, p in enumerate(smp2_positions):
+        struct.pack_into('<I', out, inf2_pos + 8 + sampleSlotBase + 4 * j, p)
     patch(find_ptr(b'\x07' + struct.pack('<I', 1)), patn_pos)
     open(path, 'wb').write(out)
 
@@ -357,6 +376,124 @@ L, R = render_case('rampamacro', note_rows(108), cutoff=0x40, rampA=((255, 0x7f)
 early = rms(L, 0.1, 0.4); late = rms(L, 1.2, 2.0)
 check('ramp A level macro overrides chain', late < 0.02 * early,
       'early %.1f late %.1f' % (early, late))
+
+# --- samples under the magnifier: loop modes, depths, ROM packing -------------
+def sine16(n, cycles, amp=16000):
+    return [int(round(amp * math.sin(2 * math.pi * cycles * i / n))) for i in range(n)]
+
+def slope(x, t0, t1):
+    a = int(t0 * SR); b = int(t1 * SR)
+    seg = x[a:b]
+    t = np.arange(len(seg), dtype=np.float64)
+    return float(np.polyfit(t, seg, 1)[0])
+
+# loopStart: the chip loops at its window base, so the loop segment is what
+# plays (the intro before loopStart is skipped for looped samples).
+intro = sine16(1024, 8)      # 250 Hz at advance 1 if it were played
+segdata = sine16(3072, 48)   # 500 Hz at advance 1
+L, R = render_case('loopstart', note_rows(108),
+                   sampleList=[{'data': intro + segdata, 'rate': 32000, 'loop': (1024, 4096, 0)}],
+                   useSample=True)
+f = peak_freq(L, 0.01, 0.04)
+check('loopStart segment plays from the start', abs(f - 500) < 30, 'early f %.0f' % f)
+
+# pingpong loop: sawtooth ramp forth, then back (slope sign flips).
+# short 256-sample segment (63 Hz cycle) so the engine's ~13 Hz output
+# DC high-pass (blip_set_dc) does not flatten the ramp.
+ramp = [int(round(30000 * i / 255)) - 15000 for i in range(256)]
+L, R = render_case('pingpong', note_rows(108),
+                   sampleList=[{'data': ramp, 'rate': 32000, 'loop': (0, 256, 2)}],
+                   useSample=True)
+s1 = slope(L, 0.0044, 0.0075); s2 = slope(L, 0.0094, 0.0144)
+check('pingpong loop reverses direction', s1 > 3.0 and s2 < -3.0,
+      'fwd slope %.2f back slope %.2f' % (s1, s2))
+
+# backward loop: segment reversed from the start
+L, R = render_case('backloop', note_rows(108),
+                   sampleList=[{'data': ramp, 'rate': 32000, 'loop': (0, 256, 1)}],
+                   useSample=True)
+s1 = slope(L, 0.0044, 0.0075)
+check('backward loop plays segment reversed', s1 < -3.0, 'slope %.2f' % s1)
+
+# one-shot: sounds for its length, then the window's zero padding to the
+# window end (3072 samples in a 4096 window: silence from 96 ms)
+L, R = render_case('oneshot3072', note_rows(108),
+                   sampleList=[{'data': sine16(3072, 48), 'rate': 32000, 'loop': None}],
+                   useSample=True)
+a = rms(L, 0.01, 0.08); b = rms(L, 0.18, 0.35)
+check('one-shot 3072: content then window-tail silence', a > 500 and b < 2.0,
+      'body rms %.0f tail rms %.2f' % (a, b))
+
+# sample rate / note pitch law for PCM (advance = rate * freq ratio)
+d2205 = sine16(2205, 10)
+L, R = render_case('rate22050', note_rows(108),
+                   sampleList=[{'data': d2205, 'rate': 22050, 'loop': (0, 2205, 0)}],
+                   useSample=True)
+f = peak_freq(L, 0.5, 1.5)
+check('PCM centerRate 22050 at note 108', abs(f - 100) < 8, 'f %.1f expect 100 (window lines every 7.8 Hz)' % f)
+L, R = render_case('rate22050b', note_rows(120),
+                   sampleList=[{'data': d2205, 'rate': 22050, 'loop': (0, 2205, 0)}],
+                   useSample=True)
+f = peak_freq(L, 0.5, 1.5)
+check('PCM centerRate 22050 at note 120', abs(f - 200) < 8, 'f %.1f expect 200' % f)
+
+# 8-bit depth samples are widened to the log ROM
+data8 = [int(round(64 * math.sin(2 * math.pi * 32 * i / 2048))) for i in range(2048)]
+L, R = render_case('depth8', note_rows(108),
+                   sampleList=[{'data8': data8, 'rate': 32000, 'loop': (0, 2048, 0)}],
+                   useSample=True)
+f = peak_freq(L, 0.5, 1.5)
+check('8-bit sample plays', abs(f - 500) < 10 and rms(L, 0.5, 1.5) > 800,
+      'f %.0f rms %.0f' % (f, rms(L, 0.5, 1.5)))
+
+# an empty sample between two real ones must be silent, not alias the next
+L, R = render_case('emptymid', note_rows(108), useSample=True, initSample=1,
+                   sampleList=[{'data': sine16(2048, 32), 'rate': 32000, 'loop': (0, 2048, 0)},
+                               {'data': [], 'rate': 32000, 'loop': None},
+                               {'data': sine16(2048, 16), 'rate': 32000, 'loop': (0, 2048, 0)}])
+check('empty sample silent (shared silent page)', rms(L, 0.3, 1.0) < 1.0,
+      'rms %.2f' % rms(L, 0.3, 1.0))
+
+# note map selects the sample per note
+nmap = [0] * 180; nmap[108] = 1
+L, R = render_case('notemap', note_rows(108), useSample=True, noteMap=nmap,
+                   sampleList=[{'data': sine16(2048, 32), 'rate': 32000, 'loop': (0, 2048, 0)},
+                               {'data': sine16(2048, 16), 'rate': 32000, 'loop': (0, 2048, 0)}])
+f = peak_freq(L, 0.5, 1.5)
+check('note map selects sample 1 at note 108', abs(f - 250) < 10, 'f %.0f expect 250' % f)
+
+# a sample too big for the wave ROM is not loaded: square fallback
+big = sine16(270000, 4228)
+L, R = render_case('oversized', note_rows(108),
+                   sampleList=[{'data': big, 'rate': 32000, 'loop': (0, 270000, 0)}],
+                   useSample=True)
+f = peak_freq(L, 0.5, 1.5)
+check('oversized sample falls back to square', abs(f - 261.63) < 6 and rms(L, 0.5, 1.5) > 500,
+      'f %.1f rms %.0f' % (f, rms(L, 0.5, 1.5)))
+
+# level staging: PCM sine peak vs synth square RMS at the same settings
+# (core-level staging measured 1.0006 in probe_pcm; use AC signals because
+# the engine output high-pass eats DC)
+L, R = render_case('pcsinepeak', note_rows(108),
+                   sampleList=[{'data': sine16(2048, 32, 16384), 'rate': 32000, 'loop': (0, 2048, 0)}],
+                   useSample=True)
+pcm_peak = float(np.max(np.abs(L[int(0.5 * SR):int(1.5 * SR)])))
+L2, R2 = render_case('sqpeak', note_rows(108))
+sq_rms = rms(L2, 0.5, 1.5)
+ratio = pcm_peak / sq_rms if sq_rms > 0 else 0
+check('PCM staging matches synth square', 0.88 < ratio < 1.14,
+      'pcm peak %.0f sq rms %.0f ratio %.3f' % (pcm_peak, sq_rms, ratio))
+
+# tiled loop seam: 3000-cycle in a 4096 window is crossfaded, no wrap click
+L, R = render_case('seamfade', note_rows(108),
+                   sampleList=[{'data': sine16(3000, 50), 'rate': 32000, 'loop': (0, 3000, 0)}],
+                   useSample=True)
+segw = L[int(0.3 * SR):int(0.8 * SR)]
+peak = float(np.max(np.abs(segw)))
+maxstep = float(np.max(np.abs(np.diff(segw)))) if len(segw) > 1 else 0.0
+f = peak_freq(L, 0.3, 0.8)
+check('loop seam crossfaded (no wrap click)', maxstep < 0.32 * peak and abs(f - 533.3) < 12,
+      'f %.0f peak %.0f maxstep %.0f (%.2f of peak)' % (f, peak, maxstep, maxstep / peak if peak else 0))
 
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)

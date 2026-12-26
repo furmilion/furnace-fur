@@ -150,6 +150,21 @@ linear-pan effect 128 lands on chip pan 3 (both verified in rendered
 wavs; the test fixture's systemPan 0.5 halves the left ear in the wav
 and is accounted for in the expectations).
 
+Samples under the magnifier (`probe_pcm.cpp`, `chksla32.py`): sample
+advance is `exp2Fixed(pitchWord)/256` per frame (measured exact at
+powers of two, -0.23% at 22050/44100 center rates); a looped window
+wraps to its base every window-length frames, a one-shot mutes exactly
+at the window end after playing any encoded zeros; tiled loops whose
+cycle does not divide the window click at the wrap (9.6x the natural
+max step) unless the window is enlarged or its tail crossfaded - the
+platform does both. PCM staging matches synth staging (probe ratio
+1.0006, wrapper sine-peak/square-RMS 1.009). Fixture caveats found the
+hard way: rendered WAVs are 44100 Hz although the chip runs at 32000
+(engine resamples), and the engine output has a ~13 Hz DC high-pass
+(`blip_set_dc`) that eats DC and slow ramps in fixtures - use AC
+signals with short segments for those tests. v244 note maps store
+entries for notes 60..179 only.
+
 Samples + partial macros (Task 16, verified in `chksla32.py`): with
 "use sample" on, the partial plays the instrument's sample from a
 512 KiB wave ROM built by `renderSamples()` - power-of-two windows per
