@@ -818,10 +818,10 @@ const DivMemoryComposition* DivPlatformLA32::getMemCompo(int index) {
 //
 // Looping uses the chip window loop, which wraps to the window base -
 // the chip has no loop-start register. A looped sample's window content
-// is therefore its loop segment [loopStart, loopEnd) tiled across the
-// window (forward: the segment, backward: the segment reversed,
-// pingpong: the segment forth and back); the intro before loopStart is
-// not played for looped samples. When the cycle length does not divide
+// is therefore its prefix [0, loopEnd) tiled across the window:
+// loopStart is ignored and backward/pingpong modes degrade to a
+// forward loop (the sample editor warns about both, YM2608-style).
+// When the cycle length does not divide
 // the window length the wrap would click (measured in probe_pcm.cpp):
 // a slightly larger window is chosen when one wraps seamlessly,
 // otherwise the last 128 samples of the window are crossfaded into the
@@ -863,27 +863,13 @@ void DivPlatformLA32::renderSamples(int chipID) {
     const auto sampleVal = [data16, data8](unsigned int idx) -> int32_t {
       return data16 != NULL ? (int32_t)data16[idx] : ((int32_t)data8[idx] << 8);
     };
-    bool loop = s->loop && s->loopStart >= 0 && s->loopEnd > s->loopStart &&
-                (unsigned int)s->loopEnd <= len;
-    unsigned int segLen = loop ? (unsigned int)(s->loopEnd - s->loopStart) : 0;
-    unsigned int cycleLen = segLen;
-    if (loop && s->loopMode == DIV_SAMPLE_LOOP_PINGPONG && segLen > 1) {
-      cycleLen = 2 * segLen - 2;
-    }
-    const auto cycleVal = [this, s, segLen, cycleLen, &sampleVal, loop](unsigned int cpos) -> int32_t {
-      // position inside the loop cycle -> source sample value
-      if (!loop) return 0;
-      unsigned int idx;
-      if (s->loopMode == DIV_SAMPLE_LOOP_PINGPONG && segLen > 1) {
-        unsigned int p = cpos % cycleLen;
-        idx = p < segLen ? (unsigned int)(s->loopStart + p)
-                         : (unsigned int)(s->loopEnd - 2 - (int)(p - segLen));
-      } else if (s->loopMode == DIV_SAMPLE_LOOP_BACKWARD) {
-        idx = (unsigned int)(s->loopEnd - 1 - (int)(cpos % segLen));
-      } else {
-        idx = (unsigned int)(s->loopStart + (int)(cpos % segLen));
-      }
-      return sampleVal(idx);
+    // the loop is the sample prefix [0, loopEnd): the chip has no
+    // loop-start register and no backward/pingpong modes - both are
+    // degraded here and warned about in the sample editor
+    bool loop = s->loop && s->loopEnd > 0 && (unsigned int)s->loopEnd <= len;
+    unsigned int cycleLen = loop ? (unsigned int)s->loopEnd : 0;
+    const auto cycleVal = [cycleLen, &sampleVal, loop](unsigned int cpos) -> int32_t {
+      return loop ? sampleVal(cpos % cycleLen) : 0;
     };
     unsigned int need = loop ? cycleLen : len;
     int winLog2 = 0;

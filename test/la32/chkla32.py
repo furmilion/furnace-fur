@@ -387,15 +387,16 @@ def slope(x, t0, t1):
     t = np.arange(len(seg), dtype=np.float64)
     return float(np.polyfit(t, seg, 1)[0])
 
-# loopStart: the chip loops at its window base, so the loop segment is what
-# plays (the intro before loopStart is skipped for looped samples).
+# loopStart: the chip loops at its window base and has no loop-start
+# register, so the loop start is ignored (editor warns) and the sample
+# loops its prefix [0, loopEnd) from the very beginning.
 intro = sine16(1024, 8)      # 250 Hz at advance 1 if it were played
 segdata = sine16(3072, 48)   # 500 Hz at advance 1
 L, R = render_case('loopstart', note_rows(108),
                    sampleList=[{'data': intro + segdata, 'rate': 32000, 'loop': (1024, 4096, 0)}],
                    useSample=True)
 f = peak_freq(L, 0.01, 0.04)
-check('loopStart segment plays from the start', abs(f - 500) < 30, 'early f %.0f' % f)
+check('loopStart ignored: intro plays from the start', abs(f - 250) < 40, 'early f %.0f expect ~250 (intro)' % f)
 
 # pingpong loop: sawtooth ramp forth, then back (slope sign flips).
 # short 256-sample segment (63 Hz cycle) so the engine's ~13 Hz output
@@ -405,15 +406,15 @@ L, R = render_case('pingpong', note_rows(108),
                    sampleList=[{'data': ramp, 'rate': 32000, 'loop': (0, 256, 2)}],
                    useSample=True)
 s1 = slope(L, 0.0044, 0.0075); s2 = slope(L, 0.0094, 0.0144)
-check('pingpong loop reverses direction', s1 > 3.0 and s2 < -3.0,
-      'fwd slope %.2f back slope %.2f' % (s1, s2))
+check('pingpong loop degrades to forward loop', s1 > 3.0 and s2 > 3.0,
+      'pass1 slope %.2f pass2 slope %.2f (both forward)' % (s1, s2))
 
 # backward loop: segment reversed from the start
 L, R = render_case('backloop', note_rows(108),
                    sampleList=[{'data': ramp, 'rate': 32000, 'loop': (0, 256, 1)}],
                    useSample=True)
 s1 = slope(L, 0.0044, 0.0075)
-check('backward loop plays segment reversed', s1 < -3.0, 'slope %.2f' % s1)
+check('backward loop degrades to forward loop', s1 > 3.0, 'slope %.2f (forward)' % s1)
 
 # one-shot: sounds for its length, then the window's zero padding to the
 # window end (3072 samples in a 4096 window: silence from 96 ms)

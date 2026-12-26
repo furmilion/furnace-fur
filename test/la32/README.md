@@ -158,7 +158,10 @@ at the window end after playing any encoded zeros; tiled loops whose
 cycle does not divide the window click at the wrap (9.6x the natural
 max step) unless the window is enlarged or its tail crossfaded - the
 platform does both. PCM staging matches synth staging (probe ratio
-1.0006, wrapper sine-peak/square-RMS 1.009). Fixture caveats found the
+1.0006, wrapper sine-peak/square-RMS 1.009). Loop start points are ignored on LA32 (no loop-start register; the
+sample editor warns YM2608-style and the sample loops from its start),
+and backward/ping-pong modes degrade to a forward loop (editor warns)
+instead of being unrolled into the window. Fixture caveats found the
 hard way: rendered WAVs are 44100 Hz although the chip runs at 32000
 (engine resamples), and the engine output has a ~13 Hz DC high-pass
 (`blip_set_dc`) that eats DC and slow ramps in fixtures - use AC

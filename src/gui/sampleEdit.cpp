@@ -478,6 +478,11 @@ void FurnaceGUI::drawSampleWarning(DivSample* sample, int index, String &warnLoo
         SAMPLE_WARN(warnLength,_("GP: maximum sample length is 1015792 (one 1MiB bank)"));
       }
       break;
+    case DIV_SYSTEM_LA32:
+      if (sample->loop && sample->loopStart!=0) {
+        SAMPLE_WARN(warnLoopPos,_("LA32: loop start ignored (may only loop from the start of the sample)"));
+      }
+      break;
     default:
       break;
   }
@@ -485,6 +490,10 @@ void FurnaceGUI::drawSampleWarning(DivSample* sample, int index, String &warnLoo
     if (system==DIV_SYSTEM_ES5506) {
       if (sample->loopMode==DIV_SAMPLE_LOOP_BACKWARD) {
         SAMPLE_WARN(warnLoopMode,_("ES5506: backward loop mode isn't supported"));
+      }
+    } else if (system==DIV_SYSTEM_LA32) {
+      if (sample->loopMode!=DIV_SAMPLE_LOOP_FORWARD) {
+        SAMPLE_WARN(warnLoopMode,_("LA32: backward/ping-pong loop modes aren't supported"));
       }
     } else if (sample->loopMode!=DIV_SAMPLE_LOOP_FORWARD) {
       SAMPLE_WARN(warnLoopMode,_("backward/ping-pong only supported in Generic PCM DAC\nping-pong also on ES5506\nbackward/ping-pong also on GP"));
