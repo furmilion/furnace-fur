@@ -109,16 +109,22 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     ins2 += b'EN'
     def smp_chunk(sm):
         data8 = sm.get('data8')
-        depth = 8 if data8 is not None else 16
-        data = data8 if data8 is not None else sm['data']
-        n = len(data)
+        la32 = sm.get('dataLA32')
+        depth = 18 if la32 is not None else (8 if data8 is not None else 16)
+        data = la32 if la32 is not None else (data8 if data8 is not None else sm['data'])
+        n = sm['count'] if la32 is not None else len(data)
         lp = sm.get('loop')
         mode = lp[2] if lp else 0
         ls, le = (lp[0], lp[1]) if lp else (-1, -1)
         c = cstr(sm.get('name', 's')) + struct.pack('<III', n, sm.get('rate', SR), sm.get('rate', SR))
         c += bytes([depth, mode & 255, 0, 0]) + struct.pack('<ii', ls, le)
         c += struct.pack('<I', 0xffffffff) * 4
-        c += struct.pack('<%db' % n, *data) if data8 is not None else struct.pack('<%dh' % n, *data)
+        if la32 is not None:
+            c += data
+        elif data8 is not None:
+            c += struct.pack('<%db' % n, *data)
+        else:
+            c += struct.pack('<%dh' % n, *data)
         return c
 
     def build_pat(rows, chan):
@@ -344,17 +350,31 @@ f = peak_freq(L, 1.0, 2.0)
 check('PCM sample plays at native rate', abs(f - 500) < 15 and rms(L, 1.0, 2.0) > 100,
       'f %.1f rms %.1f' % (f, rms(L, 1.0, 2.0)))
 
-# Type macro (Ex1=5) [0,2] with 30-tick delay: square, then sample, no retrigger
-L, R = render_case('typemacro', note_rows(108), useSample=True, sampleData=SINE32,
-                   sampleRate=32000, sampleLoop=True, macros=[(5, [0, 2], 30)])
-f1 = peak_freq(L, 0.15, 0.45); f2 = peak_freq(L, 1.2, 2.0)
-check('type macro switches square->sample live', abs(f1 - 261.63) < 8 and abs(f2 - 500) < 15,
-      'f1 %.1f f2 %.1f' % (f1, f2))
+def harm_ratio(x, t0, t1, f0):
+    # 2nd harmonic magnitude relative to the fundamental:
+    # a 50% square has none, a sawtooth has ~1/2
+    a = int(t0 * SR); b = int(t1 * SR)
+    seg = np.asarray(x[a:b], dtype=np.float64)
+    seg = (seg - np.mean(seg)) * np.hanning(len(seg))
+    F = np.abs(np.fft.rfft(seg))
+    res = SR / float(len(seg))
+    def mag(f):
+        i = int(round(f / res))
+        return float(np.max(F[max(0, i - 1):i + 2]))
+    m1 = mag(f0)
+    return mag(2 * f0) / m1 if m1 > 0 else 0.0
 
-# Type macro without useSample: ignored, synth square from the slider
-L, R = render_case('typemacrooff', note_rows(108), sampleData=SINE32, macros=[(5, [2], 0)])
+# Type macro (Ex1=5) WITHOUT useSample: square (slider), then saw live
+L, R = render_case('typemacro', note_rows(108), macros=[(5, [0, 1], 30)])
+h1 = harm_ratio(L, 0.15, 0.45, 261.63); h2 = harm_ratio(L, 1.2, 2.0, 261.63)
+check('type macro switches square->saw live', h1 < 0.18 and h2 > 0.25,
+      '2nd harmonic %.2f -> %.2f expect ~0 -> ~0.5' % (h1, h2))
+
+# Type macro WITH useSample: ignored - the sample always plays
+L, R = render_case('typemacroin', note_rows(108), useSample=True, sampleData=SINE32,
+                   sampleRate=32000, sampleLoop=True, macros=[(5, [0], 0)])
 f = peak_freq(L, 0.5, 1.5)
-check('type macro ignored without useSample', abs(f - 261.63) < 8, 'f %.1f' % f)
+check('type macro ignored with useSample', abs(f - 500) < 15, 'f %.1f' % f)
 
 # cutoff macro (Ex2=6) [0] overrides the instrument cutoff 255 -> silent
 L, R = render_case('cutmacro', note_rows(108), macros=[(6, [0], 0)])
@@ -376,6 +396,16 @@ L, R = render_case('rampamacro', note_rows(108), cutoff=0x40, rampA=((255, 0x7f)
 early = rms(L, 0.1, 0.4); late = rms(L, 1.2, 2.0)
 check('ramp A level macro overrides chain', late < 0.02 * early,
       'early %.1f late %.1f' % (early, late))
+
+# ramp A rate macro (Ex8=19): a frozen stage rate (0) in the chain is
+# overridden fast - the filter ramp (ramp A offsets the cutoff) opens
+L, R = render_case('rampafrozen', note_rows(108), cutoff=0x40, rampA=((255, 0),))
+q = rms(L, 0.3, 0.8)
+L, R = render_case('rampafast', note_rows(108), cutoff=0x40, rampA=((255, 0),),
+                   macros=[(19, [127], 0)])
+o = rms(L, 0.3, 0.8)
+check('ramp A rate macro (Ex8) overrides stage rate', o > 500 and o > 3.0 * q,
+      'frozen rms %.0f override rms %.0f' % (q, o))
 
 # --- samples under the magnifier: loop modes, depths, ROM packing -------------
 def sine16(n, cycles, amp=16000):
@@ -463,14 +493,52 @@ L, R = render_case('notemap', note_rows(108), useSample=True, noteMap=nmap,
 f = peak_freq(L, 0.5, 1.5)
 check('note map selects sample 1 at note 108', abs(f - 250) < 10, 'f %.0f expect 250' % f)
 
-# a sample too big for the wave ROM is not loaded: square fallback
+# a sample too big for the wave ROM (window > 128 pages) is not
+# loaded: complete silence, never a synth fallback
 big = sine16(270000, 4228)
 L, R = render_case('oversized', note_rows(108),
                    sampleList=[{'data': big, 'rate': 32000, 'loop': (0, 270000, 0)}],
                    useSample=True)
+check('oversized sample silent (not loaded)', rms(L, 0.5, 1.5) < 1.0,
+      'rms %.2f' % rms(L, 0.5, 1.5))
+
+# the largest window (128 pages = 262144 samples) fits the 1 MiB ROM
+L, R = render_case('bigfit', note_rows(108), useSample=True,
+                   sampleList=[{'data': sine16(200000, 6250), 'rate': 32000,
+                                'loop': (0, 200000, 0)}])
 f = peak_freq(L, 0.5, 1.5)
-check('oversized sample falls back to square', abs(f - 261.63) < 6 and rms(L, 0.5, 1.5) > 500,
-      'f %.1f rms %.0f' % (f, rms(L, 0.5, 1.5)))
+check('200000-sample loop fits 1 MiB ROM', abs(f - 1000) < 15 and rms(L, 0.5, 1.5) > 500,
+      'f %.0f rms %.0f' % (f, rms(L, 0.5, 1.5)))
+
+# ROM packing exhaustion: the second sample's window no longer fits
+# after the first one - not loaded, silent (first sample unaffected)
+L, R = render_case('packfull', note_rows(108), useSample=True, initSample=1,
+                   sampleList=[{'data': sine16(131072, 2048), 'rate': 32000,
+                                'loop': (0, 131072, 0)},
+                               {'data': sine16(200000, 3125), 'rate': 32000,
+                                'loop': (0, 200000, 0)}])
+check('sample that no longer fits is silent', rms(L, 0.5, 1.0) < 1.0,
+      'rms %.2f' % rms(L, 0.5, 1.0))
+
+# LA32 stored format (depth 18): raw chip ROM pairs encoded with the
+# 14-bit log law - the editor format named "LA32"
+def la32_pairs(vals):
+    out = bytearray()
+    for m in vals:
+        lg = 0
+        if m != 0:
+            v = 16383 + 1024 * math.log2(abs(m) / 32767)
+            lg = int(round(max(0, min(16383, v))))
+        out.append((128 if m < 0 else 0) | ((lg >> 6) & 0x7f))
+        out.append(((lg >> 13) & 1) << 6 | (lg & 0x3f))
+    return bytes(out)
+
+L, R = render_case('la32fmt', note_rows(108), useSample=True,
+                   sampleList=[{'dataLA32': la32_pairs(sine16(2048, 32)),
+                                'count': 2048, 'rate': 32000, 'loop': (0, 2048, 0)}])
+f = peak_freq(L, 0.5, 1.5)
+check('LA32-format sample plays', abs(f - 500) < 15 and rms(L, 0.5, 1.5) > 800,
+      'f %.0f rms %.0f' % (f, rms(L, 0.5, 1.5)))
 
 # level staging: PCM sine peak vs synth square RMS at the same settings
 # (core-level staging measured 1.0006 in probe_pcm; use AC signals because

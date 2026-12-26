@@ -203,9 +203,9 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
 
   if (ImGui::BeginTabItem("Roland LA32")) {
     // --- synth parameters -------------------------------------------------
-    // with "use sample" on, the wave comes from the Type macro instead
-    // (0 square, 1 sawtooth, 2 sample; no Type macro = sample), so this
-    // slider is hidden entirely
+    // with "use sample" on, the partial always plays the sample (the
+    // synth wave and the Type macro are not consulted), so this slider
+    // is hidden entirely
     if (!ins->amiga.useSample) {
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Wave"));
@@ -216,7 +216,7 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
       la.wave=(unsigned char)wave;
       PARAMETER;
     }
-    ImGui::SetItemTooltip("%s",_("0 = square wave, 1 = sawtooth wave\nthe sawtooth partial rings an octave above the square fundamental;\nthe engine compensates by programming it one octave lower\n\nwith Use sample on (Sample tab) this slider is hidden: the Type macro\n(0 square, 1 sawtooth, 2 sample) selects the wave live instead,\nand without a Type macro the sample plays"));
+    ImGui::SetItemTooltip("%s",_("0 = square wave, 1 = sawtooth wave\nthe sawtooth partial rings an octave above the square fundamental;\nthe engine compensates by programming it one octave lower\n\nwith Use sample on (Sample tab) this slider is hidden and the sample\nalways plays; the Type macro is hidden there too"));
     ImGui::SameLine();
     static const char* const waveCap[2]={"Square","Sawtooth"};
     ImGui::TextDisabled("%s",_(waveCap[wave]));
@@ -295,14 +295,18 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     // single pan macro (8 chip positions), stored in the PanL slot
     macroList.push_back(FurnaceGUIMacroDesc(_("Panning"),&ins->std.panLMacro,0,7,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Pitch"),&ins->std.pitchMacro,-2048,2047,160,uiColors[GUI_COLOR_MACRO_PITCH],true,macroRelativeMode));
-    // partial macros (Ex1..Ex7)
-    macroList.push_back(FurnaceGUIMacroDesc(_("Type"),&ins->std.ex1Macro,0,2,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    // partial macros (Ex1..Ex8); the Type macro only exists without
+    // "use sample" - with it on, the partial always plays the sample
+    if (!ins->amiga.useSample) {
+      macroList.push_back(FurnaceGUIMacroDesc(_("Type"),&ins->std.ex1Macro,0,1,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    }
     macroList.push_back(FurnaceGUIMacroDesc(_("Cutoff"),&ins->std.ex2Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Resonance"),&ins->std.ex3Macro,0,31,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Resonance decay"),&ins->std.ex4Macro,0,7,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Ramp A level"),&ins->std.ex5Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Pulse width"),&ins->std.ex6Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Ring modulation"),&ins->std.ex7Macro,0,1,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    macroList.push_back(FurnaceGUIMacroDesc(_("Ramp A rate"),&ins->std.ex8Macro,0,127,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     drawMacros(macroList,macroEditStateMacros,ins);
     ImGui::EndTabItem();
   }

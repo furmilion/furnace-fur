@@ -23,11 +23,14 @@
  * time-multiplexed partial slots; one frame of 32 slots is one output
  * sample, so the chip rate is 32000 Hz. Each Furnace channel here is one
  * partial slot. Synth partials (square/sawtooth) and PCM partials
- * (512 KiB wave ROM built from the song's samples, encoded in the chip's
+ * (1 MiB wave ROM built from the song's samples, encoded in the chip's
  * 14-bit log format - encoder law measured in test/la32/probe_la32.cpp).
- * The partial type is selected per note by the Type macro (Ex1) when the
- * instrument's "use sample" is on, and can switch live mid-note without
- * retriggering (measured in test/la32/probe_switch.cpp).
+ * With "use sample" on the partial always plays the sample (a sample
+ * that did not fit the ROM plays the reserved silent page - never a
+ * synth fallback). Without it, the wave is square/sawtooth from the
+ * instrument slider, or from the Type macro (Ex1) when present; the
+ * synth type can switch live mid-note without retriggering (measured
+ * in test/la32/probe_switch.cpp).
  *
  * Pitch: the pitch register is a straight log2 (fraction in 1/4096
  * octave). Measured: freq = 32000 * exp2Fixed(word) / 2^19 with
@@ -65,6 +68,10 @@
 #include <string.h>
 #include <math.h>
 
+// reserved last page of the 1 MiB wave ROM: empty and not-loaded
+// samples read it, so they stay silent instead of aliasing a window
+static const int LA32_SILENT_PAGE = 255;
+
 #define LA32_RATE 32000
 #define LA32_CHANS 32
 
@@ -89,6 +96,8 @@ int DivPlatformLA32::rampLevel(int ch, int which) {
 void DivPlatformLA32::programRamp(int ch, int which, int level, int rate) {
   if (level < 0) level = 0;
   if (level > 255) level = 255;
+  // the Ex8 macro overrides the ramp A (filter) rate of every stage
+  if (which == 0 && chan[ch].effRampARate >= 0) rate = chan[ch].effRampARate;
   int rawLevel = level;
   if (which == 1) {
     // the ramp level is a 14-bit LOG level (level << 6, the same law as
@@ -304,11 +313,10 @@ bool DivPlatformLA32::sampleUsable(int s) {
 // Resolve the effective partial state (type, sample, synth parameters)
 // from the instrument and the current macro values. Called at key-on
 // (after the tick's macro advance, so first macro values are in) and on
-// instrument change. Macro assignment: Ex1 type (0 square, 1 sawtooth,
-// 2 sample - only consulted when "use sample" is on; without a Type
-// macro, useSample plays the sample), Ex2 cutoff, Ex3 resonance,
+// instrument change. Macro assignment: Ex1 type (0 square, 1 sawtooth -
+// only consulted WITHOUT "use sample"), Ex2 cutoff, Ex3 resonance,
 // Ex4 resonance decay, Ex5 ramp A level, Ex6 pulse width, Ex7 ring,
-// PanL slot = single 8-level pan macro.
+// Ex8 ramp A rate, PanL slot = single 8-level pan macro.
 void DivPlatformLA32::refreshInsParams(int ch) {
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
   chan[ch].sample = -1;
@@ -318,14 +326,20 @@ void DivPlatformLA32::refreshInsParams(int ch) {
   }
   int t;
   if (ins->amiga.useSample) {
-    t = ins->std.ex1Macro.len > 0 ? chan[ch].std.ex1.val : 2;
-    if (t < 0) t = 0;
-    if (t > 2) t = 2;
+    // always PCM: when the sample is not loaded the partial reads the
+    // reserved silent page (see writePartialRegs) - no synth fallback
+    t = 2;
   } else {
     t = ins->la32.wave == 1 ? 1 : 0;
+    if (ins->std.ex1Macro.len > 0) {
+      int v = chan[ch].std.ex1.val;
+      if (v < 0) v = 0;
+      if (v > 1) v = 1;
+      t = v;
+    }
   }
-  if (t == 2 && !sampleUsable(chan[ch].sample)) t = 0;
   chan[ch].type = t;
+  chan[ch].effRampARate = ins->std.ex8Macro.len > 0 ? (chan[ch].std.ex8.val & 127) : -1;
   chan[ch].effCutoff = ins->std.ex2Macro.len > 0 ? (chan[ch].std.ex2.val & 255) : ins->la32.cutoff;
   chan[ch].effResonance = ins->std.ex3Macro.len > 0 ? (chan[ch].std.ex3.val & 31) : ins->la32.resonance;
   chan[ch].effResDecay = ins->std.ex4Macro.len > 0 ? (chan[ch].std.ex4.val & 7) : ins->la32.resonanceDecay;
@@ -343,8 +357,9 @@ void DivPlatformLA32::refreshInsParams(int ch) {
 void DivPlatformLA32::writeRampAMacro(int ch) {
   int lvl = chan[ch].std.ex5.val & 255;
   int cur = rampLevel(ch, 0);
+  int rate = chan[ch].effRampARate >= 0 ? chan[ch].effRampARate : 0x7f;
   writeWord(ch, LA32_R0_RAMP_A,
-            (unsigned short)((lvl << 8) | (lvl < cur ? 0x80 : 0) | 0x7f));
+            (unsigned short)((lvl << 8) | (lvl < cur ? 0x80 : 0) | (rate & 0x7f)));
   chan[ch].rampATarget = -1;
   chan[ch].rampAZero = false;
 }
@@ -352,13 +367,18 @@ void DivPlatformLA32::writeRampAMacro(int ch) {
 void DivPlatformLA32::writePartialRegs(int ch) {
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
   unsigned short pair = (unsigned short)((ins->la32.outputPair & 3) << 3);
-  if (chan[ch].type == 2 && sampleUsable(chan[ch].sample)) {
+  if (chan[ch].type == 2) {
     // PCM partial: both waves read the sample's window; wave 1's gain
     // (ramp A) is parked at 0 by the sequencer, so the sample plays
     // through wave 2 with the ramp B amplitude envelope (non-interpolated
     // PCM also ring-modulates correctly, unlike interpolated PCM).
-    int page = samplePage[chan[ch].sample];
-    int nib = (sampleLoop[chan[ch].sample] ? 8 : 0) | (sampleWindowLog2[chan[ch].sample] & 7);
+    // a sample that is not loaded (did not fit the ROM, not rendered,
+    // or no sample selected) reads the reserved silent page instead:
+    // silence, never a synth fallback
+    bool loaded = sampleUsable(chan[ch].sample);
+    int page = loaded ? samplePage[chan[ch].sample] : LA32_SILENT_PAGE;
+    int nib = loaded ? ((sampleLoop[chan[ch].sample] ? 8 : 0) |
+                        (sampleWindowLog2[chan[ch].sample] & 7)) : 0;
     writeWord(ch, LA32_R1_SYNTH, (unsigned short)((page << 8) | page));
     unsigned short r4 = (unsigned short)((nib << 12) | (nib << 8) | 0x80 |
                                          (chan[ch].effRing ? 0x20 : 0) | pair);
@@ -542,22 +562,32 @@ void DivPlatformLA32::tick(bool sysTick) {
       if (chan[i].activePitch && !chan[i].pendingPitch) writePan(i);
     }
 
-    // partial macros: Ex1 type (live switch), Ex2 cutoff, Ex3 resonance,
-    // Ex4 resonance decay, Ex5 ramp A level, Ex6 pulse width, Ex7 ring.
+    // partial macros: Ex1 type (live synth switch), Ex2 cutoff, Ex3
+    // resonance, Ex4 resonance decay, Ex5 ramp A level, Ex6 pulse width,
+    // Ex7 ring, Ex8 ramp A rate.
     // Values are stored into the effective state as they arrive; register
     // writes happen on sounding partials (key-on resolves everything via
     // refreshInsParams).
     {
       DivInstrument* ins = parent->getIns(chan[i].ins, DIV_INS_LA32);
       bool live = chan[i].activePitch && !chan[i].pendingPitch;
-      if (ins->amiga.useSample && chan[i].std.ex1.had) {
+      if (!ins->amiga.useSample && chan[i].std.ex1.had) {
         int nt = chan[i].std.ex1.val;
         if (nt < 0) nt = 0;
-        if (nt > 2) nt = 2;
-        if (nt == 2 && !sampleUsable(chan[i].sample)) nt = 0;
+        if (nt > 1) nt = 1;
         if (nt != chan[i].type) {
           chan[i].type = nt;
           if (live) applyTypeSwitch(i);
+        }
+      }
+      if (chan[i].std.ex8.had) {
+        chan[i].effRampARate = chan[i].std.ex8.val & 127;
+        if (live && chan[i].type != 2) {
+          if (chan[i].rampAByMacro) {
+            writeRampAMacro(i);
+          } else {
+            programStage(i, 0);
+          }
         }
       }
       bool synthDirty = false;
@@ -790,7 +820,7 @@ const void* DivPlatformLA32::getSampleMem(int index) {
 }
 
 size_t DivPlatformLA32::getSampleMemCapacity(int index) {
-  return index == 0 ? 0x80000 : 0;
+  return index == 0 ? 0x100000 : 0;
 }
 
 size_t DivPlatformLA32::getSampleMemUsage(int index) {
@@ -806,16 +836,16 @@ const DivMemoryComposition* DivPlatformLA32::getMemCompo(int index) {
   return index == 0 ? &memCompo : NULL;
 }
 
-// Build the 512 KiB PCM wave ROM from the song's samples, encoded in the
-// chip's 14-bit log format (measured in test/la32/probe_la32.cpp:
+// Build the 1 MiB PCM wave ROM from the song's samples, encoded in
+// the chip's 14-bit log format (measured in test/la32/probe_la32.cpp:
 // log = clamp(round(3FFFh + 1024*log2(|m|/32767)), 0, 3FFFh), sign in
-// bit 7 of the first byte). Each sample gets a power-of-two page window
-// (2048 samples per page); samples are packed sequentially (each
-// window aligned to its own size) into pages
-// 0..126 and a sample that does not fit simply is not loaded (the
-// partial falls back to a square wave). Page 127 is reserved as a shared
-// silent page for empty samples, so they never alias another sample's
-// window.
+// bit 7 of the first byte). Each sample gets a power-of-two page
+// window (2048 samples per page, at most 128 pages = 262144 samples);
+// samples are packed sequentially (each window aligned to its own
+// size) into pages 0..254 and a sample that does not fit simply is
+// not loaded (the partial then plays the reserved silent page: no
+// sound at all). Page 255 is reserved as a shared silent page for
+// empty and unloaded samples, so they never alias another sample.
 //
 // Looping uses the chip window loop, which wraps to the window base -
 // the chip has no loop-start register. A looped sample's window content
@@ -830,17 +860,17 @@ const DivMemoryComposition* DivPlatformLA32::getMemCompo(int index) {
 // window's zero padding until the chip mutes the read at the window end.
 void DivPlatformLA32::renderSamples(int chipID) {
   if (parent == NULL) return;
-  pcmRom.assign(0x80000, 0);
+  pcmRom.assign(0x100000, 0);
   memCompo=DivMemoryComposition();
   memCompo.name="Wave ROM";
-  memCompo.capacity=0x80000;
+  memCompo.capacity=0x100000;
   int n = parent->song.sampleLen;
-  samplePage.assign(n, -1);
+  samplePage.assign(n, LA32_SILENT_PAGE);
   sampleWindowLog2.assign(n, 0);
   sampleLoop.assign(n, 0);
   sampleLoaded.assign(n, 0);
   int pageCursor = 0;
-  const int usablePages = 127; // page 127 stays silent for empty samples
+  const int usablePages = 255; // page 255 stays silent (empty/unloaded samples)
   for (int i = 0; i < n; i++) {
     DivSample* s = parent->song.sample[i];
     if (s == NULL) continue;
@@ -961,7 +991,7 @@ void DivPlatformLA32::renderSamples(int chipID) {
   }
   romUsed = (size_t)pageCursor * 4096;
   memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED,"Silent page",-1,
-                                            (size_t)usablePages * 4096, (size_t)0x80000));
+                                            (size_t)usablePages * 4096, (size_t)0x100000));
   memCompo.used=romUsed;
   memCompo.memory=pcmRom.data();
   la32.setPcmRom(pcmRom);
@@ -1022,9 +1052,9 @@ void DivPlatformLA32::quit() {
 
 DivPlatformLA32::DivPlatformLA32():
   romUsed(0) {
-  pcmRom.assign(0x80000, 0);
+  pcmRom.assign(0x100000, 0);
   memCompo.name="Wave ROM";
-  memCompo.capacity=0x80000;
+  memCompo.capacity=0x100000;
   memCompo.memory=pcmRom.data();
 }
 

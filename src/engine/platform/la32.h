@@ -51,6 +51,7 @@ class DivPlatformLA32: public DivDispatch {
       int effCutoff, effPulseWidth, effResonance, effResDecay;
       bool effRing;
       bool rampAByMacro;  // ramp A level is owned by the Ex5 macro
+      int effRampARate;   // Ex8 override of the ramp A rate, -1 = chain rates
       unsigned char rampAPos, rampBPos, relPos;
       int rampATarget, rampBTarget; // byte level being ramped to, -1 = idle
       int rampADir, rampBDir;       // +1 up, -1 down (valid while target >= 0)
@@ -84,6 +85,7 @@ class DivPlatformLA32: public DivDispatch {
         effResDecay(0),
         effRing(false),
         rampAByMacro(false),
+        effRampARate(-1),
         rampAPos(0),
         rampBPos(0),
         relPos(0),
@@ -111,7 +113,7 @@ class DivPlatformLA32: public DivDispatch {
 
     la32Lib::LA32 la32;
 
-    // PCM wave ROM (512 KiB) built from the song's samples, encoded in
+    // PCM wave ROM (1 MiB) built from the song's samples, encoded in
     // the chip's 14-bit log format; per-sample placement into pages.
     std::vector<uint8_t> pcmRom;
   DivMemoryComposition memCompo;

@@ -611,8 +611,9 @@ struct DivInstrumentLA32Envelope {
 // fields - useSample/initSample/noteMap - as on the GP platform).
 struct DivInstrumentLA32 {
   // waveform (synth slider): 0 = square, 1 = sawtooth. (wave == 2 was a
-  // reserved PCM value in early dev builds; the PCM type is now selected
-  // by the Type macro when "use sample" is on - see the platform.) the sawtooth
+  // reserved PCM value in early dev builds; PCM is now selected by the
+  // shared "use sample" fields, and the Type macro only picks between
+  // square/sawtooth - see the platform.) the sawtooth
   // partial rings an octave above the square fundamental for the same
   // pitch word (measured), the platform compensates when programming pitch.
   unsigned char wave;

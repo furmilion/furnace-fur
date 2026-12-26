@@ -306,6 +306,9 @@ int DivSample::getSampleOffset(int offset, int length, DivSampleDepth depth) {
       case DIV_SAMPLE_DEPTH_FCE_DPCM:
         off=4+offset;
         break;
+      case DIV_SAMPLE_DEPTH_LA32:
+        off=offset*2;
+        break;
       default:
         break;
     }
@@ -382,6 +385,10 @@ int DivSample::getSampleOffset(int offset, int length, DivSampleDepth depth) {
         off=4+offset;
         len=4+length;
         break;
+      case DIV_SAMPLE_DEPTH_LA32:
+        off=offset*2;
+        len=length*2;
+        break;
       default:
         break;
     }
@@ -450,6 +457,9 @@ int DivSample::getEndPosition(DivSampleDepth depth) {
       break;
     case DIV_SAMPLE_DEPTH_FCE_DPCM:
       off=lengthFCE;
+      break;
+    case DIV_SAMPLE_DEPTH_LA32:
+      off=lengthLA32;
       break;
     default:
       break;
@@ -637,6 +647,12 @@ bool DivSample::initInternal(DivSampleDepth d, int count) {
       dataFCE[3]=(count>>24)&0xff;
       break;
     }
+    case DIV_SAMPLE_DEPTH_LA32: // LA32 wave ROM pairs (2 bytes per sample)
+      if (dataLA32!=NULL) delete[] dataLA32;
+      lengthLA32=count*2;
+      dataLA32=new unsigned char[lengthLA32+32];
+      memset(dataLA32,0,lengthLA32+32);
+      break;
     case DIV_SAMPLE_DEPTH_VOX: // VOX
       if (dataVOX!=NULL) delete[] dataVOX;
       lengthVOX=(count+1)/2;
@@ -920,6 +936,8 @@ void DivSample::convert(DivSampleDepth newDepth, unsigned int formatMask) {
       // set the sample count from the delta count, which added one sample at
       // the loop start, cut the sample down to loopEnd when the loop ended
       // early, and padded one-shots up to a multiple of 16).
+      break;
+    case DIV_SAMPLE_DEPTH_LA32: // LA32: one stored pair per sample, nothing to round
       break;
     case DIV_SAMPLE_DEPTH_VOX: // VOX
       setSampleCount((samples+1)&(~1));
@@ -1732,6 +1750,26 @@ void DivSample::render(unsigned int formatMask) {
           fceDecodeDisplay(dataFCE,lengthFCE,data16,samples,lead,seamPos,hasSeam);
         }
         break;
+      case DIV_SAMPLE_DEPTH_LA32: { // LA32 wave ROM pairs (Roland LA32)
+        // stored form is exactly the chip's wave ROM format: 2 bytes per
+        // sample, first byte = sign<<7 | (log>>6)&7f, second byte =
+        // ((log>>13)&1)<<6 | (log&3f), amplitude proportional to
+        // 2^(log/1024); log 0 is silence. Decoding inverts the encoder
+        // below (the same law the LA32 platform uses to build its ROM),
+        // so the waveform the editor draws is the one the chip plays.
+        for (unsigned int i=0; i<samples; i++) {
+          unsigned char b0=dataLA32[i*2], b1=dataLA32[i*2+1];
+          unsigned int lg=((b0&0x7f)<<6)|(b1&0x3f)|(((b1>>6)&1)<<13);
+          int v=0;
+          if (lg>0) {
+            v=(int)lround(32767.0*pow(2.0,((double)lg-16383.0)/1024.0));
+            if (v>32767) v=32767;
+            if (b0&0x80) v=-v;
+          }
+          data16[i]=(short)v;
+        }
+        break;
+      }
       default:
         return;
     }
@@ -2014,6 +2052,21 @@ void DivSample::render(unsigned int formatMask) {
       this->fceSeam=fceSeam;
     }
   }
+  if (NOT_IN_FORMAT(DIV_SAMPLE_DEPTH_LA32)) { // LA32 wave ROM pairs (Roland LA32)
+    if (!initInternal(DIV_SAMPLE_DEPTH_LA32,samples)) return;
+    for (unsigned int i=0; i<samples; i++) {
+      int m=data16[i];
+      unsigned int lg=0;
+      if (m!=0) {
+        double v=16383.0+1024.0*(log(fabs((double)m)/32767.0)/log(2.0));
+        if (v<0) v=0;
+        if (v>16383) v=16383;
+        lg=(unsigned int)lround(v);
+      }
+      dataLA32[i*2]=(unsigned char)((m<0?0x80:0)|((lg>>6)&0x7f));
+      dataLA32[i*2+1]=(unsigned char)(((lg>>13)&1)<<6|(lg&0x3f));
+    }
+  }
   if (NOT_IN_FORMAT(DIV_SAMPLE_DEPTH_VOX)) { // VOX
     if (!initInternal(DIV_SAMPLE_DEPTH_VOX,samples)) return;
     oki_encode(data16,dataVOX,samples);
@@ -2133,6 +2186,8 @@ void* DivSample::getCurBuf() {
       return data16;
     case DIV_SAMPLE_DEPTH_FCE_DPCM:
       return dataFCE;
+    case DIV_SAMPLE_DEPTH_LA32:
+      return dataLA32;
     default:
       return NULL;
   }
@@ -2175,6 +2230,8 @@ unsigned int DivSample::getCurBufLen() {
       return length16;
     case DIV_SAMPLE_DEPTH_FCE_DPCM:
       return lengthFCE;
+    case DIV_SAMPLE_DEPTH_LA32:
+      return lengthLA32;
     default:
       return 0;
   }
@@ -2289,4 +2346,5 @@ DivSample::~DivSample() {
   if (data12) delete[] data12;
   if (data4) delete[] data4;
   if (dataFCE) delete[] dataFCE;
+  if (dataLA32) delete[] dataLA32;
 }

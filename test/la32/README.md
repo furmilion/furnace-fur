@@ -53,7 +53,8 @@ Peak output at ramp target `D0h` was only ~1007 of 32767 — the platform
 needs output gain staging (like GP).
 
 PCM addressing: position within a 2048-sample page, page byte (bit 7 = A19,
-so the ROM space is 512 KiB); a wave window is `2^sizeLog2` pages, aligned
+so the ROM space is 1 MiB - the probe loaded only the lower 512 KiB);
+a wave window is `2^sizeLog2` pages, aligned
 to its size, loop or one-shot. Playback advances `increment/256`
 samples/frame, so a sample recorded at 32 kHz plays at natural speed for
 pitch word `5000h`-ish scaling: `increment = 256 * noteFreq/baseFreq`.
@@ -174,18 +175,24 @@ entries for notes 60..179 only.
 
 Samples + partial macros (Task 16, verified in `chksla32.py`): with
 "use sample" on, the partial plays the instrument's sample from a
-512 KiB wave ROM built by `renderSamples()` - power-of-two windows per
-sample, forward-loop samples tile `[0, loopEnd)`, empty/oversized
-samples fall back to square. PCM pitch is centred so the sample's center
-rate plays at note `108` (C-4). Ramp B carries the amplitude envelope in
-PCM mode too (ramp A is parked at 0, it would be the wave-1 gain).
-A Type macro (Ex1: 0 square / 1 saw / 2 PCM, only consulted with
-"use sample" on; absent macro means PCM) switches a sounding partial
-live without retriggering - chip phase/ramp state is shared across the
-type bit. Ex2-Ex7 override cutoff/resonance/resonance-decay/ramp-A
-level/pulse width/ring live; Ex5 (ramp A level) bypasses the ramp A
-chain. The single Panning macro (PanL slot, 0..7) writes the chip pan
-register directly.
+1 MiB wave ROM built by `renderSamples()` - power-of-two windows per
+sample (at most 128 pages = 262144 samples; page 255 is the silent
+page), forward-loop samples tile `[0, loopEnd)`, empty samples play
+the silent page, and a sample that does not fit is not loaded and the
+partial is silent (no synth fallback). Samples may also be stored in
+the native `LA32` editor format (depth 18: raw chip log pairs - the
+codec lives in `DivSample::render`). PCM pitch is centred so the
+sample's center rate plays at note `108` (C-4). Ramp B carries the
+amplitude envelope in PCM mode too (ramp A is parked at 0, it would
+be the wave-1 gain). The Type macro (Ex1: 0 square / 1 saw) is only
+consulted WITHOUT "use sample" (with it on, the partial always plays
+the sample and the macro row is hidden in the GUI); it switches a
+sounding synth partial live without retriggering - chip phase/ramp
+state is shared across the type bit. Ex2-Ex7 override
+cutoff/resonance/resonance-decay/ramp-A level/pulse width/ring live;
+Ex5 (ramp A level) bypasses the ramp A chain; Ex8 overrides the ramp
+A (filter) rate of every stage. The single Panning macro (PanL slot,
+0..7) writes the chip pan register directly.
 
 Two integration traps found by measurement, both fixed:
 the platform must answer `DIV_CMD_GET_VOLMAX` with 255, otherwise
