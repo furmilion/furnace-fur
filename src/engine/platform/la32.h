@@ -61,9 +61,8 @@ class DivPlatformLA32: public DivDispatch {
       int fxResDecay;     // 27xx bits 5-7
       int fxOutputPair;   // 28xx
       int fxRing;         // 29xx
-      int fxRampRate[2];  // 22xx/24xx armed manual ramp rate, -1 = none
-      int fxRampDir[2];   // armed direction: 0 up, 1 down, -1 = infer
-      bool manualRamp[2]; // ramp is owned by a 23xx/25xx manual target
+      int fxRampRate[2];  // 22xx/24xx manual ramp rate, -1 = none
+      bool manualRamp[2]; // ramp is owned by a 22xx/23xx (24xx/25xx) manual ramp
       bool rampAByMacro;  // ramp A level is owned by the Ex5 macro
       int effRampARate;   // Ex8 override of the ramp A rate, -1 = chain rates
       int effRampBRate;   // Ex9 override of the ramp B rate, -1 = chain rates
@@ -108,7 +107,6 @@ class DivPlatformLA32: public DivDispatch {
         fxOutputPair(-1),
         fxRing(-1),
         fxRampRate{-1,-1},
-        fxRampDir{-1,-1},
         manualRamp{false,false},
         rampAByMacro(false),
         effRampARate(-1),
@@ -164,7 +162,7 @@ class DivPlatformLA32: public DivDispatch {
     // scaled by the channel volume (outVol); the chip has no separate
     // volume stage, and the group modulation amplitude word is shared
     // between 8 partials, so the envelope levels carry the tracker volume.
-    void programRamp(int ch, int which, int level, int rate, int dirForce=-1);
+    void programRamp(int ch, int which, int level, int rate);
     void programStage(int ch, int which);
     void advanceChain(int ch, int which);
     // a ramp stage finished: manual (23xx/25xx) ramps hold their level,

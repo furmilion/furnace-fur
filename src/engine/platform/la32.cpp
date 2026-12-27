@@ -98,7 +98,7 @@ int DivPlatformLA32::rampLevel(int ch, int which) {
   return (int)((la32.voice(ch).state.rampCounter[which] >> 18) & 0xff);
 }
 
-void DivPlatformLA32::programRamp(int ch, int which, int level, int rate, int dirForce) {
+void DivPlatformLA32::programRamp(int ch, int which, int level, int rate) {
   if (level < 0) level = 0;
   if (level > 255) level = 255;
   // the Ex8 macro overrides the ramp A (filter) rate of every stage
@@ -127,10 +127,7 @@ void DivPlatformLA32::programRamp(int ch, int which, int level, int rate, int di
     }
   }
   int cur = rampLevel(ch, which);
-  // dirForce (manual ramp effects): 0 = force up, 1 = force down; a
-  // direction pointing away from the target makes the chip complete
-  // (snap to the target) at once
-  bool down = dirForce >= 0 ? (dirForce == 1) : (level < cur);
+  bool down = level < cur;
   writeWord(ch, which ? LA32_R2_RAMP_B : LA32_R0_RAMP_A,
             (unsigned short)((level << 8) | (down ? 0x80 : 0) | (rate & 0x7f)));
   int& tgt = which ? chan[ch].rampBTarget : chan[ch].rampATarget;
@@ -853,19 +850,25 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       // 22xx/24xx: the rate (bits 0-6) always takes effect - it is
       // armed for the next 23xx/25xx and, while a ramp target is
       // active, the running ramp is reprogrammed at the new rate at
-      // once (direction unchanged). the direction (bit 7: 0 up,
-      // 1 down) is only taken while no ramp target is active (idle
-      // or just reached); it then applies to the next 23xx/25xx.
+      // once (target and direction unchanged). the direction bit
+      // (bit 7) writes the target byte itself: up (0) aims the ramp
+      // at 255, down (1) at 0, so it crawls to that extreme from
+      // anywhere. that only happens while no ramp target is active
+      // (idle or just reached); with a target active the bit is
+      // ignored.
       int which = c.cmd == DIV_CMD_LA32_RAMP_A_RATE ? 0 : 1;
       int tgt = which ? chan[c.chan].rampBTarget : chan[c.chan].rampATarget;
       chan[c.chan].fxRampRate[which] = c.value & 127;
+      bool live = chan[c.chan].activePitch && !chan[c.chan].pendingPitch &&
+                  !(which == 0 && (chan[c.chan].type == 2 || chan[c.chan].rampAByMacro));
       if (tgt < 0) {
-        chan[c.chan].fxRampDir[which] = (c.value >> 7) & 1;
-      } else if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch &&
-                 !(which == 0 && (chan[c.chan].type == 2 || chan[c.chan].rampAByMacro))) {
+        if (live) {
+          chan[c.chan].manualRamp[which] = true;
+          programRamp(c.chan, which, (c.value >> 7) & 1 ? 0 : 255, c.value & 127);
+        }
+      } else if (live) {
         int lvl = which ? chan[c.chan].rampBStageLevel : tgt;
-        int dir = which ? (chan[c.chan].rampBDir < 0 ? 1 : 0) : (chan[c.chan].rampADir < 0 ? 1 : 0);
-        programRamp(c.chan, which, lvl, c.value & 127, dir);
+        programRamp(c.chan, which, lvl, c.value & 127);
       }
       return 1;
     }
@@ -884,7 +887,7 @@ int DivPlatformLA32::dispatch(DivCommand c) {
           rate = (which == 1 && chan[c.chan].rampBStageRate >= 0) ? chan[c.chan].rampBStageRate : 0x40;
         }
         chan[c.chan].manualRamp[which] = true;
-        programRamp(c.chan, which, c.value & 255, rate, chan[c.chan].fxRampDir[which]);
+        programRamp(c.chan, which, c.value & 255, rate);
       }
       return 1;
     }

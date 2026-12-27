@@ -92,10 +92,11 @@ measures the WAV. All checks pass (2026-12-21):
   dedicated `DIV_CMD_LA32_*` commands): mode switch square->saw live and
   across retriggers, no-op on sample channels; pulse width (RMS
   2212->1446, even harmonics appear); manual amplitude ramp from the
-  `22xx`-armed rate (slow ~1 s decay vs the `7F` chain stage), direction
-  bit pointing away snaps instantly; the rate always applies (a running
-  ramp is reprogrammed at once) but the direction is ignored while a
-  target is active;
+  `22xx`-armed rate (slow ~1 s decay vs the `7F` chain stage); the
+  direction bit writes the target byte (up = 255, down = 0) so the ramp
+  crawls to that extreme from anywhere; the rate always applies (a
+  running ramp is reprogrammed at once), but the direction write only
+  happens while no target is active;
   filter ramp `24xx`/`25xx` opens the cutoff (RMS 1578->
   2209); `26xx` cutoff 0 silences; `27xx` resonance 31 + decay 7 at
   cutoff 0x90 explodes H3/H1 (0.22 -> 6.12); `28xx` moves the partial to
