@@ -3235,6 +3235,10 @@ class FurnaceGUI {
   void insEditLA32(DivInstrument* ins);
   void insEditC64(DivInstrument* ins);
   void insEditGenericSample(DivInstrument* ins, int volMacroMax=64, int panMacroMax=127);
+  // the wavetable (if used) + Macros part of insEditGenericSample, split
+  // out so editors with their own tab (GP) can interleave it between the
+  // Sample and Macros tabs
+  void insEditGenericSampleMacros(DivInstrument* ins, int volMacroMax=64, int panMacroMax=127);
   void insEditPCE(DivInstrument* ins);
   void insEditAY(DivInstrument* ins);
   void insEditAY8930(DivInstrument* ins);

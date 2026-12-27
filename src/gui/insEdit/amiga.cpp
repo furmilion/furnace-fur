@@ -47,9 +47,13 @@ void macroHoverGPCutoffHz(int id, float val, void* u) {
 }
 
 void FurnaceGUI::insEditGenericSample(DivInstrument* ins, int volMacroMax, int panMacroMax) {
-  std::vector<FurnaceGUIMacroDesc> macroList;
-
   insTabSample(ins);
+
+  insEditGenericSampleMacros(ins,volMacroMax,panMacroMax);
+}
+
+void FurnaceGUI::insEditGenericSampleMacros(DivInstrument* ins, int volMacroMax, int panMacroMax) {
+  std::vector<FurnaceGUIMacroDesc> macroList;
 
   if (ins->amiga.useWave) {
     insTabWavetable(ins);

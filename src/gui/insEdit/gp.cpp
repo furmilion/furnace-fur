@@ -722,6 +722,10 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     }
   };
 
+  // tab order: Sample, Roland GP, Macros (the Sample tab is drawn here;
+  // insEditGenericSampleMacros below draws the wavetable/Macros part)
+  insTabSample(ins);
+
   if (ImGui::BeginTabItem("Roland GP")) {
     // envelopes in their own sub-tabs (the editors do not get in each
     // other's way); the graph sits at the top of each page, full width
@@ -801,6 +805,7 @@ void FurnaceGUI::insEditGP(DivInstrument* ins) {
     ImGui::EndTabItem();
   }
 
-  // sample map + macros
-  insEditGenericSample(ins,255,255);
+  // wavetable (if any) + macros - the Sample tab was drawn first, before
+  // the Roland GP tab (tab order: Sample, Roland GP, Macros)
+  insEditGenericSampleMacros(ins,255,255);
 }
