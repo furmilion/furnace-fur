@@ -361,6 +361,16 @@ enum DivDispatchCmds {
   DIV_CMD_GP_VOLUME_RAMP_TARGET, // (value) Roland GP: set volume ramp target
   DIV_CMD_GP_DSP_REG_SEL, // (value) Roland GP: select a byte of the DSP effect program's registers
   DIV_CMD_GP_DSP_REG_VAL, // (value) Roland GP: write a byte to the selected DSP effect register
+  DIV_CMD_LA32_MODE, // (0 square, 1 saw) Roland LA32: partial mode (20xx; no-op on sample channels)
+  DIV_CMD_LA32_PULSE_WIDTH, // (0-255) Roland LA32: square/saw pulse width (21xx)
+  DIV_CMD_LA32_RAMP_B_RATE, // (rate 0-127 | direction<<7) Roland LA32: arm amplitude ramp rate (22xx)
+  DIV_CMD_LA32_RAMP_B_TARGET, // (level 0-255) Roland LA32: amplitude ramp target (23xx)
+  DIV_CMD_LA32_RAMP_A_RATE, // (rate 0-127 | direction<<7) Roland LA32: arm filter ramp rate (24xx)
+  DIV_CMD_LA32_RAMP_A_TARGET, // (level 0-255) Roland LA32: filter ramp target (25xx)
+  DIV_CMD_LA32_CUTOFF, // (0-255) Roland LA32: cutoff (26xx)
+  DIV_CMD_LA32_RESONANCE, // (resonance 0-31 | decay<<5) Roland LA32: resonance + decay (27xx)
+  DIV_CMD_LA32_OUTPUT_PAIR, // (0-3) Roland LA32: output pair (28xx)
+  DIV_CMD_LA32_RING, // (0/1) Roland LA32: ring modulation (29xx)
 
   DIV_CMD_MAX
 };

@@ -550,6 +550,93 @@ fe = peak_freq(L, 0.15, 0.4); fl = peak_freq(L, 0.9, 1.4)
 check('pitch slide moves PCM rate', abs(fe - 500) < 20 and fl > fe * 1.12,
       'early %.1f late %.1f' % (fe, fl))
 
+# --- LA32 pattern effects (20xx-29xx) ----------------------------------------
+def fxseq(pairs, total=PATLEN):
+    rows = note_rows(108, total=total)
+    for at, fx in pairs:
+        rows[at] = {'fx': fx}
+    return rows
+
+def harmk(x, t0, t1, k, f0=261.63):
+    a = int(t0 * SR); b = int(t1 * SR)
+    seg = x[a:b] * np.hanning(b - a)
+    F = np.abs(np.fft.rfft(seg))
+    res = SR / float(len(seg))
+    def mag(f):
+        i = int(round(f / res))
+        return float(np.max(F[max(0, i - 1):i + 2]))
+    m1 = mag(f0)
+    return mag(k * f0) / m1 if m1 > 0 else 0.0
+
+# 20xx mode: square -> saw live (2nd harmonic appears), persists over a
+# retrigger at row 20
+rows = fxseq([(4, (0x20, 0x01))])
+rows[20] = {'note': 108}
+L, R = render_case('mode20', rows)
+h1 = harm_ratio(L, 0.15, 0.4, 261.63)
+h2 = harm_ratio(L, 1.0, 1.5, 261.63)
+h3 = harm_ratio(L, 3.0, 3.5, 261.63)
+check('mode effect 20xx square->saw (live + persists)', h1 < 0.05 and h2 > 0.25 and h3 > 0.25,
+      'harm early %.2f live %.2f retrigger %.2f' % (h1, h2, h3))
+
+# 20xx on a sample channel: no-op (sample still plays at 500 Hz)
+L, R = render_case('mode20pcm', fxseq([(4, (0x20, 0x01))]), useSample=True,
+                   sampleData=SINE32, sampleRate=32000, sampleLoop=True)
+f = peak_freq(L, 1.0, 1.5)
+check('mode effect 20xx ignored on sample channel', abs(f - 500) < 15 and rms(L, 1.0, 1.5) > 100,
+      'f %.1f rms %.0f' % (f, rms(L, 1.0, 1.5)))
+
+# 21xx pulse width 0x80: RMS drops (2212 -> ~1446) and even harmonics appear
+L, R = render_case('pulse21', fxseq([(4, (0x21, 0x80))]))
+check('pulse width effect 21xx', rms(L, 1.0, 1.5) < 1700 and harm_ratio(L, 1.0, 1.5, 261.63) > 0.4,
+      'rms %.0f harm %.2f' % (rms(L, 1.0, 1.5), harm_ratio(L, 1.0, 1.5, 261.63)))
+
+# 22xx arm rate 0x40 + dir down, 23xx target 0: SLOW decay (~1 s; the chain
+# stage rate is 7F, which would finish at once)
+L, R = render_case('manb22', fxseq([(4, (0x22, 0xc0)), (5, (0x23, 0x00))]))
+check('amplitude ramp effects 22xx+23xx use armed rate',
+      rms(L, 0.7, 0.9) > 150 and rms(L, 1.8, 2.1) < 50,
+      'rms mid %.0f late %.0f' % (rms(L, 0.7, 0.9), rms(L, 1.8, 2.1)))
+
+# 22xx dir up + 23xx target 0 from level 255: direction points away from
+# the target, so the chip snaps to it at once
+L, R = render_case('manbdir', fxseq([(4, (0x22, 0x40)), (5, (0x23, 0x00))]))
+check('amplitude ramp direction (22xx bit7) away = snap', rms(L, 0.7, 0.9) < 20,
+      'rms %.0f' % rms(L, 0.7, 0.9))
+
+# 22xx while a manual target is active is ignored: re-arming up/fast at
+# row 6 must not stick - the row-14 target 255 still uses the originally
+# armed direction (down, away from up) and snaps to full
+L, R = render_case('manbign', fxseq([(4, (0x22, 0xc0)), (5, (0x23, 0x00)),
+                                     (6, (0x22, 0x7f)), (14, (0x23, 0xff))]))
+check('22xx ignored while ramp target active', rms(L, 1.95, 2.2) > 1500,
+      'rms %.0f expect full (snap)' % rms(L, 1.95, 2.2))
+
+# 24xx arm + 25xx filter ramp target: cutoff opens (RMS up ~1.4x)
+L, R = render_case('mana25', fxseq([(4, (0x24, 0x7f)), (5, (0x25, 0x60))]), cutoff=0x80)
+check('filter ramp effects 24xx+25xx', rms(L, 1.2, 1.7) > 1.25 * rms(L, 0.15, 0.4),
+      'rms early %.0f late %.0f' % (rms(L, 0.15, 0.4), rms(L, 1.2, 1.7)))
+
+# 26xx cutoff 0: silent from the effect row on
+L, R = render_case('cut26', fxseq([(4, (0x26, 0x00))]))
+check('cutoff effect 26xx', rms(L, 0.15, 0.4) > 1000 and rms(L, 1.0, 1.5) < 1.0,
+      'rms early %.0f late %.2f' % (rms(L, 0.15, 0.4), rms(L, 1.0, 1.5)))
+
+# 27xx resonance 31 + decay 7 (0xFF) at cutoff 0x90: H3 explodes
+L, R = render_case('res27', fxseq([(4, (0x27, 0xff))]), cutoff=0x90)
+check('resonance effect 27xx', harmk(L, 0.15, 0.4, 3) < 0.5 and harmk(L, 1.2, 1.7, 3) > 1.0,
+      'H3/H1 early %.2f late %.2f' % (harmk(L, 0.15, 0.4, 3), harmk(L, 1.2, 1.7, 3)))
+
+# 28xx output pair: pair 2 leaves the stereo mix, 28xx 00 brings it back
+L, R = render_case('pair28', fxseq([(4, (0x28, 0x02)), (10, (0x28, 0x00))]))
+check('output pair effect 28xx', rms(L, 0.7, 1.1) < 1.0 and rms(L, 1.5, 2.0) > 1000,
+      'rms pair2 %.2f back %.0f' % (rms(L, 0.7, 1.1), rms(L, 1.5, 2.0)))
+
+# 29xx ring on channel 0 (first of a slot pair): dry output muted
+L, R = render_case('ring29', fxseq([(4, (0x29, 0x01))]))
+check('ring effect 29xx', rms(L, 0.15, 0.4) > 1000 and rms(L, 1.0, 1.5) < 1.0,
+      'rms early %.0f late %.2f' % (rms(L, 0.15, 0.4), rms(L, 1.0, 1.5)))
+
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)
 check('cutoff 0 silent', rms(L, 0.5, 1.0) < 1.0, 'rms %.2f' % rms(L, 0.5, 1.0))

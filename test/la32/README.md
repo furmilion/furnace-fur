@@ -88,6 +88,17 @@ measures the WAV. All checks pass (2026-12-21):
   shortcut slides `E1`/`E2` land exactly an octave away, and a slide on a
   PCM partial moves the sample rate (500 -> 1316 Hz). On the old code all
   of these left the frequency stuck at the note (262 Hz).
+- LA32 pattern effects `20xx`–`29xx` (per-system handlers in sysDef ->
+  dedicated `DIV_CMD_LA32_*` commands): mode switch square->saw live and
+  across retriggers, no-op on sample channels; pulse width (RMS
+  2212->1446, even harmonics appear); manual amplitude ramp from the
+  `22xx`-armed rate (slow ~1 s decay vs the `7F` chain stage), direction
+  bit pointing away snaps instantly, re-arming while a target is active
+  is ignored; filter ramp `24xx`/`25xx` opens the cutoff (RMS 1578->
+  2209); `26xx` cutoff 0 silences; `27xx` resonance 31 + decay 7 at
+  cutoff 0x90 explodes H3/H1 (0.22 -> 6.12); `28xx` moves the partial to
+  another output pair (out of the stereo mix and back); `29xx` ring
+  mutes the dry output of the first partial of a pair.
 
 The vendored core carries two small, documented Furnace additions:
 an explicit clamp instead of `std::clamp` (so it builds under the

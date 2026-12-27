@@ -2876,11 +2876,28 @@ void DivEngine::registerSystems() {
     gpEffectHandlerMap
   );
 
+  // Roland LA32 effect handlers (20xx-29xx): per-partial mode, pulse
+  // width, manual ramp rate/target for both ramps, cutoff, resonance,
+  // output pair and ring modulation.
+  EffectHandlerMap la32EffectHandlerMap={
+      {0x20, {DIV_CMD_LA32_MODE, _("20xx: Set mode (00: square; 01: sawtooth; does nothing on sample channels)")}},
+      {0x21, {DIV_CMD_LA32_PULSE_WIDTH, _("21xx: Set pulse width (00 to FF)")}},
+      {0x22, {DIV_CMD_LA32_RAMP_B_RATE, _("22xx: Arm amplitude ramp rate (bits 0-6) and direction (bit 7: 0 = up, 1 = down); only while no amplitude ramp target is active)")}},
+      {0x23, {DIV_CMD_LA32_RAMP_B_TARGET, _("23xx: Set amplitude ramp target level (00 to FF)")}},
+      {0x24, {DIV_CMD_LA32_RAMP_A_RATE, _("24xx: Arm filter ramp rate (bits 0-6) and direction (bit 7: 0 = up, 1 = down); only while no filter ramp target is active)")}},
+      {0x25, {DIV_CMD_LA32_RAMP_A_TARGET, _("25xx: Set filter ramp target level (00 to FF)")}},
+      {0x26, {DIV_CMD_LA32_CUTOFF, _("26xx: Set cutoff (00 to FF)")}},
+      {0x27, {DIV_CMD_LA32_RESONANCE, _("27xx: Set resonance (bits 0-4: 00 to 1F) and resonance decay (bits 5-7)")}},
+      {0x28, {DIV_CMD_LA32_OUTPUT_PAIR, _("28xx: Set output pair (00 to 03)")}},
+      {0x29, {DIV_CMD_LA32_RING, _("29xx: Ring modulation (00: off; 01: on)")}},
+  };
+
   sysDefs[DIV_SYSTEM_LA32]=new DivSysDef(
     _("Roland LA32"), NULL, 0xeb, 0, 32, 1, 32,
     false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_LA32), 0, 0,
     _("the Roland LA32 (Fujitsu MB87136A) partial synthesizer of the MT-32 family.\n32 synth partials (square/sawtooth) with two envelope ramps each."),
-    DivChanDefFunc(stockChanDef<DIV_CH_PULSE,DIV_INS_LA32>)
+    DivChanDefFunc(stockChanDef<DIV_CH_PULSE,DIV_INS_LA32>),
+    la32EffectHandlerMap
   );
 
   sysDefs[DIV_SYSTEM_DUMMY]=new DivSysDef(

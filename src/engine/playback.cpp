@@ -351,7 +351,17 @@ const char* cmdName[]={
   "GP_VOLUME_RAMP_SPEED",
   "GP_VOLUME_RAMP_TARGET",
   "GP_DSP_REG_SEL",
-  "GP_DSP_REG_VAL"
+  "GP_DSP_REG_VAL",
+  "LA32_MODE",
+  "LA32_PULSE_WIDTH",
+  "LA32_RAMP_B_RATE",
+  "LA32_RAMP_B_TARGET",
+  "LA32_RAMP_A_RATE",
+  "LA32_RAMP_A_TARGET",
+  "LA32_CUTOFF",
+  "LA32_RESONANCE",
+  "LA32_OUTPUT_PAIR",
+  "LA32_RING"
 };
 
 // fail build if you forgot to update the array

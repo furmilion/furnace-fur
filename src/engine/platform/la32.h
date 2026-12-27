@@ -49,7 +49,21 @@ class DivPlatformLA32: public DivDispatch {
       int sample;         // selected song sample for PCM, -1 = none
       int chipPan;        // 0..7 chip pan position
       int effCutoff, effPulseWidth, effResonance, effResDecay;
+      int effOutputPair;
       bool effRing;
+      // pattern-effect (20xx-29xx) persistent per-channel overrides;
+      // -1/0-off = unset, re-applied over the instrument+macro values
+      // at key-on (refreshInsParams)
+      int fxType;         // 20xx mode: 0 square, 1 sawtooth
+      int fxPulseWidth;   // 21xx
+      int fxCutoff;       // 26xx
+      int fxResonance;    // 27xx bits 0-4
+      int fxResDecay;     // 27xx bits 5-7
+      int fxOutputPair;   // 28xx
+      int fxRing;         // 29xx
+      int fxRampRate[2];  // 22xx/24xx armed manual ramp rate, -1 = none
+      int fxRampDir[2];   // armed direction: 0 up, 1 down, -1 = infer
+      bool manualRamp[2]; // ramp is owned by a 23xx/25xx manual target
       bool rampAByMacro;  // ramp A level is owned by the Ex5 macro
       int effRampARate;   // Ex8 override of the ramp A rate, -1 = chain rates
       int effRampBRate;   // Ex9 override of the ramp B rate, -1 = chain rates
@@ -84,7 +98,18 @@ class DivPlatformLA32: public DivDispatch {
         effPulseWidth(0),
         effResonance(0),
         effResDecay(0),
+        effOutputPair(0),
         effRing(false),
+        fxType(-1),
+        fxPulseWidth(-1),
+        fxCutoff(-1),
+        fxResonance(-1),
+        fxResDecay(-1),
+        fxOutputPair(-1),
+        fxRing(-1),
+        fxRampRate{-1,-1},
+        fxRampDir{-1,-1},
+        manualRamp{false,false},
         rampAByMacro(false),
         effRampARate(-1),
         effRampBRate(-1),
@@ -139,9 +164,12 @@ class DivPlatformLA32: public DivDispatch {
     // scaled by the channel volume (outVol); the chip has no separate
     // volume stage, and the group modulation amplitude word is shared
     // between 8 partials, so the envelope levels carry the tracker volume.
-    void programRamp(int ch, int which, int level, int rate);
+    void programRamp(int ch, int which, int level, int rate, int dirForce=-1);
     void programStage(int ch, int which);
     void advanceChain(int ch, int which);
+    // a ramp stage finished: manual (23xx/25xx) ramps hold their level,
+    // chain ramps advance
+    void completeRamp(int ch, int which);
     void holdRamp(int ch, int which);
     void stepEnvelopes();
     void keyOnChip(int ch);

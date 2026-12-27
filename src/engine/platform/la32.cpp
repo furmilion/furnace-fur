@@ -98,7 +98,7 @@ int DivPlatformLA32::rampLevel(int ch, int which) {
   return (int)((la32.voice(ch).state.rampCounter[which] >> 18) & 0xff);
 }
 
-void DivPlatformLA32::programRamp(int ch, int which, int level, int rate) {
+void DivPlatformLA32::programRamp(int ch, int which, int level, int rate, int dirForce) {
   if (level < 0) level = 0;
   if (level > 255) level = 255;
   // the Ex8 macro overrides the ramp A (filter) rate of every stage
@@ -127,7 +127,10 @@ void DivPlatformLA32::programRamp(int ch, int which, int level, int rate) {
     }
   }
   int cur = rampLevel(ch, which);
-  bool down = level < cur;
+  // dirForce (manual ramp effects): 0 = force up, 1 = force down; a
+  // direction pointing away from the target makes the chip complete
+  // (snap to the target) at once
+  bool down = dirForce >= 0 ? (dirForce == 1) : (level < cur);
   writeWord(ch, which ? LA32_R2_RAMP_B : LA32_R0_RAMP_A,
             (unsigned short)((level << 8) | (down ? 0x80 : 0) | (rate & 0x7f)));
   int& tgt = which ? chan[ch].rampBTarget : chan[ch].rampATarget;
@@ -208,6 +211,18 @@ void DivPlatformLA32::advanceChain(int ch, int which) {
   programStage(ch, which);
 }
 
+// a ramp stage finished: a manual (23xx/25xx effect) ramp just holds
+// its level - the envelope chain resumes on the next note - while a
+// chain ramp advances to its next stage
+void DivPlatformLA32::completeRamp(int ch, int which) {
+  if (chan[ch].manualRamp[which]) {
+    chan[ch].manualRamp[which] = false;
+    holdRamp(ch, which);
+    return;
+  }
+  advanceChain(ch, which);
+}
+
 // per-frame envelope sequencer: the ramps step once per chip frame (per
 // slot), so stage completion is detected here, not at tick rate
 void DivPlatformLA32::stepEnvelopes() {
@@ -241,11 +256,11 @@ void DivPlatformLA32::stepEnvelopes() {
     // once (once per frame - a rate-0 loop region must not spin here)
     if (chan[i].rampAZero) {
       chan[i].rampAZero = false;
-      advanceChain(i, 0);
+      completeRamp(i, 0);
     }
     if (chan[i].rampBZero) {
       chan[i].rampBZero = false;
-      advanceChain(i, 1);
+      completeRamp(i, 1);
     }
     for (int which = 0; which < 2; which++) {
       int tgt = which ? chan[i].rampBTarget : chan[i].rampATarget;
@@ -253,7 +268,7 @@ void DivPlatformLA32::stepEnvelopes() {
       int dir = which ? chan[i].rampBDir : chan[i].rampADir;
       int lvl = rampLevel(i, which);
       if ((dir < 0 && lvl <= tgt) || (dir > 0 && lvl >= tgt)) {
-        advanceChain(i, which);
+        completeRamp(i, which);
       }
     }
   }
@@ -344,6 +359,8 @@ void DivPlatformLA32::refreshInsParams(int ch) {
       if (v > 1) v = 1;
       t = v;
     }
+    // 20xx mode effect wins over the instrument wave / Type macro
+    if (chan[ch].fxType >= 0) t = chan[ch].fxType;
   }
   chan[ch].type = t;
   chan[ch].effRampARate = ins->std.ex8Macro.len > 0 ? (chan[ch].std.ex8.val & 127) : -1;
@@ -353,6 +370,15 @@ void DivPlatformLA32::refreshInsParams(int ch) {
   chan[ch].effResDecay = ins->std.ex4Macro.len > 0 ? (chan[ch].std.ex4.val & 7) : ins->la32.resonanceDecay;
   chan[ch].effPulseWidth = ins->std.ex6Macro.len > 0 ? (chan[ch].std.ex6.val & 255) : ins->la32.pulseWidth;
   chan[ch].effRing = ins->std.ex7Macro.len > 0 ? (chan[ch].std.ex7.val > 0) : ins->la32.ring;
+  chan[ch].effOutputPair = ins->la32.outputPair & 3;
+  // pattern-effect overrides (21xx/26xx/27xx/28xx/29xx) win over the
+  // instrument + macro resolution above
+  if (chan[ch].fxPulseWidth >= 0) chan[ch].effPulseWidth = chan[ch].fxPulseWidth;
+  if (chan[ch].fxCutoff >= 0) chan[ch].effCutoff = chan[ch].fxCutoff;
+  if (chan[ch].fxResonance >= 0) chan[ch].effResonance = chan[ch].fxResonance;
+  if (chan[ch].fxResDecay >= 0) chan[ch].effResDecay = chan[ch].fxResDecay;
+  if (chan[ch].fxOutputPair >= 0) chan[ch].effOutputPair = chan[ch].fxOutputPair;
+  if (chan[ch].fxRing >= 0) chan[ch].effRing = chan[ch].fxRing != 0;
   chan[ch].rampAByMacro = ins->std.ex5Macro.len > 0;
   if (ins->std.panLMacro.len > 0) {
     int p = chan[ch].std.panL.val;
@@ -373,8 +399,7 @@ void DivPlatformLA32::writeRampAMacro(int ch) {
 }
 
 void DivPlatformLA32::writePartialRegs(int ch) {
-  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
-  unsigned short pair = (unsigned short)((ins->la32.outputPair & 3) << 3);
+  unsigned short pair = (unsigned short)((chan[ch].effOutputPair & 3) << 3);
   if (chan[ch].type == 2) {
     // PCM partial: both waves read the sample's window; wave 1's gain
     // (ramp A) is parked at 0 by the sequencer, so the sample plays
@@ -430,6 +455,8 @@ void DivPlatformLA32::keyOnChip(int ch) {
   chan[ch].rampBTarget = -1;
   chan[ch].rampAZero = false;
   chan[ch].rampBZero = false;
+  chan[ch].manualRamp[0] = false;
+  chan[ch].manualRamp[1] = false;
   chan[ch].rampBProgrammed = false;
   chan[ch].rampBStageRate = -1;
   chan[ch].inRelease = false;
@@ -453,6 +480,8 @@ void DivPlatformLA32::cutChip(int ch) {
   chan[ch].rampBTarget = -1;
   chan[ch].rampAZero = false;
   chan[ch].rampBZero = false;
+  chan[ch].manualRamp[0] = false;
+  chan[ch].manualRamp[1] = false;
   writeWord(ch, LA32_R3_PITCH, 0xf000);
 }
 
@@ -467,6 +496,8 @@ void DivPlatformLA32::releaseChip(int ch) {
     int aTgt = chan[ch].rampATarget >= 0 ? chan[ch].rampATarget : rampLevel(ch, 0);
     writeWord(ch, LA32_R0_RAMP_A, (unsigned short)(aTgt << 8));
     chan[ch].rampATarget = -1;
+    chan[ch].manualRamp[0] = false;
+    chan[ch].manualRamp[1] = false;
     programStage(ch, 1);
     return;
   }
@@ -537,7 +568,7 @@ void DivPlatformLA32::tick(bool sysTick) {
     // volume change on a sounding partial re-programs the current stage.
     // This also covers the first note: playback sends the pattern volume
     // after NOTE_ON, when the channel volume may still read 0.
-    if (chan[i].activePitch && chan[i].rampBProgrammed && chan[i].outVol != chan[i].lastOutVol) {
+    if (chan[i].activePitch && chan[i].rampBProgrammed && !chan[i].manualRamp[1] && chan[i].outVol != chan[i].lastOutVol) {
       // volume rescales move promptly (0x7f), NOT at the stage rate:
       // the stage rate governs stage-to-stage envelope moves, but using
       // it here low-passes fast volume macros away - a looping
@@ -597,7 +628,7 @@ void DivPlatformLA32::tick(bool sysTick) {
       }
       if (chan[i].std.ex8.had) {
         chan[i].effRampARate = chan[i].std.ex8.val & 127;
-        if (live && chan[i].type != 2) {
+        if (live && chan[i].type != 2 && !chan[i].manualRamp[0]) {
           if (chan[i].rampAByMacro) {
             writeRampAMacro(i);
           } else {
@@ -607,7 +638,7 @@ void DivPlatformLA32::tick(bool sysTick) {
       }
       if (chan[i].std.ex9.had) {
         chan[i].effRampBRate = chan[i].std.ex9.val & 127;
-        if (live) programStage(i, 1);
+        if (live && !chan[i].manualRamp[1]) programStage(i, 1);
       }
       bool synthDirty = false;
       if (chan[i].std.ex2.had) { chan[i].effCutoff = chan[i].std.ex2.val & 255; synthDirty = true; }
@@ -772,6 +803,83 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       }
       chan[c.chan].inPorta=c.value;
       break;
+    case DIV_CMD_LA32_MODE: {
+      // 20xx: square/saw mode. no-op on sample channels (the partial
+      // always plays its sample then).
+      DivInstrument* ins = parent->getIns(chan[c.chan].ins, DIV_INS_LA32);
+      if (ins->amiga.useSample) return 1;
+      int nt = c.value & 1;
+      chan[c.chan].fxType = nt;
+      if (nt != chan[c.chan].type) {
+        chan[c.chan].type = nt;
+        if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) applyTypeSwitch(c.chan);
+      }
+      return 1;
+    }
+    case DIV_CMD_LA32_PULSE_WIDTH:
+      // 21xx: pulse width, live (stored for the next key-on too)
+      chan[c.chan].fxPulseWidth = c.value & 255;
+      chan[c.chan].effPulseWidth = c.value & 255;
+      if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) writePartialRegs(c.chan);
+      return 1;
+    case DIV_CMD_LA32_CUTOFF:
+      // 26xx: cutoff, live
+      chan[c.chan].fxCutoff = c.value & 255;
+      chan[c.chan].effCutoff = c.value & 255;
+      if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) writePartialRegs(c.chan);
+      return 1;
+    case DIV_CMD_LA32_RESONANCE:
+      // 27xx: bits 0-4 resonance, bits 5-7 resonance decay, live
+      chan[c.chan].fxResonance = c.value & 31;
+      chan[c.chan].fxResDecay = (c.value >> 5) & 7;
+      chan[c.chan].effResonance = chan[c.chan].fxResonance;
+      chan[c.chan].effResDecay = chan[c.chan].fxResDecay;
+      if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) writePartialRegs(c.chan);
+      return 1;
+    case DIV_CMD_LA32_OUTPUT_PAIR:
+      // 28xx: output pair, live
+      chan[c.chan].fxOutputPair = c.value & 3;
+      chan[c.chan].effOutputPair = c.value & 3;
+      if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) writePartialRegs(c.chan);
+      return 1;
+    case DIV_CMD_LA32_RING:
+      // 29xx: ring modulation, live
+      chan[c.chan].fxRing = c.value ? 1 : 0;
+      chan[c.chan].effRing = c.value != 0;
+      if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) writePartialRegs(c.chan);
+      return 1;
+    case DIV_CMD_LA32_RAMP_B_RATE:
+    case DIV_CMD_LA32_RAMP_A_RATE: {
+      // 22xx/24xx: arm the manual ramp rate (bits 0-6) and direction
+      // (bit 7: 0 up, 1 down). only taken while no ramp target is
+      // active on that ramp; used by the next 23xx/25xx.
+      int which = c.cmd == DIV_CMD_LA32_RAMP_A_RATE ? 0 : 1;
+      int tgt = which ? chan[c.chan].rampBTarget : chan[c.chan].rampATarget;
+      if (tgt < 0) {
+        chan[c.chan].fxRampRate[which] = c.value & 127;
+        chan[c.chan].fxRampDir[which] = (c.value >> 7) & 1;
+      }
+      return 1;
+    }
+    case DIV_CMD_LA32_RAMP_B_TARGET:
+    case DIV_CMD_LA32_RAMP_A_TARGET: {
+      // 23xx/25xx: manual ramp target at the armed rate (or the current
+      // stage rate). completion holds the level; the envelope chain
+      // resumes on the next note. ramp A targets are ignored on PCM
+      // partials (ramp A is parked there) and while the Ex5 macro owns
+      // the ramp A level.
+      int which = c.cmd == DIV_CMD_LA32_RAMP_A_TARGET ? 0 : 1;
+      if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) {
+        if (which == 0 && (chan[c.chan].type == 2 || chan[c.chan].rampAByMacro)) return 1;
+        int rate = chan[c.chan].fxRampRate[which];
+        if (rate < 0) {
+          rate = (which == 1 && chan[c.chan].rampBStageRate >= 0) ? chan[c.chan].rampBStageRate : 0x40;
+        }
+        chan[c.chan].manualRamp[which] = true;
+        programRamp(c.chan, which, c.value & 255, rate, chan[c.chan].fxRampDir[which]);
+      }
+      return 1;
+    }
     case DIV_CMD_PANNING:
       chan[c.chan].panL = c.value;
       chan[c.chan].panR = c.value2;
