@@ -38,15 +38,18 @@
 namespace {
 
 // approximate duration (in ms) of a ramp stage at the 32 kHz chip rate.
-// the counter steps by 2^(rate/8) per frame and the level travels
-// |delta| * 2^18 counter units (the level lives in bits 25:18)
+// the counter steps by 8 * 2^(rate/8) per frame (core rampStepSize) and
+// the level travels |delta| * 2^18 counter units (the level lives in
+// bits 25:18). a stage that does not move (delta 0) has no duration of
+// its own, so the full-range (0-255) time at this rate is shown instead
+// - that is what the speed slider is being adjusted against.
 float la32RampMs(int from, int to, int rate) {
+  if (rate <= 0) return -1.0f; // never arrives
   int delta = to - from;
   if (delta < 0) delta = -delta;
-  if (delta == 0) return 0.0f;
-  if (rate <= 0) return -1.0f; // never arrives
-  double step = pow(2.0, rate / 8.0);
-  double frames = (delta * 262144.0) / (step + 1.0);
+  if (delta == 0) delta = 255;
+  double step = 8.0 * pow(2.0, rate / 8.0);
+  double frames = (delta * 262144.0) / step;
   return (float)(frames * 1000.0 / 32000.0);
 }
 
@@ -73,9 +76,11 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
 
   DivInstrumentLA32& la=ins->la32;
 
-  // shared stage-list editor for the ramp chains. from0 is the level the
-  // chain starts from (0 for both ramps: key-on resets the counters).
-  auto stageList=[&](DivInstrumentLA32Envelope& env, int& sel, const char* id, bool allowLoop) {
+  // shared stage-list editor for the ramp chains. startLevel is the level
+  // the chain starts from at stage 0 (0 for ramps A/B: key-on resets the
+  // counters; for the release chain, the last ramp B level, which is
+  // where the counter sits when === hits).
+  auto stageList=[&](DivInstrumentLA32Envelope& env, int& sel, const char* id, bool allowLoop, int startLevel) {
     if (env.point.empty()) env.point.push_back(DivInstrumentLA32Point(0,0x40));
     if (sel<0 || sel>=(int)env.point.size()) sel=0;
 
@@ -159,10 +164,10 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
       PARAMETER;
     }
     rightClickable
-    ImGui::SetItemTooltip("%s",_("ramp rate (0-127); the step doubles every +8 (1-2-4-8... counts per frame),\n0 = hold the level forever"));
+    ImGui::SetItemTooltip("%s",_("ramp rate (0-127); the counter step doubles every +8 rates,\n0 = hold the level forever\nthe number at right is the stage time at the 32 kHz chip rate\n(full 0-255 range time when this stage does not change the level)"));
     ImGui::SameLine();
     char cap[32];
-    unsigned char from=(sel>0)?env.point[sel-1].level:0;
+    unsigned char from=(sel>0)?env.point[sel-1].level:(unsigned char)startLevel;
     la32FmtMs(cap,sizeof(cap),la32RampMs(from,p.level,p.rate));
     ImGui::TextDisabled("%s",cap);
 
@@ -200,6 +205,11 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
       }
     }
   };
+
+  // tab order: Sample, Roland LA32, Macros (sample tab only -
+  // insEditGenericSample would also draw its own generic Macros tab,
+  // duplicating the LA32 one below)
+  insTabSample(ins);
 
   if (ImGui::BeginTabItem("Roland LA32")) {
     // --- synth parameters -------------------------------------------------
@@ -269,18 +279,18 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
 
     if (ImGui::BeginTabBar("LAEnvTabs")) {
       if (ImGui::BeginTabItem(_("Amplitude (ramp B)"))) {
-        stageList(la.rampB,selB,"LABStages",true);
+        stageList(la.rampB,selB,"LABStages",true,0);
         ImGui::EndTabItem();
       }
       if (!ins->amiga.useSample && ImGui::BeginTabItem(_("Cutoff (ramp A)"))) {
-        stageList(la.rampA,selA,"LAStages",true);
+        stageList(la.rampA,selA,"LAStages",true,0);
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(_("Release"))) {
         P(ImGui::Checkbox(_("Fade out on note release (===)"),&la.relEnable))
         ImGui::SetItemTooltip("%s",_("the release chain runs only on === (note release), never on plain OFF;\nplain OFF cuts the partial dead immediately"));
         ImGui::BeginDisabled(!la.relEnable);
-        stageList(la.rel,selRel,"LARelStages",false);
+        stageList(la.rel,selRel,"LARelStages",false,la.rampB.point.empty()?255:la.rampB.point.back().level);
         ImGui::EndDisabled();
         ImGui::EndTabItem();
       }
@@ -319,7 +329,4 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     ImGui::EndTabItem();
   }
 
-  // Sample tab only: insEditGenericSample would also draw its own
-  // (generic) Macros tab, duplicating the LA32 one above
-  insTabSample(ins);
 }
