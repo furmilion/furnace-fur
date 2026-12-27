@@ -2882,9 +2882,9 @@ void DivEngine::registerSystems() {
   EffectHandlerMap la32EffectHandlerMap={
       {0x20, {DIV_CMD_LA32_MODE, _("20xx: Set mode (00: square; 01: sawtooth; does nothing on sample channels)")}},
       {0x21, {DIV_CMD_LA32_PULSE_WIDTH, _("21xx: Set pulse width (00 to FF)")}},
-      {0x22, {DIV_CMD_LA32_RAMP_B_RATE, _("22xx: Arm amplitude ramp rate (bits 0-6) and direction (bit 7: 0 = up, 1 = down); only while no amplitude ramp target is active)")}},
+      {0x22, {DIV_CMD_LA32_RAMP_B_RATE, _("22xx: Set amplitude ramp rate (bits 0-6; applies at once, also to a running ramp) and direction (bit 7: 0 = up, 1 = down; only while no amplitude ramp target is active)")}},
       {0x23, {DIV_CMD_LA32_RAMP_B_TARGET, _("23xx: Set amplitude ramp target level (00 to FF)")}},
-      {0x24, {DIV_CMD_LA32_RAMP_A_RATE, _("24xx: Arm filter ramp rate (bits 0-6) and direction (bit 7: 0 = up, 1 = down); only while no filter ramp target is active)")}},
+      {0x24, {DIV_CMD_LA32_RAMP_A_RATE, _("24xx: Set filter ramp rate (bits 0-6; applies at once, also to a running ramp) and direction (bit 7: 0 = up, 1 = down; only while no filter ramp target is active)")}},
       {0x25, {DIV_CMD_LA32_RAMP_A_TARGET, _("25xx: Set filter ramp target level (00 to FF)")}},
       {0x26, {DIV_CMD_LA32_CUTOFF, _("26xx: Set cutoff (00 to FF)")}},
       {0x27, {DIV_CMD_LA32_RESONANCE, _("27xx: Set resonance (bits 0-4: 00 to 1F) and resonance decay (bits 5-7)")}},

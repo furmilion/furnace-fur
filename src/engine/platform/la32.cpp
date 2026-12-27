@@ -850,14 +850,22 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       return 1;
     case DIV_CMD_LA32_RAMP_B_RATE:
     case DIV_CMD_LA32_RAMP_A_RATE: {
-      // 22xx/24xx: arm the manual ramp rate (bits 0-6) and direction
-      // (bit 7: 0 up, 1 down). only taken while no ramp target is
-      // active on that ramp; used by the next 23xx/25xx.
+      // 22xx/24xx: the rate (bits 0-6) always takes effect - it is
+      // armed for the next 23xx/25xx and, while a ramp target is
+      // active, the running ramp is reprogrammed at the new rate at
+      // once (direction unchanged). the direction (bit 7: 0 up,
+      // 1 down) is only taken while no ramp target is active (idle
+      // or just reached); it then applies to the next 23xx/25xx.
       int which = c.cmd == DIV_CMD_LA32_RAMP_A_RATE ? 0 : 1;
       int tgt = which ? chan[c.chan].rampBTarget : chan[c.chan].rampATarget;
+      chan[c.chan].fxRampRate[which] = c.value & 127;
       if (tgt < 0) {
-        chan[c.chan].fxRampRate[which] = c.value & 127;
         chan[c.chan].fxRampDir[which] = (c.value >> 7) & 1;
+      } else if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch &&
+                 !(which == 0 && (chan[c.chan].type == 2 || chan[c.chan].rampAByMacro))) {
+        int lvl = which ? chan[c.chan].rampBStageLevel : tgt;
+        int dir = which ? (chan[c.chan].rampBDir < 0 ? 1 : 0) : (chan[c.chan].rampADir < 0 ? 1 : 0);
+        programRamp(c.chan, which, lvl, c.value & 127, dir);
       }
       return 1;
     }

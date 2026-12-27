@@ -604,13 +604,27 @@ L, R = render_case('manbdir', fxseq([(4, (0x22, 0x40)), (5, (0x23, 0x00))]))
 check('amplitude ramp direction (22xx bit7) away = snap', rms(L, 0.7, 0.9) < 20,
       'rms %.0f' % rms(L, 0.7, 0.9))
 
-# 22xx while a manual target is active is ignored: re-arming up/fast at
-# row 6 must not stick - the row-14 target 255 still uses the originally
-# armed direction (down, away from up) and snaps to full
+# 22xx direction while a manual target is active is ignored: re-arming
+# with direction up at row 6 (same rate 0x40) must not stick - the
+# row-14 target 255 still uses the originally armed direction (down,
+# away from up) and snaps to full; had the direction been taken the
+# rise would crawl (RMS ~1 at the check window)
 L, R = render_case('manbign', fxseq([(4, (0x22, 0xc0)), (5, (0x23, 0x00)),
-                                     (6, (0x22, 0x7f)), (14, (0x23, 0xff))]))
-check('22xx ignored while ramp target active', rms(L, 1.95, 2.2) > 1500,
+                                     (6, (0x22, 0x40)), (14, (0x23, 0xff))]))
+check('22xx direction ignored while ramp target active', rms(L, 1.95, 2.2) > 1500,
       'rms %.0f expect full (snap)' % rms(L, 1.95, 2.2))
+
+# 22xx rate while a ramp is running applies at once: slowing the decay
+# from 0x40 to 0x30 mid-ramp keeps the implied level far up at 1.7 s
+# (without the reprogram the 0x40 decay would have finished by ~1.6 s)
+L, R = render_case('manbslow', fxseq([(4, (0x22, 0xc0)), (5, (0x23, 0x00)),
+                                      (7, (0x22, 0xb0))]))
+ref = rms(L, 0.15, 0.4)
+def implied(t0, t1):
+    return 255 + 16 * math.log2(max(rms(L, t0, t1), 0.01) / ref)
+i1, i2 = implied(0.75, 0.9), implied(1.7, 1.9)
+check('22xx rate applies to running ramp at once', i2 > 100 and i2 < i1,
+      'implied level %.0f -> %.0f' % (i1, i2))
 
 # 24xx arm + 25xx filter ramp target: cutoff opens (RMS up ~1.4x)
 L, R = render_case('mana25', fxseq([(4, (0x24, 0x7f)), (5, (0x25, 0x60))]), cutoff=0x80)
