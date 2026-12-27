@@ -626,6 +626,10 @@ struct DivInstrumentLA32 {
   unsigned char resonanceDecay;
   unsigned char outputPair;
   bool ring;
+  // wavetable mode: the partial plays a Furnace wavetable stretched
+  // over its reserved ROM page (see the LA32 platform) instead of the
+  // synth waveforms or a sample; takes precedence over useSample
+  bool useWavetable;
   // ramp A offsets the cutoff (synth partial); ramp B is the amplitude.
   // both counters start at 0 on key-on (the partial is held inactive for
   // one frame first, which is also how the hardware retriggers).
@@ -648,6 +652,7 @@ struct DivInstrumentLA32 {
     resonanceDecay(0),
     outputPair(0),
     ring(false),
+    useWavetable(false),
     relEnable(false) {
     // defaults: plain square, full volume attack, no cutoff motion
     rampA.point.push_back(DivInstrumentLA32Point(0,0));

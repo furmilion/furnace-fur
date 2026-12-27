@@ -106,7 +106,10 @@ measures the WAV. All checks pass (2026-12-21):
   mutes the dry output of the first partial of a pair; C64-style
   slides `2Axx`–`2Dxx` (pulse width up/down, cutoff up/down, xx per
   tick, `xx=00` stops: harmonic grows 0.00->0.81 then freezes, cutoff
-  slide opens RMS 6->2212 and closes 2212->0).
+  slide opens RMS 6->2212 and closes 2212->0); wavetable partials
+  stretched over the reserved per-channel ROM pages (sine stays pure
+  at H3 0.001, square H3 0.309, both at the exact note frequency;
+  wave-macro frame switch mid-note without retrigger).
 
 The vendored core carries two small, documented Furnace additions:
 an explicit clamp instead of `std::clamp` (so it builds under the

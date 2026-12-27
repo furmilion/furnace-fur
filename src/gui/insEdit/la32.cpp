@@ -212,11 +212,13 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
   insTabSample(ins);
 
   if (ImGui::BeginTabItem("Roland LA32")) {
+    P(ImGui::Checkbox(_("Use wavetable"),&la.useWavetable))
+    ImGui::SetItemTooltip("%s",_("play a Furnace wavetable instead of the synth waveforms:\nthe wavetable (Waveform macro \"Wavetable\" + Wavetable tab) is stretched\nover the partial's reserved ROM page (pages 254 down to 223,\none per channel) and looped as a PCM partial.\nTakes precedence over Use sample (Sample tab)."));
     // --- synth parameters -------------------------------------------------
     // with "use sample" on, the partial always plays the sample (the
     // synth wave and the Type macro are not consulted), so this slider
     // is hidden entirely
-    if (!ins->amiga.useSample) {
+    if (!ins->amiga.useSample && !la.useWavetable) {
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Wave"));
     ImGui::SameLine();
@@ -235,7 +237,7 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     // with "use sample" on the partial plays PCM through wave 2: the
     // filter (cutoff/resonance), the pulse width and the whole ramp A
     // (cutoff envelope) do not apply, so they are hidden entirely
-    if (!ins->amiga.useSample) {
+    if (!ins->amiga.useSample && !la.useWavetable) {
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Cutoff"));
     ImGui::SameLine();
@@ -282,7 +284,7 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
         stageList(la.rampB,selB,"LABStages",true,0);
         ImGui::EndTabItem();
       }
-      if (!ins->amiga.useSample && ImGui::BeginTabItem(_("Cutoff (ramp A)"))) {
+      if (!ins->amiga.useSample && !la.useWavetable && ImGui::BeginTabItem(_("Cutoff (ramp A)"))) {
         stageList(la.rampA,selA,"LAStages",true,0);
         ImGui::EndTabItem();
       }
@@ -300,6 +302,10 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     ImGui::EndTabItem();
   }
 
+  if (la.useWavetable) {
+    insTabWavetable(ins);
+  }
+
   std::vector<FurnaceGUIMacroDesc> macroList;
   if (ImGui::BeginTabItem(_("Macros"))) {
     macroList.push_back(FurnaceGUIMacroDesc(_("Volume"),&ins->std.volMacro,0,255,160,uiColors[GUI_COLOR_MACRO_VOLUME]));
@@ -309,19 +315,22 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     macroList.push_back(FurnaceGUIMacroDesc(_("Pitch"),&ins->std.pitchMacro,-2048,2047,160,uiColors[GUI_COLOR_MACRO_PITCH],true,macroRelativeMode));
     // partial macros (Ex1..Ex8); the Type macro only exists without
     // "use sample" - with it on, the partial always plays the sample
-    if (!ins->amiga.useSample) {
+    if (!ins->amiga.useSample && !la.useWavetable) {
       macroList.push_back(FurnaceGUIMacroDesc(_("Type"),&ins->std.ex1Macro,0,1,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     }
     // the filter macros only exist without "use sample" (PCM partials
     // are not filtered): Ex2/Ex3/Ex4 cutoff/resonance, Ex5 ramp A level,
     // Ex6 pulse width, Ex8 ramp A rate
-    if (!ins->amiga.useSample) {
+    if (!ins->amiga.useSample && !la.useWavetable) {
       macroList.push_back(FurnaceGUIMacroDesc(_("Cutoff"),&ins->std.ex2Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
       macroList.push_back(FurnaceGUIMacroDesc(_("Resonance"),&ins->std.ex3Macro,0,31,158,uiColors[GUI_COLOR_MACRO_OTHER]));
       macroList.push_back(FurnaceGUIMacroDesc(_("Resonance decay"),&ins->std.ex4Macro,0,7,158,uiColors[GUI_COLOR_MACRO_OTHER]));
       macroList.push_back(FurnaceGUIMacroDesc(_("Ramp A level"),&ins->std.ex5Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
       macroList.push_back(FurnaceGUIMacroDesc(_("Pulse width"),&ins->std.ex6Macro,0,255,158,uiColors[GUI_COLOR_MACRO_OTHER]));
       macroList.push_back(FurnaceGUIMacroDesc(_("Ramp A rate"),&ins->std.ex8Macro,0,127,158,uiColors[GUI_COLOR_MACRO_OTHER]));
+    }
+    if (la.useWavetable) {
+      macroList.push_back(FurnaceGUIMacroDesc(_("Wavetable"),&ins->std.waveMacro,0,MACRO_WAVE_COUNT,160,uiColors[GUI_COLOR_MACRO_WAVE],false,NULL,NULL,false,NULL));
     }
     macroList.push_back(FurnaceGUIMacroDesc(_("Ring modulation"),&ins->std.ex7Macro,0,1,158,uiColors[GUI_COLOR_MACRO_OTHER]));
     macroList.push_back(FurnaceGUIMacroDesc(_("Ramp B rate"),&ins->std.ex9Macro,0,127,158,uiColors[GUI_COLOR_MACRO_OTHER]));

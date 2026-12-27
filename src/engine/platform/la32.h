@@ -21,6 +21,7 @@
 #define _LA32_PLATFORM_H
 
 #include "../dispatch.h"
+#include "../waveSynth.h"
 #include "sound/la32/la32.h"
 
 // Roland LA32 (Fujitsu MB87136A) partial synthesizer platform.
@@ -59,6 +60,9 @@ class DivPlatformLA32: public DivDispatch {
       int fxCutoff;       // 26xx
       int fxPwSlide;      // 2Axx/2Bxx pulse width slide per tick, signed
       int fxCutoffSlide;  // 2Cxx/2Dxx cutoff slide per tick, signed
+      DivWaveSynth ws;    // wavetable synth (type 3 partials only)
+      int wave;           // current wavetable index, -1 = none selected yet
+      bool wavePageDirty; // ws output changed: rewrite the reserved page
       int fxResonance;    // 27xx bits 0-4
       int fxResDecay;     // 27xx bits 5-7
       int fxOutputPair;   // 28xx
@@ -112,6 +116,8 @@ class DivPlatformLA32: public DivDispatch {
         fxCutoff(-1),
         fxPwSlide(0),
         fxCutoffSlide(0),
+        wave(-1),
+        wavePageDirty(false),
         fxResonance(-1),
         fxResDecay(-1),
         fxOutputPair(-1),
@@ -189,6 +195,7 @@ class DivPlatformLA32: public DivDispatch {
     void writePitch(int ch);
     void writePan(int ch);
     void writePartialRegs(int ch);
+    void writeWavePage(int ch);
     // resolve effective type/sample/synth params from the instrument and
     // the current macro values (key-on and instrument change)
     void refreshInsParams(int ch);

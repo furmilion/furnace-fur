@@ -45,7 +45,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
               relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
               vol=0x80, sampleData=None, sampleRate=32000, sampleLoop=False,
               useSample=False, macros=(), sampleList=None, initSample=0,
-              noteMap=None, patchbay=None):
+              noteMap=None, patchbay=None, wavetables=None, useWavetable=False):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     # sample list: dicts {data|data8, rate, loop=(start,end,mode)|None}
     if sampleList is not None:
@@ -71,6 +71,9 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     inf2 += b'\x01' + struct.pack('<I', 1) + struct.pack('<I', 0)
     inf2 += b'\x02' + struct.pack('<I', 1) + struct.pack('<I', 0)
     inf2 += b'\x04' + struct.pack('<I', 1) + struct.pack('<I', 0)
+    waves = wavetables or []
+    waveSlotBase = len(inf2) + 5
+    inf2 += b'\x05' + struct.pack('<I', len(waves)) + b'\x00' * (4 * len(waves))
     sampleSlotBase = len(inf2) + 5
     inf2 += b'\x06' + struct.pack('<I', len(samples)) + b'\x00' * (4 * len(samples))
     inf2 += b'\x07' + struct.pack('<I', 1) + b'\x00' * 4 + b'\x00'
@@ -91,7 +94,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     def feat(tag, payload):
         return tag + struct.pack('<H', len(payload)) + payload
 
-    flags = (wave & 3) | (4 if ring else 0) | ((outputPair & 3) << 3)
+    flags = (wave & 3) | (4 if ring else 0) | ((outputPair & 3) << 3) | (32 if useWavetable else 0)
     lafeat = (bytes([1, cutoff & 255, pulseWidth & 255, resonance & 255, resDecay & 255,
                      flags & 255, 1 if relEnable else 0]) +
               chain_bytes(rampA, rampALoop[0], rampALoop[1]) +
@@ -166,6 +169,12 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     sng2_pos = len(out); out += chunk(b'SNG2', sng2)
     flag_pos = len(out); out += chunk(b'FLAG', flag)
     ins2_pos = len(out); out += chunk(b'INS2', ins2)
+    wave_positions = []
+    for wv in waves:
+        wave_positions.append(len(out))
+        wdata = wv['data']
+        wbody = cstr(wv.get('name', 'w')) + struct.pack('<iii', len(wdata), wv.get('min', 0), wv.get('max', 255)) + struct.pack('<%di' % len(wdata), *wdata)
+        out += chunk(b'WAVE', wbody)
     smp2_positions = []
     for sm in samples:
         smp2_positions.append(len(out))
@@ -182,6 +191,8 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     patch(find_ptr(b'\x04\x01\x00\x00\x00'), ins2_pos)
     for j, p in enumerate(smp2_positions):
         struct.pack_into('<I', out, inf2_pos + 8 + sampleSlotBase + 4 * j, p)
+    for j, p in enumerate(wave_positions):
+        struct.pack_into('<I', out, inf2_pos + 8 + waveSlotBase + 4 * j, p)
     patch(find_ptr(b'\x07' + struct.pack('<I', 1)), patn_pos)
     open(path, 'wb').write(out)
 
@@ -717,6 +728,28 @@ L, R = render_case('cutdn2d', fxseq([(4, (0x2d, 0x03))]), cutoff=0xff)
 check('cutoff slide down 2Dxx',
       rms(L, 0.15, 0.4) > 1800 and rms(L, 1.2, 1.7) < 1500 and rms(L, 2.2, 2.7) < 10,
       'rms early %.0f mid %.0f late %.2f' % (rms(L, 0.15, 0.4), rms(L, 1.2, 1.7), rms(L, 2.2, 2.7)))
+
+# wavetables: stretched over the channel's reserved page (one cycle =
+# one 2048-sample page). sine stays pure, square keeps its H3, and the
+# pitch law is the stretched-page law (measured fundamental = note).
+sine256 = [round(127.5 + 127.5 * math.sin(2 * math.pi * i / 256)) for i in range(256)]
+square256 = [255] * 128 + [0] * 128
+L, R = render_case('wave_sine', note_rows(108), wavetables=[{'data': sine256}], useWavetable=True)
+check('wavetable sine stretched',
+      abs(peak_freq(L, 0.5, 1.2) / 261.63 - 1) < 0.02 and harmk(L, 0.5, 1.2, 3) < 0.1 and rms(L, 0.5, 1.2) > 800,
+      'f %.1f H3 %.3f rms %.0f' % (peak_freq(L, 0.5, 1.2), harmk(L, 0.5, 1.2, 3), rms(L, 0.5, 1.2)))
+L, R = render_case('wave_square', note_rows(108), wavetables=[{'data': square256}], useWavetable=True)
+check('wavetable square stretched',
+      abs(peak_freq(L, 0.5, 1.2) / 261.63 - 1) < 0.02 and harmk(L, 0.5, 1.2, 3) > 0.2,
+      'f %.1f H3 %.3f' % (peak_freq(L, 0.5, 1.2), harmk(L, 0.5, 1.2, 3)))
+
+# wave macro (type 3) frame switch sine -> square mid-note, no retrigger
+L, R = render_case('wave_macro', note_rows(108),
+                   wavetables=[{'data': sine256}, {'data': square256}],
+                   useWavetable=True, macros=[(3, [0, 1], 40, 255, 1)])
+check('wavetable wave-macro frame switch',
+      harmk(L, 0.15, 0.4, 3) < 0.1 and harmk(L, 1.5, 2.0, 3) > 0.2,
+      'H3 early %.3f late %.3f' % (harmk(L, 0.15, 0.4, 3), harmk(L, 1.5, 2.0, 3)))
 
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)

@@ -72,6 +72,14 @@
 // samples read it, so they stay silent instead of aliasing a window
 static const int LA32_SILENT_PAGE = 255;
 
+// wavetable pages are reserved from the silent page downward, one
+// 2048-sample page per channel (channel 0 -> page 254, ..., channel 31
+// -> page 223; 128 KiB total). samples pack into pages below this base.
+static const int LA32_WAVE_PAGE_BASE = 223;
+static int la32WavePage(int ch) {
+  return 254 - (ch & 31);
+}
+
 #define LA32_RATE 32000
 #define LA32_CHANS 32
 
@@ -154,7 +162,7 @@ void DivPlatformLA32::programRamp(int ch, int which, int level, int rate) {
 void DivPlatformLA32::programStage(int ch, int which) {
   // ramp A is not chain-driven while a PCM partial uses it as the parked
   // wave-1 gain (parked at 0) or while the Ex5 macro owns its level
-  if (which == 0 && (chan[ch].type == 2 || chan[ch].rampAByMacro)) return;
+  if (which == 0 && (chan[ch].type == 2 || chan[ch].type == 3 || chan[ch].rampAByMacro)) return;
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
   DivInstrumentLA32Envelope& env = which == 0 ? ins->la32.rampA
     : (chan[ch].inRelease ? ins->la32.rel : ins->la32.rampB);
@@ -239,9 +247,9 @@ void DivPlatformLA32::stepEnvelopes() {
       writePitch(i);
       chan[i].activePitch = !isMuted[i];
       if (chan[i].activePitch) {
-        if (chan[i].type == 2) {
-          // PCM: park ramp A (the wave-1 gain stays at 0; the sample is
-          // played through wave 2 with the ramp B amplitude envelope)
+        if (chan[i].type == 2 || chan[i].type == 3) {
+          // PCM/wavetable: park ramp A (the wave-1 gain stays at 0; the
+          // sample is played through wave 2 with the ramp B envelope)
           writeWord(i, LA32_R0_RAMP_A, 0);
           chan[i].rampATarget = -1;
         } else if (chan[i].rampAByMacro) {
@@ -253,8 +261,8 @@ void DivPlatformLA32::stepEnvelopes() {
       }
     }
     if (!chan[i].activePitch) continue;
-    // ramp A is parked (PCM) or macro-owned: its chain does not advance
-    if (chan[i].type == 2 || chan[i].rampAByMacro) {
+    // ramp A is parked (PCM/wavetable) or macro-owned: no chain advance
+    if (chan[i].type == 2 || chan[i].type == 3 || chan[i].rampAByMacro) {
       chan[i].rampAZero = false;
     } else
     // a rate-0 stage never moves the chip counter, so it completes at
@@ -281,15 +289,23 @@ void DivPlatformLA32::stepEnvelopes() {
 
 void DivPlatformLA32::writePitch(int ch) {
   double hz = chan[ch].freq / 1024.0;
-  if (chan[ch].type == 2 && chan[ch].sample >= 0 && chan[ch].sample < parent->song.sampleLen) {
+  if ((chan[ch].type == 2 && chan[ch].sample >= 0 && chan[ch].sample < parent->song.sampleLen) || chan[ch].type == 3) {
     // PCM: the pitch word sets the sample advance per frame
     // (exp2Fixed(word)/256 samples). The sample plays at its center rate
     // at note 108 (C-4, 261.63 Hz at A440 tuning), scaled by the note
     // frequency ratio - the same convention as the sample pitch tables.
-    DivSample* smp = parent->song.sample[chan[ch].sample];
-    double rate = smp->centerRate >= 1 ? (double)smp->centerRate : parent->getCenterRate();
-    double baseHz = 261.6255653 * ((double)parent->song.tuning / 440.0);
-    double adv = rate * (hz / baseHz) / (double)LA32_RATE;
+    // Wavetables (type 3) are stretched over the whole 2048-sample
+    // reserved page, so one page is one cycle: the advance is simply
+    // freq * 2048 samples per second.
+    double adv;
+    if (chan[ch].type == 3) {
+      adv = hz * 2048.0 / (double)LA32_RATE;
+    } else {
+      DivSample* smp = parent->song.sample[chan[ch].sample];
+      double rate = smp->centerRate >= 1 ? (double)smp->centerRate : parent->getCenterRate();
+      double baseHz = 261.6255653 * ((double)parent->song.tuning / 440.0);
+      adv = rate * (hz / baseHz) / (double)LA32_RATE;
+    }
     double incr = adv * 256.0;
     int word = 0;
     if (incr > 0.0) {
@@ -352,7 +368,11 @@ void DivPlatformLA32::refreshInsParams(int ch) {
     if (s >= 0) chan[ch].sample = s;
   }
   int t;
-  if (ins->amiga.useSample) {
+  if (ins->la32.useWavetable) {
+    // wavetable stretched over the channel's reserved ROM page,
+    // played as a looped PCM partial (see writeWavePage)
+    t = 3;
+  } else if (ins->amiga.useSample) {
     // always PCM: when the sample is not loaded the partial reads the
     // reserved silent page (see writePartialRegs) - no synth fallback
     t = 2;
@@ -368,6 +388,13 @@ void DivPlatformLA32::refreshInsParams(int ch) {
     if (chan[ch].fxType >= 0) t = chan[ch].fxType;
   }
   chan[ch].type = t;
+  if (t == 3) {
+    chan[ch].ws.init(ins,256,255,chan[ch].insChanged);
+    if (ins->std.waveMacro.len > 0) chan[ch].wave = chan[ch].std.wave.val;
+    if (chan[ch].wave < 0) chan[ch].wave = 0;
+    chan[ch].ws.changeWave1(chan[ch].wave);
+    chan[ch].wavePageDirty = true;
+  }
   chan[ch].effRampARate = ins->std.ex8Macro.len > 0 ? (chan[ch].std.ex8.val & 127) : -1;
   chan[ch].effRampBRate = ins->std.ex9Macro.len > 0 ? (chan[ch].std.ex9.val & 127) : -1;
   chan[ch].effCutoff = ins->std.ex2Macro.len > 0 ? (chan[ch].std.ex2.val & 255) : ins->la32.cutoff;
@@ -405,18 +432,28 @@ void DivPlatformLA32::writeRampAMacro(int ch) {
 
 void DivPlatformLA32::writePartialRegs(int ch) {
   unsigned short pair = (unsigned short)((chan[ch].effOutputPair & 3) << 3);
-  if (chan[ch].type == 2) {
+  if (chan[ch].type == 2 || chan[ch].type == 3) {
     // PCM partial: both waves read the sample's window; wave 1's gain
     // (ramp A) is parked at 0 by the sequencer, so the sample plays
     // through wave 2 with the ramp B amplitude envelope (non-interpolated
     // PCM also ring-modulates correctly, unlike interpolated PCM).
     // a sample that is not loaded (did not fit the ROM, not rendered,
     // or no sample selected) reads the reserved silent page instead:
-    // silence, never a synth fallback
-    bool loaded = sampleUsable(chan[ch].sample);
-    int page = loaded ? samplePage[chan[ch].sample] : LA32_SILENT_PAGE;
-    int nib = loaded ? ((sampleLoop[chan[ch].sample] ? 8 : 0) |
-                        (sampleWindowLog2[chan[ch].sample] & 7)) : 0;
+    // silence, never a synth fallback. wavetable partials (type 3) read
+    // the channel's reserved page with a one-page loop window.
+    bool loaded;
+    int page;
+    int nib;
+    if (chan[ch].type == 3) {
+      loaded = true;
+      page = la32WavePage(ch);
+      nib = 8; // loop on, one-page window
+    } else {
+      loaded = sampleUsable(chan[ch].sample);
+      page = loaded ? samplePage[chan[ch].sample] : LA32_SILENT_PAGE;
+      nib = loaded ? ((sampleLoop[chan[ch].sample] ? 8 : 0) |
+                      (sampleWindowLog2[chan[ch].sample] & 7)) : 0;
+    }
     writeWord(ch, LA32_R1_SYNTH, (unsigned short)((page << 8) | page));
     unsigned short r4 = (unsigned short)((nib << 12) | (nib << 8) | 0x80 |
                                          (chan[ch].effRing ? 0x20 : 0) | pair);
@@ -439,7 +476,7 @@ void DivPlatformLA32::writePartialRegs(int ch) {
 // keep running (measured in test/la32/probe_switch.cpp); only the ramp
 // A role changes, so park it for PCM / resume its chain for synth.
 void DivPlatformLA32::applyTypeSwitch(int ch) {
-  if (chan[ch].type == 2) {
+  if (chan[ch].type == 2 || chan[ch].type == 3) {
     writeWord(ch, LA32_R0_RAMP_A, 0);
     chan[ch].rampATarget = -1;
     chan[ch].rampAZero = false;
@@ -504,6 +541,7 @@ void DivPlatformLA32::cutChip(int ch) {
   chan[ch].fxRampRateNote[0] = chan[ch].fxRampRateNote[1] = -1;
   chan[ch].fxRampRatePending[0] = chan[ch].fxRampRatePending[1] = false;
   chan[ch].rampFirstDone[0] = chan[ch].rampFirstDone[1] = false;
+  chan[ch].wavePageDirty = false;
   writeWord(ch, LA32_R3_PITCH, 0xf000);
 }
 
@@ -611,6 +649,20 @@ void DivPlatformLA32::tick(bool sysTick) {
       chan[i].freqChanged = true;
     }
 
+    // wavetable frame selection (wave macro) and wave synth advance:
+    // a changed output marks the reserved page for rewrite below. no
+    // retrigger - the PCM phase keeps running over the new frame.
+    if (chan[i].std.wave.had && chan[i].type == 3) {
+      if (chan[i].wave != chan[i].std.wave.val || chan[i].ws.activeChanged()) {
+        chan[i].wave = chan[i].std.wave.val;
+        chan[i].ws.changeWave1(chan[i].wave);
+        chan[i].wavePageDirty = true;
+      }
+    }
+    if (chan[i].type == 3 && chan[i].activePitch && chan[i].ws.tick()) {
+      chan[i].wavePageDirty = true;
+    }
+
     if (chan[i].std.pitch.had) {
       if (chan[i].std.pitch.mode) {
         chan[i].pitch2 += chan[i].std.pitch.val;
@@ -641,7 +693,7 @@ void DivPlatformLA32::tick(bool sysTick) {
     {
       DivInstrument* ins = parent->getIns(chan[i].ins, DIV_INS_LA32);
       bool live = chan[i].activePitch && !chan[i].pendingPitch;
-      if (!ins->amiga.useSample && chan[i].std.ex1.had) {
+      if (!ins->amiga.useSample && !ins->la32.useWavetable && chan[i].std.ex1.had) {
         int nt = chan[i].std.ex1.val;
         if (nt < 0) nt = 0;
         if (nt > 1) nt = 1;
@@ -652,7 +704,7 @@ void DivPlatformLA32::tick(bool sysTick) {
       }
       if (chan[i].std.ex8.had) {
         chan[i].effRampARate = chan[i].std.ex8.val & 127;
-        if (live && chan[i].type != 2 && !chan[i].manualRamp[0]) {
+        if (live && chan[i].type != 2 && chan[i].type != 3 && !chan[i].manualRamp[0]) {
           if (chan[i].rampAByMacro) {
             writeRampAMacro(i);
           } else {
@@ -673,7 +725,7 @@ void DivPlatformLA32::tick(bool sysTick) {
       if (synthDirty && live) writePartialRegs(i);
       if (chan[i].std.ex5.had) {
         chan[i].rampAByMacro = true;
-        if (live && chan[i].type != 2) writeRampAMacro(i);
+        if (live && chan[i].type != 2 && chan[i].type != 3) writeRampAMacro(i);
       }
     }
 
@@ -734,6 +786,13 @@ void DivPlatformLA32::tick(bool sysTick) {
         applyTypeSwitch(i);
       }
       chan[i].insChanged = false;
+    }
+  }
+  // wavetable pages whose synth output changed this tick
+  for (int i = 0; i < LA32_CHANS; i++) {
+    if (chan[i].type == 3 && chan[i].wavePageDirty) {
+      writeWavePage(i);
+      chan[i].wavePageDirty = false;
     }
   }
   // a 22xx/24xx not consumed by a key-on this tick was aimed at the
@@ -858,11 +917,20 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       }
       chan[c.chan].inPorta=c.value;
       break;
+    case DIV_CMD_WAVE:
+      // wavetable selection (engine wave macro path); the page itself
+      // is rewritten in tick() once the synth output settles
+      chan[c.chan].wave = c.value;
+      if (chan[c.chan].type == 3) {
+        chan[c.chan].ws.changeWave1(c.value);
+        chan[c.chan].wavePageDirty = true;
+      }
+      break;
     case DIV_CMD_LA32_MODE: {
       // 20xx: square/saw mode. no-op on sample channels (the partial
       // always plays its sample then).
       DivInstrument* ins = parent->getIns(chan[c.chan].ins, DIV_INS_LA32);
-      if (ins->amiga.useSample) return 1;
+      if (ins->amiga.useSample || ins->la32.useWavetable) return 1;
       int nt = c.value & 1;
       chan[c.chan].fxType = nt;
       if (nt != chan[c.chan].type) {
@@ -934,7 +1002,7 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       chan[c.chan].fxRampRateNote[which] = c.value & 127;
       chan[c.chan].fxRampRatePending[which] = true;
       bool live = chan[c.chan].activePitch && !chan[c.chan].pendingPitch &&
-                  !(which == 0 && (chan[c.chan].type == 2 || chan[c.chan].rampAByMacro));
+                  !(which == 0 && (chan[c.chan].type == 2 || chan[c.chan].type == 3 || chan[c.chan].rampAByMacro));
       if (tgt < 0) {
         if (live) {
           chan[c.chan].manualRamp[which] = true;
@@ -955,7 +1023,7 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       // the ramp A level.
       int which = c.cmd == DIV_CMD_LA32_RAMP_A_TARGET ? 0 : 1;
       if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) {
-        if (which == 0 && (chan[c.chan].type == 2 || chan[c.chan].rampAByMacro)) return 1;
+        if (which == 0 && (chan[c.chan].type == 2 || chan[c.chan].type == 3 || chan[c.chan].rampAByMacro)) return 1;
         int rate = chan[c.chan].fxRampRate[which];
         if (rate < 0) rate = chan[c.chan].fxRampRateNote[which];
         if (rate < 0) {
@@ -1134,6 +1202,33 @@ const DivMemoryComposition* DivPlatformLA32::getMemCompo(int index) {
 // otherwise the last 128 samples of the window are crossfaded into the
 // cycle wrap. One-shot samples play their whole length and then the
 // window's zero padding until the chip mutes the read at the window end.
+// write the channel's wavetable page: the wave synth renders one
+// cycle at width 256 (unipolar 0..255, center 127.5); stretch that
+// cycle over the whole 2048-sample reserved page with linear
+// interpolation and encode with the same log law as renderSamples.
+// the chip loops the page, so the stretched cycle is the waveform.
+void DivPlatformLA32::writeWavePage(int ch) {
+  size_t base = (size_t)la32WavePage(ch) * 4096;
+  for (int i = 0; i < 2048; i++) {
+    int pos = i >> 3;
+    int frac = i & 7;
+    int a = chan[ch].ws.output[pos];
+    int b = chan[ch].ws.output[(pos + 1) & 255];
+    int v255 = a + ((b - a) * frac) / 8;
+    int32_t m = (int32_t)lround(((double)v255 / 255.0 * 2.0 - 1.0) * 32767.0);
+    uint16_t lg = 0;
+    if (m != 0) {
+      double v = 16383.0 + 1024.0 * (log(fabs((double)m) / 32767.0) / log(2.0));
+      if (v < 0) v = 0;
+      if (v > 16383) v = 16383;
+      lg = (uint16_t)(v + 0.5);
+    }
+    pcmRom[base + i * 2] = (uint8_t)((m < 0 ? 0x80 : 0) | ((lg >> 6) & 0x7f));
+    pcmRom[base + i * 2 + 1] = (uint8_t)(((lg >> 13) & 1) << 6 | (lg & 0x3f));
+  }
+  la32.setPcmRom(pcmRom);
+}
+
 void DivPlatformLA32::renderSamples(int chipID) {
   if (parent == NULL) return;
   pcmRom.assign(0x100000, 0);
@@ -1146,7 +1241,9 @@ void DivPlatformLA32::renderSamples(int chipID) {
   sampleLoop.assign(n, 0);
   sampleLoaded.assign(n, 0);
   int pageCursor = 0;
-  const int usablePages = 255; // page 255 stays silent (empty/unloaded samples)
+  // pages 223..254 are reserved for the per-channel wavetable pages
+  // (see la32WavePage); page 255 stays silent (empty/unloaded samples)
+  const int usablePages = LA32_WAVE_PAGE_BASE;
   for (int i = 0; i < n; i++) {
     DivSample* s = parent->song.sample[i];
     if (s == NULL) continue;
@@ -1266,8 +1363,10 @@ void DivPlatformLA32::renderSamples(int chipID) {
     pageCursor = placePage + winPages;
   }
   romUsed = (size_t)pageCursor * 4096;
+  memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED,"Wavetable pages",-1,
+                                            (size_t)LA32_WAVE_PAGE_BASE * 4096, (size_t)LA32_SILENT_PAGE * 4096));
   memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED,"Silent page",-1,
-                                            (size_t)usablePages * 4096, (size_t)0x100000));
+                                            (size_t)LA32_SILENT_PAGE * 4096, (size_t)0x100000));
   memCompo.used=romUsed;
   memCompo.memory=pcmRom.data();
   la32.setPcmRom(pcmRom);
@@ -1313,6 +1412,8 @@ void DivPlatformLA32::reset() {
     chan[i] = DivPlatformLA32::Channel(parent->song.compatFlags.linearPitch);
     chan[i].pitchTable = &pitchTable;
     chan[i].std.setEngine(parent);
+    chan[i].ws.setEngine(parent);
+    chan[i].ws.init(NULL,256,255,false);
   }
 
   forceIns();
