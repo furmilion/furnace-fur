@@ -693,6 +693,31 @@ L, R = render_case('ring29', fxseq([(4, (0x29, 0x01))]))
 check('ring effect 29xx', rms(L, 0.15, 0.4) > 1000 and rms(L, 1.0, 1.5) < 1.0,
       'rms early %.0f late %.2f' % (rms(L, 0.15, 0.4), rms(L, 1.0, 1.5)))
 
+# 2Axx pulse width slide up (+2/tick from row 4, stopped by 2A00 at
+# row 14): even harmonics grow in and then freeze
+L, R = render_case('pwup2a', fxseq([(4, (0x2a, 0x02)), (14, (0x2a, 0x00))]))
+check('pulse width slide up 2Axx + stop',
+      harm_ratio(L, 0.15, 0.4, 261.63) < 0.1 and harm_ratio(L, 1.2, 1.7, 261.63) > 0.6 and harm_ratio(L, 2.2, 2.7, 261.63) > 0.6,
+      'harm early %.2f mid %.2f late %.2f' % (harm_ratio(L, 0.15, 0.4, 261.63), harm_ratio(L, 1.2, 1.7, 261.63), harm_ratio(L, 2.2, 2.7, 261.63)))
+
+# 2Bxx pulse width slide down from 0x80: even harmonics disappear, RMS
+# back to the plain 50% square
+L, R = render_case('pwdn2b', fxseq([(4, (0x2b, 0x02))]), pulseWidth=0x80)
+check('pulse width slide down 2Bxx',
+      harm_ratio(L, 0.15, 0.4, 261.63) > 0.8 and harm_ratio(L, 1.8, 2.3, 261.63) < 0.1 and rms(L, 1.8, 2.3) > 1900,
+      'harm early %.2f late %.2f rms late %.0f' % (harm_ratio(L, 0.15, 0.4, 261.63), harm_ratio(L, 1.8, 2.3, 261.63), rms(L, 1.8, 2.3)))
+
+# 2Cxx cutoff slide up from 0x40: near-silent to full brightness
+L, R = render_case('cutup2c', fxseq([(4, (0x2c, 0x02))]), cutoff=0x40)
+check('cutoff slide up 2Cxx', rms(L, 0.15, 0.4) < 100 and rms(L, 2.2, 2.7) > 1800,
+      'rms early %.0f late %.0f' % (rms(L, 0.15, 0.4), rms(L, 2.2, 2.7)))
+
+# 2Dxx cutoff slide down from 0xFF: bright to silent (clamped at 0)
+L, R = render_case('cutdn2d', fxseq([(4, (0x2d, 0x03))]), cutoff=0xff)
+check('cutoff slide down 2Dxx',
+      rms(L, 0.15, 0.4) > 1800 and rms(L, 1.2, 1.7) < 1500 and rms(L, 2.2, 2.7) < 10,
+      'rms early %.0f mid %.0f late %.2f' % (rms(L, 0.15, 0.4), rms(L, 1.2, 1.7), rms(L, 2.2, 2.7)))
+
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)
 check('cutoff 0 silent', rms(L, 0.5, 1.0) < 1.0, 'rms %.2f' % rms(L, 0.5, 1.0))

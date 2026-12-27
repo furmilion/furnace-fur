@@ -676,6 +676,30 @@ void DivPlatformLA32::tick(bool sysTick) {
         if (live && chan[i].type != 2) writeRampAMacro(i);
       }
     }
+
+    // 2Axx/2Bxx pulse width slide and 2Cxx/2Dxx cutoff slide (C64-style):
+    // move the effective value by the signed per-tick amount, clamp to
+    // 0..255 and store into the fx override so the slid value is what
+    // 21xx/26xx state and the next key-on see. stops at xx=00.
+    if (sysTick) {
+      bool liveNow = chan[i].activePitch && !chan[i].pendingPitch;
+      if (chan[i].fxPwSlide != 0) {
+        int v = chan[i].effPulseWidth + chan[i].fxPwSlide;
+        if (v < 0) v = 0;
+        if (v > 255) v = 255;
+        chan[i].fxPulseWidth = v;
+        chan[i].effPulseWidth = v;
+        if (liveNow) writePartialRegs(i);
+      }
+      if (chan[i].fxCutoffSlide != 0) {
+        int v = chan[i].effCutoff + chan[i].fxCutoffSlide;
+        if (v < 0) v = 0;
+        if (v > 255) v = 255;
+        chan[i].fxCutoff = v;
+        chan[i].effCutoff = v;
+        if (liveNow) writePartialRegs(i);
+      }
+    }
   }
 
   for (int i = 0; i < LA32_CHANS; i++) {
@@ -878,6 +902,16 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       chan[c.chan].fxRing = c.value ? 1 : 0;
       chan[c.chan].effRing = c.value != 0;
       if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) writePartialRegs(c.chan);
+      return 1;
+    case DIV_CMD_LA32_PW_SLIDE:
+      // 2Axx/2Bxx: pulse width slide, xx units per tick (value2 = direction);
+      // 2A00/2B00 stops the slide. applied in tick()
+      chan[c.chan].fxPwSlide = c.value * c.value2;
+      return 1;
+    case DIV_CMD_LA32_CUTOFF_SLIDE:
+      // 2Cxx/2Dxx: filter cutoff slide, xx units per tick (value2 =
+      // direction); 2C00/2D00 stops the slide. applied in tick()
+      chan[c.chan].fxCutoffSlide = c.value * c.value2;
       return 1;
     case DIV_CMD_LA32_RAMP_B_RATE:
     case DIV_CMD_LA32_RAMP_A_RATE: {

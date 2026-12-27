@@ -2890,6 +2890,10 @@ void DivEngine::registerSystems() {
       {0x27, {DIV_CMD_LA32_RESONANCE, _("27xx: Set resonance (bits 0-4: 00 to 1F) and resonance decay (bits 5-7)")}},
       {0x28, {DIV_CMD_LA32_OUTPUT_PAIR, _("28xx: Set output pair (00 to 03)")}},
       {0x29, {DIV_CMD_LA32_RING, _("29xx: Ring modulation (00: off; 01: on)")}},
+      {0x2a, {DIV_CMD_LA32_PW_SLIDE, _("2Axx: Pulse width slide up"), effectVal, constVal<1>}},
+      {0x2b, {DIV_CMD_LA32_PW_SLIDE, _("2Bxx: Pulse width slide down"), effectVal, constVal<-1>}},
+      {0x2c, {DIV_CMD_LA32_CUTOFF_SLIDE, _("2Cxx: Filter cutoff slide up"), effectVal, constVal<1>}},
+      {0x2d, {DIV_CMD_LA32_CUTOFF_SLIDE, _("2Dxx: Filter cutoff slide down"), effectVal, constVal<-1>}},
   };
 
   sysDefs[DIV_SYSTEM_LA32]=new DivSysDef(

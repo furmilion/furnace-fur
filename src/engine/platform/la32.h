@@ -57,6 +57,8 @@ class DivPlatformLA32: public DivDispatch {
       int fxType;         // 20xx mode: 0 square, 1 sawtooth
       int fxPulseWidth;   // 21xx
       int fxCutoff;       // 26xx
+      int fxPwSlide;      // 2Axx/2Bxx pulse width slide per tick, signed
+      int fxCutoffSlide;  // 2Cxx/2Dxx cutoff slide per tick, signed
       int fxResonance;    // 27xx bits 0-4
       int fxResDecay;     // 27xx bits 5-7
       int fxOutputPair;   // 28xx
@@ -108,6 +110,8 @@ class DivPlatformLA32: public DivDispatch {
         fxType(-1),
         fxPulseWidth(-1),
         fxCutoff(-1),
+        fxPwSlide(0),
+        fxCutoffSlide(0),
         fxResonance(-1),
         fxResDecay(-1),
         fxOutputPair(-1),

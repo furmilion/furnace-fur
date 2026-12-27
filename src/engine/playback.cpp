@@ -361,7 +361,9 @@ const char* cmdName[]={
   "LA32_CUTOFF",
   "LA32_RESONANCE",
   "LA32_OUTPUT_PAIR",
-  "LA32_RING"
+  "LA32_RING",
+  "LA32_PW_SLIDE",
+  "LA32_CUTOFF_SLIDE"
 };
 
 // fail build if you forgot to update the array

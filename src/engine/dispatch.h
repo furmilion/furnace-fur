@@ -371,6 +371,8 @@ enum DivDispatchCmds {
   DIV_CMD_LA32_RESONANCE, // (resonance 0-31 | decay<<5) Roland LA32: resonance + decay (27xx)
   DIV_CMD_LA32_OUTPUT_PAIR, // (0-3) Roland LA32: output pair (28xx)
   DIV_CMD_LA32_RING, // (0/1) Roland LA32: ring modulation (29xx)
+  DIV_CMD_LA32_PW_SLIDE, // (value, direction) Roland LA32: pulse width slide per tick (2Axx up / 2Bxx down)
+  DIV_CMD_LA32_CUTOFF_SLIDE, // (value, direction) Roland LA32: filter cutoff slide per tick (2Cxx up / 2Dxx down)
 
   DIV_CMD_MAX
 };

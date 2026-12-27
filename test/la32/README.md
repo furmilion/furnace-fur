@@ -103,7 +103,10 @@ measures the WAV. All checks pass (2026-12-21):
   2209); `26xx` cutoff 0 silences; `27xx` resonance 31 + decay 7 at
   cutoff 0x90 explodes H3/H1 (0.22 -> 6.12); `28xx` moves the partial to
   another output pair (out of the stereo mix and back); `29xx` ring
-  mutes the dry output of the first partial of a pair.
+  mutes the dry output of the first partial of a pair; C64-style
+  slides `2Axx`–`2Dxx` (pulse width up/down, cutoff up/down, xx per
+  tick, `xx=00` stops: harmonic grows 0.00->0.81 then freezes, cutoff
+  slide opens RMS 6->2212 and closes 2212->0).
 
 The vendored core carries two small, documented Furnace additions:
 an explicit clamp instead of `std::clamp` (so it builds under the
