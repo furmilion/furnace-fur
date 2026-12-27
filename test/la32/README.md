@@ -96,7 +96,9 @@ measures the WAV. All checks pass (2026-12-21):
   direction bit writes the target byte (up = 255, down = 0) so the ramp
   crawls to that extreme from anywhere; the rate always applies (a
   running ramp is reprogrammed at once), but the direction write only
-  happens while no target is active;
+  happens while no target is active; a `22xx`/`24xx` on a note row is
+  captured at key-on and applies to that note's stages after the first
+  (the attack stage keeps the instrument rate, the next note resets);
   filter ramp `24xx`/`25xx` opens the cutoff (RMS 1578->
   2209); `26xx` cutoff 0 silences; `27xx` resonance 31 + decay 7 at
   cutoff 0x90 explodes H3/H1 (0.22 -> 6.12); `28xx` moves the partial to

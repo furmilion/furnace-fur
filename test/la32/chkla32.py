@@ -631,6 +631,43 @@ i1, i2 = implied_level(L, ref, 0.6, 0.75), implied_level(L, ref, 1.7, 1.9)
 check('22xx rate applies to running ramp at once', i2 > 90 and i2 < i1,
       'implied level %.0f -> %.0f' % (i1, i2))
 
+# 22xx/24xx on the same row as a note: playback dispatches effects
+# before the note-on, so the rate must be captured at key-on and applied
+# to the new note's chain stages AFTER the first (the attack stage keeps
+# the instrument rate). the next note without the effect is back to the
+# instrument rates. module repro: notes retrigger every row on the
+# (255,127)->(215,59)->(156,39)->(0,21) chain, 22xx on a note row.
+def notes_every_row(fx_row=None, fx=None, total=12):
+    rows = [{'note': 108} for _ in range(total)]
+    if fx is not None:
+        rows[fx_row] = {'note': 108, 'fx': fx}
+    return rows
+
+CH = dict(rampB=((255, 127), (215, 59), (156, 39), (0, 21)))
+L0, _ = render_case('manbnote0', notes_every_row(), **CH)
+L1, _ = render_case('manbnote7f', notes_every_row(5, (0x22, 0x7f)), **CH)
+L2, _ = render_case('manbnote20', notes_every_row(5, (0x22, 0x20)), **CH)
+s5 = lambda x: rms(x, 5 * 0.12, 5 * 0.12 + 0.02)
+e5 = lambda x: rms(x, 6 * 0.12 - 0.02, 6 * 0.12)
+r6 = lambda x: rms(x, 6 * 0.12, 7 * 0.12)
+check('22xx on note row: attack unchanged, later stages take the rate',
+      s5(L2) > 0.7 * s5(L0) and e5(L1) < 0.1 * e5(L0) and e5(L2) > 1.3 * e5(L0),
+      'start %.0f/%.0f end %.0f (7f) %.0f (20) vs %.0f ctrl' % (s5(L0), s5(L2), e5(L1), e5(L2), e5(L0)))
+check('22xx on note row does not carry to the next note',
+      abs(r6(L2) - r6(L0)) < 0.05 * r6(L0),
+      'next row rms %.0f vs ctrl %.0f' % (r6(L2), r6(L0)))
+
+# 24xx on a note row, symmetric: the filter chain's second stage (level
+# 200 at the instrument rate 7F) crawls at the 24xx rate instead
+rows_a = [{'note': 108}, {'note': 108, 'fx': (0x24, 0x20)}] + [{} for _ in range(14)]
+rows_c = [{'note': 108}, {'note': 108}] + [{} for _ in range(14)]
+FA = dict(cutoff=0x40, rampA=((0, 0), (200, 0x7f)))
+LA, _ = render_case('mana24note', rows_a, **FA)
+LC, _ = render_case('mana24ctrl', rows_c, **FA)
+check('24xx on note row slows later filter stages',
+      rms(LA, 0.35, 0.6) < 0.6 * rms(LC, 0.35, 0.6),
+      'rms %.0f vs ctrl %.0f' % (rms(LA, 0.35, 0.6), rms(LC, 0.35, 0.6)))
+
 # 24xx arm + 25xx filter ramp target: cutoff opens (RMS up ~1.4x)
 L, R = render_case('mana25', fxseq([(4, (0x24, 0x7f)), (5, (0x25, 0x60))]), cutoff=0x80)
 check('filter ramp effects 24xx+25xx', rms(L, 1.2, 1.7) > 1.25 * rms(L, 0.15, 0.4),

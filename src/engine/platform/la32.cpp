@@ -165,7 +165,15 @@ void DivPlatformLA32::programStage(int ch, int which) {
     return;
   }
   const DivInstrumentLA32Point& p = env.point[pos];
-  programRamp(ch, which, p.level, p.rate);
+  int rate = p.rate;
+  // a 22xx/24xx rate captured for this note overrides every chain stage
+  // after the first (the attack stage keeps the instrument rate); the
+  // Ex8/Ex9 macro overrides still win inside programRamp
+  if (chan[ch].rampFirstDone[which] && chan[ch].fxRampRateNote[which] >= 0) {
+    rate = chan[ch].fxRampRateNote[which];
+  }
+  programRamp(ch, which, p.level, rate);
+  chan[ch].rampFirstDone[which] = true;
 }
 
 // hold the ramp where it is: rate 0 freezes the counter (and the chip
@@ -454,6 +462,19 @@ void DivPlatformLA32::keyOnChip(int ch) {
   chan[ch].rampBZero = false;
   chan[ch].manualRamp[0] = false;
   chan[ch].manualRamp[1] = false;
+  for (int w = 0; w < 2; w++) {
+    // playback dispatches pattern effects before the note-on, so a
+    // 22xx/24xx on this very row is already stored here: capture its
+    // rate for this note's stages after the first. a rate set during
+    // a previous note (pending long cleared) does not carry over - the
+    // new note plays at the instrument stage rates again.
+    if (!chan[ch].fxRampRatePending[w]) {
+      chan[ch].fxRampRateNote[w] = -1;
+    }
+    chan[ch].fxRampRatePending[w] = false;
+    chan[ch].fxRampRate[w] = -1;
+    chan[ch].rampFirstDone[w] = false;
+  }
   chan[ch].rampBProgrammed = false;
   chan[ch].rampBStageRate = -1;
   chan[ch].inRelease = false;
@@ -479,6 +500,10 @@ void DivPlatformLA32::cutChip(int ch) {
   chan[ch].rampBZero = false;
   chan[ch].manualRamp[0] = false;
   chan[ch].manualRamp[1] = false;
+  chan[ch].fxRampRate[0] = chan[ch].fxRampRate[1] = -1;
+  chan[ch].fxRampRateNote[0] = chan[ch].fxRampRateNote[1] = -1;
+  chan[ch].fxRampRatePending[0] = chan[ch].fxRampRatePending[1] = false;
+  chan[ch].rampFirstDone[0] = chan[ch].rampFirstDone[1] = false;
   writeWord(ch, LA32_R3_PITCH, 0xf000);
 }
 
@@ -495,6 +520,8 @@ void DivPlatformLA32::releaseChip(int ch) {
     chan[ch].rampATarget = -1;
     chan[ch].manualRamp[0] = false;
     chan[ch].manualRamp[1] = false;
+    // the release chain plays at the instrument's release rates
+    chan[ch].fxRampRateNote[1] = -1;
     programStage(ch, 1);
     return;
   }
@@ -685,6 +712,13 @@ void DivPlatformLA32::tick(bool sysTick) {
       chan[i].insChanged = false;
     }
   }
+  // a 22xx/24xx not consumed by a key-on this tick was aimed at the
+  // still-running note (its rate already applies there via
+  // fxRampRateNote); it must not be captured by a later note
+  for (int i = 0; i < LA32_CHANS; i++) {
+    chan[i].fxRampRatePending[0] = false;
+    chan[i].fxRampRatePending[1] = false;
+  }
 }
 
 int DivPlatformLA32::dispatch(DivCommand c) {
@@ -859,6 +893,12 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       int which = c.cmd == DIV_CMD_LA32_RAMP_A_RATE ? 0 : 1;
       int tgt = which ? chan[c.chan].rampBTarget : chan[c.chan].rampATarget;
       chan[c.chan].fxRampRate[which] = c.value & 127;
+      // the rate also becomes this note's chain-stage override (stages
+      // after the first; see programStage). pending marks it as set in
+      // the current row batch so a same-row note-on captures it in
+      // keyOnChip instead of resetting to the instrument rates.
+      chan[c.chan].fxRampRateNote[which] = c.value & 127;
+      chan[c.chan].fxRampRatePending[which] = true;
       bool live = chan[c.chan].activePitch && !chan[c.chan].pendingPitch &&
                   !(which == 0 && (chan[c.chan].type == 2 || chan[c.chan].rampAByMacro));
       if (tgt < 0) {
@@ -883,6 +923,7 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) {
         if (which == 0 && (chan[c.chan].type == 2 || chan[c.chan].rampAByMacro)) return 1;
         int rate = chan[c.chan].fxRampRate[which];
+        if (rate < 0) rate = chan[c.chan].fxRampRateNote[which];
         if (rate < 0) {
           rate = (which == 1 && chan[c.chan].rampBStageRate >= 0) ? chan[c.chan].rampBStageRate : 0x40;
         }

@@ -62,6 +62,12 @@ class DivPlatformLA32: public DivDispatch {
       int fxOutputPair;   // 28xx
       int fxRing;         // 29xx
       int fxRampRate[2];  // 22xx/24xx manual ramp rate, -1 = none
+      int fxRampRateNote[2]; // rate captured for the current note: overrides
+                              // every chain stage after the first until the
+                              // note ends, -1 = instrument stage rates
+      bool fxRampRatePending[2]; // 22xx/24xx seen in the current row batch;
+                              // captured by an imminent key-on (same-row note)
+      bool rampFirstDone[2]; // first chain stage of the current note programmed
       bool manualRamp[2]; // ramp is owned by a 22xx/23xx (24xx/25xx) manual ramp
       bool rampAByMacro;  // ramp A level is owned by the Ex5 macro
       int effRampARate;   // Ex8 override of the ramp A rate, -1 = chain rates
@@ -107,6 +113,9 @@ class DivPlatformLA32: public DivDispatch {
         fxOutputPair(-1),
         fxRing(-1),
         fxRampRate{-1,-1},
+        fxRampRateNote{-1,-1},
+        fxRampRatePending{false,false},
+        rampFirstDone{false,false},
         manualRamp{false,false},
         rampAByMacro(false),
         effRampARate(-1),
