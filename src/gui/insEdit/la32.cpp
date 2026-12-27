@@ -262,7 +262,7 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
       la.outputPair=(unsigned char)pair;
       PARAMETER;
     }
-    ImGui::SetItemTooltip("%s",_("which of the chip's four stereo output pairs this partial feeds;\nthe pairs are summed to the stereo mix"));
+    ImGui::SetItemTooltip("%s",_("which of the chip's four stereo output pairs this partial feeds\n(pair p goes to master channels 2p/2p+1 via the patchbay;\n\nsum the pairs in the patchbay or use a multichannel master\nto hear them apart)"));
 
     P(ImGui::Checkbox(_("Ring modulation"),&la.ring))
     ImGui::SetItemTooltip("%s",_("on = ring modulation: this partial must be the second of a slot pair\n(channels 2, 4, 6, ...); its output becomes the product with the\nprevious partial's output. enable it on the previous partial too\nif its dry output should be muted, leaving only the product"));

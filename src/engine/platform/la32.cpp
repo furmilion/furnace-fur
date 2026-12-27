@@ -483,17 +483,20 @@ void DivPlatformLA32::acquire(short** buf, size_t len) {
     // multi-stage envelope sequencer advances at chip rate
     stepEnvelopes();
 
-    // the chip's four stereo pairs are summed to the platform's stereo out
-    int l = o[0] + o[1] + o[2] + o[3];
-    int r = o[4] + o[5] + o[6] + o[7];
+    // the chip's four stereo pairs are eight real outputs (pair p ->
+    // channels 2p/2p+1; o[0..3] are the pair lefts, o[4..7] the rights);
+    // the patchbay routes them to master channels, where they can be
+    // summed back to stereo or kept apart on a multichannel master
     // one partial at full ramp peaks around 8k in chip units (measured in
     // test/la32/probe_la32.cpp); x2 puts a single voice near full scale
-    l <<= 1;
-    r <<= 1;
-    CLAMP_VAR(l, -32768, 32767);
-    CLAMP_VAR(r, -32768, 32767);
-    buf[0][h] = l;
-    buf[1][h] = r;
+    for (int p = 0; p < 4; p++) {
+      int l = o[p] << 1;
+      int r = o[4 + p] << 1;
+      CLAMP_VAR(l, -32768, 32767);
+      CLAMP_VAR(r, -32768, 32767);
+      buf[p * 2][h] = l;
+      buf[p * 2 + 1][h] = r;
+    }
 
     // oscilloscope: per-partial bus contributions from the chip tap
     // (muted partials write pitch F, so their contribution is 0 already;
@@ -768,7 +771,8 @@ float DivPlatformLA32::getPostAmp() {
 }
 
 int DivPlatformLA32::getOutputCount() {
-  return 2;
+  // four stereo pairs on eight real outputs (patchbay routable)
+  return 8;
 }
 
 bool DivPlatformLA32::hasSoftPan(int ch) {

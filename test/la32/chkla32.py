@@ -45,7 +45,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
               relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
               vol=0x80, sampleData=None, sampleRate=32000, sampleLoop=False,
               useSample=False, macros=(), sampleList=None, initSample=0,
-              noteMap=None):
+              noteMap=None, patchbay=None):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     # sample list: dicts {data|data8, rate, loop=(start,end,mode)|None}
     if sampleList is not None:
@@ -60,7 +60,14 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
         inf2 += cstr(s)
     inf2 += struct.pack('<f', 440.0) + b'\x01' + struct.pack('<f', 1.0)
     inf2 += struct.pack('<HH', 32, 1) + struct.pack('<HH', 0xeb, 32) + struct.pack('<fff', 1.0, 0.5, 0.0)
-    inf2 += struct.pack('<I', 0) + b'\x01'
+    if patchbay is None:
+      inf2 += struct.pack('<I', 0) + b'\x01'
+    else:
+      # manual patchbay: entries are (srcSys<<20)|(srcSub<<16)|destSub
+      inf2 += struct.pack('<I', len(patchbay))
+      for e in patchbay:
+        inf2 += struct.pack('<I', e)
+      inf2 += b'\x00'
     inf2 += b'\x01' + struct.pack('<I', 1) + struct.pack('<I', 0)
     inf2 += b'\x02' + struct.pack('<I', 1) + struct.pack('<I', 0)
     inf2 += b'\x04' + struct.pack('<I', 1) + struct.pack('<I', 0)
@@ -446,6 +453,19 @@ L, R = render_case('vol3stage', note_rows(108),
 e = rms(L, 0.15, 0.45); l = rms(L, 1.2, 2.0)
 check('volume macro ducks three-stage ramp B', e > 1000 and l < 0.02 * e,
       'early %.0f late %.1f' % (e, l))
+
+# output pairs are real channels now (pair p -> master 2p/2p+1): pair 2
+# is dropped by the stereo CLI export instead of being summed in
+L, R = render_case('pair2drop', note_rows(108), outputPair=2)
+check('output pair 2 not summed into stereo', rms(L, 0.5, 1.5) < 1.0 and rms(R, 0.5, 1.5) < 1.0,
+      'rmsL %.2f rmsR %.2f' % (rms(L, 0.5, 1.5), rms(R, 0.5, 1.5)))
+
+# ...but patchbay-routed to master 0/1 it sounds there (pair 2 left =
+# chip output 4, right = output 5)
+L, R = render_case('pair2route', note_rows(108), outputPair=2,
+                   patchbay=[(4 << 16) | 0, (5 << 16) | 1])
+check('output pair 2 routable to master 0/1', rms(L, 0.5, 1.5) > 1000.0,
+      'rmsL %.2f rmsR %.2f' % (rms(L, 0.5, 1.5), rms(R, 0.5, 1.5)))
 
 # looping volume macro [255,0] against a slow second stage: the volume
 # rescale must move promptly, not at the stage rate - at the stage rate

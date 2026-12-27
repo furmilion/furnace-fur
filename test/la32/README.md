@@ -76,6 +76,9 @@ measures the WAV. All checks pass (2026-12-21):
 - pattern volume: vol FF vs 7F gives RMS ratio 0.500 - the volume is
   baked into the (log-domain) ramp target as -16 levels per halving.
 - cutoff 0 is silent, as on the chip.
+- the four stereo pairs are eight real outputs (pair p -> master
+  channels 2p/2p+1): a note on pair 2 alone is dropped by the stereo
+  CLI export instead of being summed in (fixture `pair2drop`).
 
 The vendored core carries two small, documented Furnace additions:
 an explicit clamp instead of `std::clamp` (so it builds under the
