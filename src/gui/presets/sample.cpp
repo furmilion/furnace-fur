@@ -126,6 +126,11 @@ void initSystemPresetsSample(std::vector<FurnaceGUISysCategory>& sysCategories) 
     "Roland GP", {
       CH(DIV_SYSTEM_GP, 1.0f, 0, "")
     }
+  )
+  ENTRY(
+    "Roland LA32", {
+      CH(DIV_SYSTEM_LA32, 1.0f, 0, "")
+    }
   );
   CATEGORY_END;
 }

@@ -1363,7 +1363,7 @@ void DivPlatformLA32::renderSamples(int chipID) {
     pageCursor = placePage + winPages;
   }
   romUsed = (size_t)pageCursor * 4096;
-  memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED,"Wavetable pages",-1,
+  memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_WAVE_RAM,"Wave RAM",-1,
                                             (size_t)LA32_WAVE_PAGE_BASE * 4096, (size_t)LA32_SILENT_PAGE * 4096));
   memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED,"Silent page",-1,
                                             (size_t)LA32_SILENT_PAGE * 4096, (size_t)0x100000));
