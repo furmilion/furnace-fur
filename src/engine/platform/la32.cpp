@@ -814,9 +814,25 @@ int DivPlatformLA32::dispatch(DivCommand c) {
         chan[c.chan].vol = c.value2;
       }
       if (c.value != DIV_NOTE_NULL) {
-        chan[c.chan].baseFreq = chan[c.chan].calcBaseFreq(c.value);
-        chan[c.chan].freqChanged = true;
         chan[c.chan].note = c.value;
+        if (ins->amiga.useSample && !ins->la32.useWavetable) {
+          // sample map: the row for the played note carries the note the
+          // sample actually sounds at (its freq column), independent of
+          // the pattern note. chan.note stays the pattern note -
+          // refreshInsParams resolves the sample through it - while
+          // pitch starts from the mapped note; sampleNoteDelta carries
+          // the offset into legato/porta/arp, which arrive in
+          // pattern-note space (same convention as PCE/Amiga).
+          chan[c.chan].sampleNote = c.value;
+          int mapped = ins->amiga.getFreq(c.value);
+          chan[c.chan].sampleNoteDelta = mapped - c.value;
+          chan[c.chan].baseFreq = chan[c.chan].calcBaseFreq(mapped);
+        } else {
+          chan[c.chan].sampleNote = DIV_NOTE_NULL;
+          chan[c.chan].sampleNoteDelta = 0;
+          chan[c.chan].baseFreq = chan[c.chan].calcBaseFreq(c.value);
+        }
+        chan[c.chan].freqChanged = true;
       }
       chan[c.chan].active = true;
       chan[c.chan].keyOn = true;

@@ -105,9 +105,16 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
         # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
         sm = struct.pack('<hBB', initSample, 2 | (1 if noteMap is not None else 0), 0)
         if noteMap is not None:
-            # file version 244 stores note-map entries for notes 60..179 only
+            # file version 244 stores note-map entries for notes 60..179 only;
+            # entries are (freq, map) pairs with freq stored minus 60 (the
+            # reader adds it back). a plain int entry means sample index with
+            # freq = the row note itself; a (freq, map) tuple sets both.
             for nn in range(60, 180):
-                sm += struct.pack('<hh', nn, noteMap[nn] if nn < len(noteMap) else 0)
+                e = noteMap[nn] if nn < len(noteMap) else 0
+                if isinstance(e, (tuple, list)):
+                    sm += struct.pack('<hh', e[0] - 60, e[1])
+                else:
+                    sm += struct.pack('<hh', nn - 60, e)
         ins2 += feat(b'SM', sm)
     if macros:
         # MA feature: u16 header len 8, macro records
@@ -370,6 +377,42 @@ L, R = render_case('pcmplay', note_rows(108), useSample=True, sampleData=SINE32,
 f = peak_freq(L, 1.0, 2.0)
 check('PCM sample plays at native rate', abs(f - 500) < 15 and rms(L, 1.0, 2.0) > 100,
       'f %.1f rms %.1f' % (f, rms(L, 1.0, 2.0)))
+
+# sample map freq column: the row for the played note sets the note the
+# sample sounds at, independent of the pattern note. row 108 maps to
+# freq 96 (one octave down) -> the 500 Hz loop must sound at 250 Hz.
+mapdown = [0] * 180; mapdown[108] = (96, 0)
+L, R = render_case('mapfreq', note_rows(108), useSample=True, sampleData=SINE32,
+                   sampleRate=32000, sampleLoop=True, noteMap=mapdown)
+f = peak_freq(L, 1.0, 2.0)
+check('sample map freq remaps pitch (108->96)', abs(f - 250) < 12,
+      'f %.1f expect 250' % f)
+
+# identity freq in the map must not change anything
+mapident = [0] * 180; mapident[108] = (108, 0)
+L, R = render_case('mapident', note_rows(108), useSample=True, sampleData=SINE32,
+                   sampleRate=32000, sampleLoop=True, noteMap=mapident)
+f = peak_freq(L, 1.0, 2.0)
+check('sample map identity freq keeps pitch', abs(f - 500) < 15, 'f %.1f' % f)
+
+# arpeggio rides on the mapped note: 0,+12 over pattern 108 with delta -12
+# alternates 250/500 Hz (legato arrives in pattern space, delta converts)
+rows = note_rows(108); rows[4] = {'fx': (0x00, 0x0c)}
+L, R = render_case('maparp', rows, useSample=True, sampleData=SINE32,
+                   sampleRate=32000, sampleLoop=True, noteMap=mapdown)
+mafs = [peak_freq(L, 0.55 + 0.03 * i, 0.58 + 0.03 * i) for i in range(40)]
+check('arpeggio over mapped note alternates 250/500',
+      any(210 < x < 290 for x in mafs) and any(450 < x < 560 for x in mafs),
+      'min %.0f max %.0f' % (min(mafs), max(mafs)))
+
+# tone portamento target is pattern-space too: porta to 120 with delta
+# -12 settles on effective 108 -> 500 Hz (not 1000)
+rows = note_rows(108); rows[4] = {'note': 120, 'fx': (0x03, 0x20)}
+L, R = render_case('mapporta', rows, useSample=True, sampleData=SINE32,
+                   sampleRate=32000, sampleLoop=True, noteMap=mapdown)
+f = peak_freq(L, 1.5, 2.0)
+check('tone porta target converts through map delta', abs(f - 500) < 15,
+      'f %.1f expect 500' % f)
 
 def harm_ratio(x, t0, t1, f0):
     # 2nd harmonic magnitude relative to the fundamental:

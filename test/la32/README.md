@@ -217,7 +217,12 @@ partial is silent (no synth fallback). Samples may also be stored in
 the native `LA32` editor format (depth 18: raw chip log pairs - the
 codec lives in `DivSample::render`; raw-file import goes through the
 same 2-bytes-per-sample count - `probe_rawla32.cpp` guards it, an
-N-byte file must import as N/2 samples, not N). PCM pitch is centred so the
+N-byte file must import as N/2 samples, not N). The sample map's note
+column is honored too - the sample sounds at the mapped note and the
+offset (`sampleNoteDelta`) is carried into legato/portamento/arpeggio
+(`mapfreq`/`maparp`/`mapporta` fixtures: pattern 108 mapped to 96
+sounds 250 Hz, arpeggio alternates 250/500, a porta to 120 settles at
+500). PCM pitch is centred so the
 sample's center rate plays at note `108` (C-4). Ramp B carries the
 amplitude envelope in PCM mode too (ramp A is parked at 0, it would
 be the wave-1 gain). The Type macro (Ex1: 0 square / 1 saw) is only
