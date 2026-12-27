@@ -718,6 +718,60 @@ int DivPlatformLA32::dispatch(DivCommand c) {
         chan[c.chan].ins = c.value;
       }
       break;
+    case DIV_CMD_PITCH:
+      // pitch offset (E5xx fine pitch, vibrato): chan.pitch is in 1/128
+      // semitone in linear mode; tick() applies it via calcFreq()
+      chan[c.chan].pitch=c.value;
+      chan[c.chan].freqChanged=true;
+      break;
+    case DIV_CMD_NOTE_PORTA: {
+      // pitch slides (01xy/02xy/E1xy/E2xy) and tone portamento (03xy):
+      // step baseFreq toward the target by c.value per tick; the engine
+      // stops when we return 2 (target reached). baseFreq units are
+      // note<<7 in linear pitch mode (speed 255 ~= 2 semitones/tick).
+      int destFreq=chan[c.chan].calcBaseFreq(c.value2+chan[c.chan].sampleNoteDelta);
+      bool return2=false;
+      if (destFreq>chan[c.chan].baseFreq) {
+        chan[c.chan].baseFreq+=c.value;
+        if (chan[c.chan].baseFreq>=destFreq) {
+          chan[c.chan].baseFreq=destFreq;
+          return2=true;
+        }
+      } else {
+        chan[c.chan].baseFreq-=c.value;
+        if (chan[c.chan].baseFreq<=destFreq) {
+          chan[c.chan].baseFreq=destFreq;
+          return2=true;
+        }
+      }
+      chan[c.chan].freqChanged=true;
+      if (return2) {
+        chan[c.chan].inPorta=false;
+        return 2;
+      }
+      break;
+    }
+    case DIV_CMD_LEGATO: {
+      // instant pitch change without retriggering (arpeggio 0xy, legato
+      // notes, portamento arrival): envelopes and phase keep running,
+      // only the pitch register moves (applied in tick())
+      chan[c.chan].baseFreq=chan[c.chan].calcBaseFreq(c.value+chan[c.chan].sampleNoteDelta+((HACKY_LEGATO_MESS)?(chan[c.chan].std.arp.val-12):(0)));
+      chan[c.chan].note=c.value;
+      chan[c.chan].freqChanged=true;
+      break;
+    }
+    case DIV_CMD_PRE_PORTA:
+      // let the arp macro know a slide is starting/stopping (old arp
+      // strategy only; with NEW_ARP_STRAT the engine drives arpeggio
+      // via LEGATO and this is inert)
+      if (chan[c.chan].active && c.value2) {
+        if (parent->song.compatFlags.resetMacroOnPorta) chan[c.chan].macroInit(parent->getIns(chan[c.chan].ins,DIV_INS_LA32));
+      }
+      if (!chan[c.chan].inPorta && c.value && !parent->song.compatFlags.brokenPortaArp && chan[c.chan].std.arp.will && !NEW_ARP_STRAT) {
+        chan[c.chan].baseFreq=chan[c.chan].calcBaseFreq(chan[c.chan].note);
+      }
+      chan[c.chan].inPorta=c.value;
+      break;
     case DIV_CMD_PANNING:
       chan[c.chan].panL = c.value;
       chan[c.chan].panR = c.value2;

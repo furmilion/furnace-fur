@@ -79,6 +79,15 @@ measures the WAV. All checks pass (2026-12-21):
 - the four stereo pairs are eight real outputs (pair p -> master
   channels 2p/2p+1): a note on pair 2 alone is dropped by the stereo
   CLI export instead of being summed in (fixture `pair2drop`).
+- tracker pitch effects (they arrive as `DIV_CMD_PITCH` /
+  `DIV_CMD_NOTE_PORTA` / `DIV_CMD_LEGATO`, which dispatch must implement):
+  slide up `01` runs away from 261 Hz, slide down `02` collapses to the
+  floor, tone portamento `03` settles exactly on the 523.25 Hz target,
+  vibrato `04` wobbles 250-270 Hz around the note, arpeggio `00` alternates
+  261/523 per tick, fine pitch `E5` shifts +127/128 semitone (278 Hz),
+  shortcut slides `E1`/`E2` land exactly an octave away, and a slide on a
+  PCM partial moves the sample rate (500 -> 1316 Hz). On the old code all
+  of these left the frequency stuck at the note (262 Hz).
 
 The vendored core carries two small, documented Furnace additions:
 an explicit clamp instead of `std::clamp` (so it builds under the

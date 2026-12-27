@@ -477,6 +477,79 @@ r = rms(L, 1.0, 3.0)
 check('looping volume macro not low-passed by slow stage', 2000 < r < 3800,
       'rms %.0f expect ~3100 (toggling 255/0), ~4400 if averaged' % r)
 
+# --- pitch effects -------------------------------------------------------------
+# frequency effects reach the platform as DIV_CMD_PITCH (vibrato, E5xx),
+# DIV_CMD_NOTE_PORTA (01xy/02xy/03xy/E1xy/E2xy) and DIV_CMD_LEGATO (0xy
+# arpeggio); before they were implemented, none of them had any effect.
+def fxrow(fx, at=4, note=None):
+    rows = note_rows(108)
+    r = {'fx': fx}
+    if note is not None: r['note'] = note
+    rows[at] = r
+    return rows
+
+# pitch slide up (01xx): 261 Hz early, runs away upward
+L, R = render_case('slideup', fxrow((0x01, 0x40)))
+fe = peak_freq(L, 0.1, 0.4); fl = peak_freq(L, 2.0, 2.5)
+check('pitch slide up (01xx)', abs(fe - 261.6) < 12 and fl > 3000,
+      'early %.1f late %.1f' % (fe, fl))
+
+# pitch slide down (02xx): collapses to the pitch floor
+L, R = render_case('slidedn', fxrow((0x02, 0x40)))
+fl = peak_freq(L, 2.0, 2.5)
+check('pitch slide down (02xx)', fl < 30, 'late %.1f' % fl)
+
+# tone portamento (03xx) to note 120 at row 4: settles on 523.25 Hz and stops
+L, R = render_case('toneporta', fxrow((0x03, 0x20), note=120))
+f = peak_freq(L, 1.5, 2.0)
+check('tone portamento (03xx) reaches target', abs(f - 523.25) < 12, 'f %.1f' % f)
+
+# vibrato (04xx, rate 8 depth F): measured freq wobbles around the note
+L, R = render_case('vibrato', fxrow((0x04, 0x8f)))
+vfs = [peak_freq(L, 0.8 + 0.05 * i, 0.9 + 0.05 * i) for i in range(33)]
+check('vibrato (04xx) modulates pitch', max(vfs) - min(vfs) > 12 and
+      245 < sum(vfs) / len(vfs) < 285,
+      'min %.1f max %.1f mean %.1f' % (min(vfs), max(vfs), sum(vfs) / len(vfs)))
+
+# arpeggio (0xy: 0,+12): short windows alternate 261/523 Hz
+L, R = render_case('arp', fxrow((0x00, 0x0c)))
+afs = [peak_freq(L, 0.55 + 0.03 * i, 0.58 + 0.03 * i) for i in range(40)]
+check('arpeggio (0xy) alternates notes',
+      any(245 < x < 285 for x in afs) and any(490 < x < 560 for x in afs),
+      'min %.0f max %.0f' % (min(afs), max(afs)))
+
+# fine pitch (E5xx = FF: +127/128 semitone ~= x1.057 -> ~277 Hz)
+L, R = render_case('epitch', fxrow((0xe5, 0xff)))
+f = peak_freq(L, 1.0, 1.5)
+check('fine pitch (E5xx) shifts pitch', 268 < f < 292, 'f %.1f' % f)
+
+# shortcut slides E1xC/E2xC: exactly one octave up/down, then stop
+L, R = render_case('e1up', fxrow((0xe1, 0x4c)))
+f = peak_freq(L, 1.4, 1.9)
+check('shortcut slide up (E1xy) octave', abs(f - 523.25) < 12, 'f %.1f' % f)
+L, R = render_case('e2dn', fxrow((0xe2, 0x4c)))
+f = peak_freq(L, 1.4, 1.9)
+check('shortcut slide down (E2xy) octave', abs(f - 130.81) < 12, 'f %.1f' % f)
+
+# arp macro (type 1, [0,12] looping) and pitch macro (type 4, +128 = +1
+# semitone) go through tick(); they worked before, keep them covered
+L, R = render_case('macarp', note_rows(108), macros=[(1, [0, 12], 0, 0)])
+mfs = [peak_freq(L, 0.55 + 0.03 * i, 0.58 + 0.03 * i) for i in range(40)]
+check('arp macro alternates notes',
+      any(245 < x < 285 for x in mfs) and any(490 < x < 560 for x in mfs),
+      'min %.0f max %.0f' % (min(mfs), max(mfs)))
+L, R = render_case('macpitch', note_rows(108), macros=[(4, [128])])
+f = peak_freq(L, 1.0, 1.5)
+check('pitch macro shifts pitch', 268 < f < 292, 'f %.1f' % f)
+
+# pitch slide on a PCM partial moves the sample rate too (500 Hz sine)
+rows = fxrow((0x01, 0x10))
+L, R = render_case('pcmslide', rows, useSample=True, sampleData=SINE32,
+                   sampleRate=32000, sampleLoop=True)
+fe = peak_freq(L, 0.15, 0.4); fl = peak_freq(L, 0.9, 1.4)
+check('pitch slide moves PCM rate', abs(fe - 500) < 20 and fl > fe * 1.12,
+      'early %.1f late %.1f' % (fe, fl))
+
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)
 check('cutoff 0 silent', rms(L, 0.5, 1.0) < 1.0, 'rms %.2f' % rms(L, 0.5, 1.0))
