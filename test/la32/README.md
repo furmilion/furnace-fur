@@ -215,7 +215,9 @@ page), forward-loop samples tile `[0, loopEnd)`, empty samples play
 the silent page, and a sample that does not fit is not loaded and the
 partial is silent (no synth fallback). Samples may also be stored in
 the native `LA32` editor format (depth 18: raw chip log pairs - the
-codec lives in `DivSample::render`). PCM pitch is centred so the
+codec lives in `DivSample::render`; raw-file import goes through the
+same 2-bytes-per-sample count - `probe_rawla32.cpp` guards it, an
+N-byte file must import as N/2 samples, not N). PCM pitch is centred so the
 sample's center rate plays at note `108` (C-4). Ramp B carries the
 amplitude envelope in PCM mode too (ramp A is parked at 0, it would
 be the wave-1 gain). The Type macro (Ex1: 0 square / 1 saw) is only

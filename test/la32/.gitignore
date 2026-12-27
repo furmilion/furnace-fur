@@ -3,3 +3,8 @@ probe_switch
 probe_ring
 probe_pan
 probe_tvfilter
+probe_rawla32
+probe_rawla32.o
+probe_rawla32_even.bin
+probe_rawla32_odd.bin
+probe_rawla32_big.bin
