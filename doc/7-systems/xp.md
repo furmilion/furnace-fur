@@ -19,3 +19,15 @@ a plain `OFF` cuts the voice immediately. `===` runs the instrument's release ch
 ## pattern effects
 
 the standard tracker pitch and volume effects apply: pitch slides (`01`/`02`), tone portamento (`03`), vibrato (`04`/`05`), arpeggio (`00`, via legato pitch changes that do not retrigger the voice), fine pitch (`E5`) and the shortcut slides (`E1`/`E2`); slides step the base frequency per tick and stop on the target note.
+
+## in the hardware, not yet exposed
+
+the emulated core is a faithful model of the chip, and much of it is not wired up in this platform yet (the volume envelope above is the only hardware envelope in use):
+
+- the per-voice **TVF filter**: cutoff and resonance each have their own hardware envelope ramp (exponential or linear), four modes (low-pass, band-pass, high-pass, high-pass minus low-pass), and paired-voice structures that cascade two voices' filters (with a booster gain and a ring modulator variant) for stereo patches. here the filter is parked wide open
+- the **amp modulator**: a second amplitude envelope per voice, multiplied with the volume envelope (tremolo-style chains). here it is held constant
+- **hardware pitch ramps** (linear curve) for portamento instead of the software slides. here pitch is static per note and slides are done by the tracker layer
+- the chip's **effects DSP** with its reverb/chorus/delay programs and the extra mixer sends that feed them. here the DSP runs a fixed passthrough, so there are no built-in effects yet
+- the native **FCE-DPCM** wave format (the samples exchange below is LDPCM), hardware **reverse and ping-pong loops** (samples loop forward here; the editor warns), ROM **banking** beyond 1 MiB, and the per-voice coarse **wave gain** steps
+
+all of these exist in the core and are planned as later steps for this platform; the tracked survey of the core's registers and programming model lives in `test/xp/README.md` in the source tree.
