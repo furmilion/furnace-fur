@@ -244,7 +244,8 @@ const char* sampleDepths[DIV_SAMPLE_DEPTH_MAX]={
   "4-bit PCM",
   "16-bit PCM",
   "FCE-DPCM (GP)",
-  "LA32"
+  "LA32",
+  "LDPCM"
 };
 
 const char* resampleStrats[]={

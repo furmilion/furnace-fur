@@ -2921,7 +2921,7 @@ void DivEngine::registerSystems() {
 
   sysDefs[DIV_SYSTEM_XP]=new DivSysDef(
     _("Roland XP"), NULL, 0xed, 0, 64, 1, 64,
-    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT), 0, 0,
+    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_LDPCM), 0, 0,
     _("the Roland XP PCM sound engine of the SC-88, JV-880/JV-x080, XV-3080 and JD-990: 64 voices of DPCM sample playback with per-voice pitch, filter and amplitude envelopes and a programmable effects DSP."),
     DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_XP>)
   );

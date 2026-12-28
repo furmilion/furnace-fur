@@ -309,6 +309,9 @@ int DivSample::getSampleOffset(int offset, int length, DivSampleDepth depth) {
       case DIV_SAMPLE_DEPTH_LA32:
         off=offset*2;
         break;
+      case DIV_SAMPLE_DEPTH_LDPCM:
+        off=offset;
+        break;
       default:
         break;
     }
@@ -389,6 +392,10 @@ int DivSample::getSampleOffset(int offset, int length, DivSampleDepth depth) {
         off=offset*2;
         len=length*2;
         break;
+      case DIV_SAMPLE_DEPTH_LDPCM:
+        off=offset;
+        len=length;
+        break;
       default:
         break;
     }
@@ -460,6 +467,9 @@ int DivSample::getEndPosition(DivSampleDepth depth) {
       break;
     case DIV_SAMPLE_DEPTH_LA32:
       off=lengthLA32;
+      break;
+    case DIV_SAMPLE_DEPTH_LDPCM:
+      off=lengthLDPCM;
       break;
     default:
       break;
@@ -652,6 +662,12 @@ bool DivSample::initInternal(DivSampleDepth d, int count) {
       lengthLA32=count*2;
       dataLA32=new unsigned char[lengthLA32+32];
       memset(dataLA32,0,lengthLA32+32);
+      break;
+    case DIV_SAMPLE_DEPTH_LDPCM: // LDPCM deltas (1 byte per sample)
+      if (dataLDPCM!=NULL) delete[] dataLDPCM;
+      lengthLDPCM=count;
+      dataLDPCM=new unsigned char[lengthLDPCM+32];
+      memset(dataLDPCM,0,lengthLDPCM+32);
       break;
     case DIV_SAMPLE_DEPTH_VOX: // VOX
       if (dataVOX!=NULL) delete[] dataVOX;
@@ -938,6 +954,8 @@ void DivSample::convert(DivSampleDepth newDepth, unsigned int formatMask) {
       // early, and padded one-shots up to a multiple of 16).
       break;
     case DIV_SAMPLE_DEPTH_LA32: // LA32: one stored pair per sample, nothing to round
+      break;
+    case DIV_SAMPLE_DEPTH_LDPCM: // LDPCM: one stored byte per sample, nothing to round
       break;
     case DIV_SAMPLE_DEPTH_VOX: // VOX
       setSampleCount((samples+1)&(~1));
@@ -1770,6 +1788,29 @@ void DivSample::render(unsigned int formatMask) {
         }
         break;
       }
+      case DIV_SAMPLE_DEPTH_LDPCM: { // LDPCM deltas (Roland XP/LP)
+        // one stored byte per sample; the waveform is pred*16 with
+        // pred integrating the byte deltas from zero - exactly what
+        // the encoders target, so the editor draws what the chip
+        // plays
+        int pred=0;
+        unsigned int n=lengthLDPCM<samples?lengthLDPCM:samples;
+        for (unsigned int i=0; i<samples; i++) {
+          if (i<n) {
+            int8_t b=(int8_t)dataLDPCM[i];
+            int sign=b<0?-1:1;
+            int v=b<0?-b:b;
+            int sh=v>>4;
+            v&=15;
+            pred+=sign*(sh?((16+v)<<(sh-1)):v);
+          }
+          int out=pred*16;
+          if (out>32767) out=32767;
+          if (out<-32768) out=-32768;
+          data16[i]=(short)out;
+        }
+        break;
+      }
       default:
         return;
     }
@@ -2067,6 +2108,78 @@ void DivSample::render(unsigned int formatMask) {
       dataLA32[i*2+1]=(unsigned char)(((lg>>13)&1)<<6|(lg&0x3f));
     }
   }
+  if (NOT_IN_FORMAT(DIV_SAMPLE_DEPTH_LDPCM)) { // LDPCM deltas (Roland XP/LP)
+    if (!initInternal(DIV_SAMPLE_DEPTH_LDPCM,samples)) return;
+    // greedy encoder with exact predictor feedback (the same law
+    // the XP/LP platforms use to build their ROMs): targets are
+    // the 16-bit PCM scaled to the 12-bit predictor range, and the
+    // predictor is kept inside +-2047 (the chip accumulator is
+    // pred<<6 in 18 bits; past that it sign-flips)
+    const auto ldpcmDec=[](int8_t b) {
+      int sign=b<0?-1:1;
+      int v=b<0?-b:b;
+      int sh=v>>4;
+      v&=15;
+      return sign*(sh?((16+v)<<(sh-1)):v);
+    };
+    const auto ldpcmEnc=[](int d) {
+      int sign=d<0?-1:1;
+      int mag=d<0?-d:d;
+      int bestErr=1<<30;
+      int bestByte=0;
+      for (int s=0; s<=8; s++) {
+        int m;
+        int cand;
+        if (s==0) {
+          if (mag>15) continue;
+          m=mag;
+          cand=mag;
+        } else {
+          int unit=1<<(s-1);
+          m=(int)lround((double)mag/(double)unit)-16;
+          if (m<0) m=0;
+          if (m>15) m=15;
+          cand=(16+m)<<(s-1);
+        }
+        int byteMag=(s<<4)|m;
+        if (sign>0&&byteMag>127) continue;
+        if (sign<0&&byteMag>128) continue;
+        int err=cand>mag?cand-mag:mag-cand;
+        if (err<bestErr||(err==bestErr&&byteMag<bestByte)) {
+          bestErr=err;
+          bestByte=byteMag;
+        }
+      }
+      return (int8_t)(sign*bestByte);
+    };
+    int pred=0;
+    for (unsigned int i=0; i<samples; i++) {
+      long t=lround((double)data16[i]/16.0);
+      if (t>2047) t=2047;
+      if (t<-2047) t=-2047;
+      int want=(int)t-pred;
+      int8_t b=ldpcmEnc(want);
+      int dec=ldpcmDec(b);
+      if (pred+dec>2047||pred+dec<-2047) {
+        // rail fallback: closest in-range byte by brute force
+        int best=0,bestErr=1<<30;
+        for (int cand=-128; cand<=127; cand++) {
+          int cd=ldpcmDec((int8_t)cand);
+          int np=pred+cd;
+          if (np>2047||np<-2047) continue;
+          int err=cd>want?cd-want:want-cd;
+          if (err<bestErr) {
+            bestErr=err;
+            best=cand;
+          }
+        }
+        b=(int8_t)best;
+        dec=ldpcmDec(b);
+      }
+      pred+=dec;
+      dataLDPCM[i]=(unsigned char)b;
+    }
+  }
   if (NOT_IN_FORMAT(DIV_SAMPLE_DEPTH_VOX)) { // VOX
     if (!initInternal(DIV_SAMPLE_DEPTH_VOX,samples)) return;
     oki_encode(data16,dataVOX,samples);
@@ -2188,6 +2301,8 @@ void* DivSample::getCurBuf() {
       return dataFCE;
     case DIV_SAMPLE_DEPTH_LA32:
       return dataLA32;
+    case DIV_SAMPLE_DEPTH_LDPCM:
+      return dataLDPCM;
     default:
       return NULL;
   }
@@ -2232,6 +2347,8 @@ unsigned int DivSample::getCurBufLen() {
       return lengthFCE;
     case DIV_SAMPLE_DEPTH_LA32:
       return lengthLA32;
+    case DIV_SAMPLE_DEPTH_LDPCM:
+      return lengthLDPCM;
     default:
       return 0;
   }
@@ -2347,4 +2464,5 @@ DivSample::~DivSample() {
   if (data4) delete[] data4;
   if (dataFCE) delete[] dataFCE;
   if (dataLA32) delete[] dataLA32;
+  if (dataLDPCM) delete[] dataLDPCM;
 }

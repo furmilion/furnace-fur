@@ -5,7 +5,7 @@ the Roland XP PCM sound engine of the SC-88 series and the JV-1080/JV-2080. the 
 this chip features:
 
 - 64 voices of LDPCM sample playback at a `44100 Hz` rate - one Furnace channel per voice; the output is stereo (each voice sends to both mixer buses)
-- samples are LDPCM-encoded into a `1 MiB` wave ROM at song load (packed sequentially); a sample that does not fit is not loaded and its voice is silent. forward loops can start and end anywhere: wrap bytes after the loop region keep the chip's free-running 18-bit DPCM accumulator seamless across repeats. backward/ping-pong loops play as forward loops (the editor warns about both). one-shot samples decay to silence at the end instead of hanging on a DC level
+- samples are LDPCM-encoded into a `1 MiB` wave ROM at song load (packed sequentially; a sample can also be stored directly in this format - the `LDPCM` depth in the sample editor, 1 byte per sample); a sample that does not fit is not loaded and its voice is silent. forward loops can start and end anywhere: wrap bytes after the loop region keep the chip's free-running 18-bit DPCM accumulator seamless across repeats. backward/ping-pong loops play as forward loops (the editor warns about both). one-shot samples decay to silence at the end instead of hanging on a DC level
 - the pitch law: the chip pitch register is inverted from the note frequency (cells per frame = register increment / 65536). the sample plays at its center rate at note C-4 (108), scaled by the note ratio. the sample map applies in full: its note column sets the pitch the sample sounds at regardless of the pattern note (the offset is carried into legato/portamento/arpeggio, which arrive in pattern-note space)
 
 ## volume envelope

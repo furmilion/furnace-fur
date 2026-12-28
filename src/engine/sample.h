@@ -52,6 +52,7 @@ enum DivSampleDepth: unsigned char {
   DIV_SAMPLE_DEPTH_16BIT=16,
   DIV_SAMPLE_DEPTH_FCE_DPCM=17,
   DIV_SAMPLE_DEPTH_LA32=18, // Roland LA32 wave ROM pairs (14-bit log amplitude)
+  DIV_SAMPLE_DEPTH_LDPCM=19, // Roland LDPCM byte deltas (XP/LP ROM law, 1 byte per sample)
   DIV_SAMPLE_DEPTH_MAX // boundary for sample depth
 };
 
@@ -123,6 +124,7 @@ struct DivSample {
   // - 13: IMA ADPCM
   // - 14: 12-bit PCM (MultiPCM)
   // - 16: 16-bit PCM
+  // - 19: LDPCM (Roland XP/LP)
   DivSampleDepth depth;
   bool loop, brrEmphasis, brrNoFilter, dither;
   // valid values are:
@@ -152,8 +154,9 @@ struct DivSample {
   unsigned char* data4; // 15
   unsigned char* dataFCE; // 17: [u32 deltaCount][deltas][exponent nibbles]
   unsigned char* dataLA32; // 18: LA32 wave ROM pairs, 2 bytes per sample (no header)
+  unsigned char* dataLDPCM; // 19: LDPCM deltas, 1 byte per sample
 
-  unsigned int length8, length16, length1, lengthDPCM, lengthZ, lengthQSoundA, lengthA, lengthB, lengthK, lengthBRR, lengthVOX, lengthMuLaw, lengthC219, lengthIMA, length12, length4, lengthFCE, lengthLA32;
+  unsigned int length8, length16, length1, lengthDPCM, lengthZ, lengthQSoundA, lengthA, lengthB, lengthK, lengthBRR, lengthVOX, lengthMuLaw, lengthC219, lengthIMA, length12, length4, lengthFCE, lengthLA32, lengthLDPCM;
 
   unsigned int samples;
 
@@ -376,6 +379,7 @@ struct DivSample {
     data4(NULL),
     dataFCE(NULL),
     dataLA32(NULL),
+    dataLDPCM(NULL),
     length8(0),
     length16(0),
     length1(0),
@@ -394,6 +398,7 @@ struct DivSample {
     length4(0),
     lengthFCE(0),
     lengthLA32(0),
+    lengthLDPCM(0),
     samples(0) {
     for (int i=0; i<DIV_MAX_CHIPS; i++) {
       for (int j=0; j<DIV_MAX_SAMPLE_TYPE; j++) {

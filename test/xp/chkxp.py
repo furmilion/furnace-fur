@@ -116,10 +116,14 @@ def build_fur(path, rows,
         lp = sm.get('loop')
         mode = lp[2] if lp else 0
         ls, le = (lp[0], lp[1]) if lp else (-1, -1)
+        depth = sm.get('depth', 16)
         c = cstr(sm.get('name', 's')) + struct.pack('<III', n, sm.get('rate', SR), sm.get('rate', SR))
-        c += bytes([16, mode & 255, 0, 0]) + struct.pack('<ii', ls, le)
+        c += bytes([depth, mode & 255, 0, 0]) + struct.pack('<ii', ls, le)
         c += struct.pack('<I', 0xffffffff) * 4
-        c += struct.pack('<%dh' % n, *data)
+        if depth == 19:
+            c += bytes(data)
+        else:
+            c += struct.pack('<%dh' % n, *data)
         return c
 
     def build_pat(rows, chan):
@@ -210,6 +214,38 @@ def render_case(tag, rows, **kw):
     render(fur, wav)
     return read_wav(wav)
 
+def ldpcm_encode(pcm):
+    # greedy LDPCM encoder (the sample.cpp depth law): brute-force
+    # byte choice, predictor kept inside +-2047
+    def dec(b):
+        s = -1 if b < 0 else 1
+        v = -b if b < 0 else b
+        sh = v >> 4
+        m = v & 15
+        return s * (((16 + m) << (sh - 1)) if sh else m)
+    pred = 0
+    out = bytearray()
+    for v in pcm:
+        t = int(math.floor(v / 16.0 + 0.5)) if v >= 0 else -int(math.floor(-v / 16.0 + 0.5))
+        t = max(-2047, min(2047, t))
+        best = 0
+        bestErr = 1 << 30
+        bestMag = 999
+        for b in range(-128, 128):
+            d = dec(b)
+            np_ = pred + d
+            if np_ > 2047 or np_ < -2047:
+                continue
+            e = abs(np_ - t)
+            mag = -b if b < 0 else b
+            if e < bestErr or (e == bestErr and mag < bestMag):
+                bestErr = e
+                bestMag = mag
+                best = b
+        pred += dec(best)
+        out.append(best & 0xff)
+    return bytes(out)
+
 def sine(n, cycles, amp=28000):
     return [int(round(amp * math.sin(2.0 * math.pi * cycles * i / n))) for i in range(n)]
 
@@ -244,6 +280,14 @@ for note, expect in fr_notes.items():
     if note == 108:
         # gain staging sanity: near-full-scale sine at snap-full envelope
         check('full-scale level sane', 1000.0 < pk < 20000.0, 'peak %.0f' % pk)
+
+# --- LDPCM-stored sample (depth 19) plays back through the depth decode -------
+ldpcmSine = [{'data': ldpcm_encode(sine(2048, 8)), 'rate': 44100, 'loop': (0, 2048, 0), 'depth': 19}]
+x = render_case('ldpcmpitch', note_rows(108), sampleList=ldpcmSine, volCmd=0xff)
+f = peak_freq(x, 0.5, 1.5)
+pk = peak(x, 0.5, 1.5)
+check('LDPCM depth sample pitch', abs(f / 172.27 - 1) < 0.03 and 1000.0 < pk < 20000.0,
+      'measured %.2f Hz expected 172.27 peak %.0f' % (f, pk))
 
 # --- the useSample flag is not consulted (pure sample player, like GP/LP) -----
 x = render_case('noflag', note_rows(108), sampleList=loopSine, useSampleFlag=False)
