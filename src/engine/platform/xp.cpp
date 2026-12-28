@@ -79,6 +79,10 @@
  * cannot be unmixed).
  */
 
+// this file skips the project PCH (see CMakeLists.txt), so headers
+// the PCH normally provides have to be included explicitly, and
+// before the engine headers that rely on them
+#include <climits>
 #include "xp.h"
 #include "../engine.h"
 #include "../../ta-log.h"

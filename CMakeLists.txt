@@ -1459,7 +1459,9 @@ endif()
 
 # the gearmulator XP core needs C++17 (std::clamp etc.); spell the
 # flag for the compiler in use (per-source CXX_STANDARD is not
-# honored by every generator, and MSVC ignores -std=... outright)
+# honored by every generator, and MSVC ignores -std=... outright).
+# The files also skip the project PCH: MSVC rejects a per-file
+# /std level that differs from the precompiled header's (C2855).
 if (MSVC)
   set(XP_STD_OPTION /std:c++17)
 else()
@@ -1473,7 +1475,7 @@ src/engine/platform/sound/xp/xp_dsp.cpp
 src/engine/platform/sound/xp/xp_dsp_naive.cpp
 src/engine/platform/sound/xp/xp_dsp_program.cpp
 src/engine/platform/xp.cpp
-PROPERTIES COMPILE_OPTIONS "${XP_STD_OPTION}")
+PROPERTIES COMPILE_OPTIONS "${XP_STD_OPTION}" SKIP_PRECOMPILE_HEADERS ON)
 
 if (MAKE_BUNDLE)
   set(FURNACE Furnace)
