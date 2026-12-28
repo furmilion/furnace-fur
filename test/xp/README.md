@@ -15,4 +15,11 @@
   ```
 
 - `chkxp.py` — headless render checks for the Furnace XP platform
-  (once the platform wrapper lands).
+  wrapper: pitch law (86.13/172.27/344.53 Hz at notes 96/108/120),
+  attack/release timing against the XP log-ramp law (rate `0x20`:
+  T99 ~0.86 s), OFF hard cut, `===` release decay, one-shot decay to
+  silence, sample-map freq column, pattern-volume scaling. ALL PASS.
+
+  ```
+  python3 test/xp/chkxp.py
+  ```

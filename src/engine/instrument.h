@@ -105,6 +105,7 @@ enum DivInstrumentType: unsigned short {
   DIV_INS_GP=68,
   DIV_INS_LA32=69,
   DIV_INS_LP=70,
+  DIV_INS_XP=71,
   DIV_INS_MAX,
   DIV_INS_NULL
 };
@@ -714,6 +715,59 @@ struct DivInstrumentLP {
   }
 };
 
+struct DivInstrumentXPPoint {
+  // one envelope stage: the chip amp ramp moves to (level) at (rate).
+  // level is a linear 0..255 level byte (0 = silence, 255 = full
+  // volume); rate is the XP amp-ramp rate byte (0 = hold the current
+  // volume, 0xff = snap to the target, anything else ramps
+  // exponentially - see DivPlatformXP in platform/xp.cpp).
+  unsigned char level, rate;
+
+  DivInstrumentXPPoint():
+    level(0),
+    rate(0x60) {}
+  DivInstrumentXPPoint(unsigned char l, unsigned char r):
+    level(l),
+    rate(r) {}
+};
+
+struct DivInstrumentXPEnvelope {
+  std::vector<DivInstrumentXPPoint> point;
+  // loop region (inclusive); 255 = no loop (hold at the last stage).
+  unsigned char loopStart, loopEnd;
+
+  DivInstrumentXPEnvelope():
+    loopStart(255),
+    loopEnd(255) {}
+};
+
+// Roland XP (the XP voice engine of the SC-88/XV/JV-x080 family, with
+// the gearmulator core): pure DPCM sample playback, 64 voices, one
+// hardware amp envelope per voice. The sample selection itself lives
+// in the shared Amiga sample fields (useSample/initSample/noteMap),
+// as on the GP/LA32/LP platforms.
+struct DivInstrumentXP {
+  // amplitude envelope chain, run from key-on
+  DivInstrumentXPEnvelope vol;
+  // release chain, run only on === (note release); OFF cuts the voice
+  bool relEnable;
+  DivInstrumentXPEnvelope rel;
+
+  bool operator==(const DivInstrumentXP& other);
+  bool operator!=(const DivInstrumentXP& other) {
+    return !(*this==other);
+  }
+
+  DivInstrumentXP():
+    relEnable(false) {
+    // defaults: fast attack to full volume, silence on release
+    vol.point.push_back(DivInstrumentXPPoint(255,0x7f));
+    rel.point.push_back(DivInstrumentXPPoint(0,0x40));
+  }
+};
+
+
+
 struct DivInstrumentC64 {
   bool triOn, sawOn, pulseOn, noiseOn;
   unsigned char a, d, s, r;
@@ -1307,6 +1361,7 @@ struct DivInstrumentPOD {
   DivInstrumentGP gp;
   DivInstrumentLA32 la32;
   DivInstrumentLP lp;
+  DivInstrumentXP xp;
   DivInstrumentC64 c64;
   DivInstrumentAmiga amiga;
   DivInstrumentX1_010 x1_010;
@@ -1422,6 +1477,7 @@ struct DivInstrument: DivInstrumentPOD {
   void writeFeatureGP(SafeWriter* w);
   void writeFeatureLA(SafeWriter* w);
   void writeFeatureLP(SafeWriter* w);
+  void writeFeatureXP(SafeWriter* w);
   void writeFeatureSM(SafeWriter* w);
   void writeFeatureOx(SafeWriter* w, int op);
   void writeFeatureLD(SafeWriter* w);
@@ -1450,6 +1506,7 @@ struct DivInstrument: DivInstrumentPOD {
   void readFeatureGP(SafeReader& reader, short version);
   void readFeatureLA(SafeReader& reader, short version);
   void readFeatureLP(SafeReader& reader, short version);
+  void readFeatureXP(SafeReader& reader, short version);
   void readFeatureSM(SafeReader& reader, short version);
   void readFeatureOx(SafeReader& reader, int op, short version);
   void readFeatureLD(SafeReader& reader, short version);

@@ -105,6 +105,7 @@ this is the full list of chips that Furnace supports.
 - [Roland GP (TC24SC201AF)](gp.md)
 - [Roland LA32 (MB87136A)](la32.md)
 - [Roland LP (MB87419/MB87420)](lp.md)
+- [Roland XP](xp.md)
 - [SAA1099](saa1099.md)
 - [SegaPCM](segapcm.md)
 - [SID2](sid2.md)

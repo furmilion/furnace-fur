@@ -1,0 +1,1164 @@
+/**
+ * Furnace Tracker - multi-system chiptune tracker
+ * Copyright (C) 2021-2026 tildearrow and contributors
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+/* Roland XP PCM platform.
+ *
+ * The chip (gearmulator core in sound/xp/, GPL-3.0) is the 64-voice
+ * XP wave engine of the SC-88/XV/JV-x080 family, clocked one frame
+ * per output sample at 44100 Hz: engines render one sample per
+ * renderSample() call, so the chip rate is 44100 Hz and one Furnace
+ * channel is one XP voice. The interpolation ROM image is shared
+ * with GP/LP (../gp/pcmInterpolation.h). The effects DSP runs the
+ * naive interpreter (the JIT back ends are stubbed out in
+ * sound/xp/xp_dsp_jit.h); audio leaves the chip on serial bus A.
+ *
+ * Samples are packed into a 1 MiB wave ROM in the chip's LDPCM byte
+ * format (sign-magnitude exponent/mantissa, the LP law scaled by
+ * 64 - see the LP platform for the measured law and the greedy
+ * exact-predictor encoder, reused here):
+ *   delta = sign * (shift ? (0x10 + mantissa) << (shift - 1) : mantissa)
+ * The chip accumulator is 18 bit and integrates deltas across the
+ * loop wrap without ever resetting, so a loop is only seamless
+ * when its deltas sum to exactly zero: wrap bytes appended after
+ * the loop region walk the predictor back to the loop-entry value
+ * (the LP anchor idea, made exact). The predictor itself is kept
+ * inside +-2047 (the accumulator is pred << 6; past that the
+ * 18-bit register sign-flips and the voice clicks at full scale).
+ * One-shots end with loop == end after a decay tail that walks the
+ * predictor to zero (the producer stalls on the last, zero-delta
+ * cell); the wrapper also polls the fetch pointer and snaps the
+ * amp to zero at the end, so no DC drone trails the sample.
+ *
+ * Pitch: the pitch register (18 bit) decodes to a phase increment:
+ * cells per frame = increment / 65536, with the mantissa sweeping
+ * 131072..262144 per octave band and the top nibble selecting the
+ * octave shift. writePitch inverts that law from the note frequency
+ * (the sample plays at its center rate at note 108, scaled by the
+ * note frequency ratio - the same convention as the other sample
+ * platforms). The sample map's freq column drives the sounding
+ * pitch independently of the pattern note (sampleNoteDelta).
+ *
+ * Envelopes: one chip amp ramp per voice (destination + log ramp
+ * registers). The instrument chain is sequenced by polling the amp
+ * current once per rendered sample: a stage completes when the
+ * current reaches its target (rate 0xff snaps on programming,
+ * rate 0 holds). The rate byte maps onto the chip's (interval,
+ * rate) fields by inverting its measured exponential time law.
+ * The TVA gain smoothing (an eighth of the gap per frame) adds a
+ * sub-millisecond softening on top, as on hardware.
+ *
+ * Volume: the level byte maps linearly onto the amp target
+ * (combined amp = (amp >> 3) * (ampMod >> 4) >> 8 with a fixed
+ * ampMod; full level = unity TVA gain). A volume change reprograms
+ * the running stage at the fastest non-snap rate - the same
+ * compromise as the LP/LA32 platforms.
+ *
+ * Note-off vs note release (same rule as GP/LA32/LP):
+ *   OFF (plain key-off) - the voice is parked dead at once.
+ *   === (note release)  - runs the instrument's release chain, then
+ *                         parks the voice.
+ * The DSP program is a two-word passthrough (ioCtrl=1 slots emit
+ * mixer-bank words 0/1 on bus A); every voice sends A->0, B->1 at
+ * unity level, so L/R are the plain voice sums. Channel mute gates
+ * the voice's envelope target instead of the mix (the bus mix
+ * cannot be unmixed).
+ */
+
+#include "xp.h"
+#include "../engine.h"
+#include "../../ta-log.h"
+#include <string.h>
+#include <math.h>
+
+#define XP_RATE 44100
+#define XP_CHANS 64
+#define XP_ROM_SIZE 0x100000
+// zeroed region used as the shared silent sample (delta 0 bytes)
+static const int XP_SILENT_POS = 0x800;
+static const int XP_PACK_START = 0x1000;
+
+// parked-open TVF filter: frequency coefficient ~0.85 (Chamberlin
+// f in Q19), damping ~0.56 - stable, mild presence (measured in
+// test/xp/probe_xp.cpp; the instrument filter controls are a later
+// glaze step)
+static const uint32_t XP_OPEN_TVF_F = 0x3b113;
+static const uint32_t XP_OPEN_TVF_Q = 0x48000;
+// fixed amp modulator for the product combine law; see ampForLevel
+static const uint32_t XP_AMP_MOD = 0x1fff0;
+// output staging: the 24-bit bus words are shifted down by this
+// much (a full-scale predictor peaks at +-65504 core units on the
+// bus; a +-28000 sine lands ~+-7000 after the render pipeline,
+// LP-comparable; calibrated in test/xp/chkxp.py)
+#define XP_OUT_SHIFT 2
+
+// --- envelope rate byte -> chip (interval, rate) --------------------------
+// The chip log ramp closes rate/8192 of the remaining distance per
+// service; amp services happen every 2 frames (interval 0), every
+// 16 (interval 1), 64 (2) or 256 (3). Time to 99% of the target is
+// ~4.605*8192/rate services. Rate byte b targets
+// T(b) = 44100 * 2^((32-b)/16) frames (b=0x20 -> ~1 s, like LP).
+struct XPRateEntry {
+  uint8_t interval;
+  uint16_t rate;
+};
+static XPRateEntry xpRateTable[256];
+static bool xpRateTableInit = false;
+
+static void xpInitRateTable() {
+  if (xpRateTableInit) return;
+  static const int framesPerService[4] = {2, 16, 64, 256};
+  for (int b = 0; b < 256; b++) {
+    double tFrames = 44100.0 * pow(2.0, (32.0 - (double)b) / 16.0);
+    if (tFrames < 120.0) tFrames = 120.0;
+    if (tFrames > 44100.0 * 64.0) tFrames = 44100.0 * 64.0;
+    int interval = 3;
+    long rate12 = 1;
+    for (int iv = 0; iv < 4; iv++) {
+      double services = tFrames / (double)framesPerService[iv];
+      long r = lround(4.605 * 8192.0 / services);
+      if (r < 1) r = 1;
+      interval = iv;
+      rate12 = r;
+      if (r <= 4095) break;
+      rate12 = 4095;
+    }
+    xpRateTable[b].interval = (uint8_t)interval;
+    xpRateTable[b].rate = (uint16_t)rate12;
+  }
+  xpRateTableInit = true;
+}
+
+// --- chip statics ---------------------------------------------------------
+
+void DivPlatformXP::initChipStatics() {
+  memset(relMask, 0, sizeof(relMask));
+  // DSP passthrough program: PRAM slots 0,1 are ioCtrl=1 words
+  // (emit the next processing-bank word on bus A). Host wide
+  // registers take the high half first (latch), then the low half.
+  for (int slot = 0; slot < 2; slot++) {
+    uint32_t word = (1u << 25);
+    xp->hostWrite((uint16_t)(0x3400 + slot * 4), (uint16_t)(word >> 16));
+    xp->hostWrite((uint16_t)(0x3400 + slot * 4 + 2), (uint16_t)(word & 0xffff));
+  }
+  xp->hostWrite(0x3916, 7); // dspControl: program run + serial in/out
+  // every voice: mixer sends A->0, B->1 at unity level (512 = 1.0
+  // in the mixer product law), C/D silent; ampMod held constant
+  for (int i = 0; i < XP_CHANS; i++) {
+    auto& v = xp->state().voices[i];
+    v.mixer_3a00 = {(uint16_t)(512 << 6 | 0), (uint16_t)(512 << 6 | 1), 0, 0};
+    v.ampModCurrent_1d00 = XP_AMP_MOD;
+    v.ampModDestination_1400 = XP_AMP_MOD;
+    v.ampModRamp_1900 = 0x20000;
+  }
+}
+
+void DivPlatformXP::releaseMaskWrite(int ch, bool launch) {
+  int word = ch >> 4;
+  if (launch) {
+    relMask[word] |= (uint16_t)(1 << (ch & 15));
+  } else {
+    relMask[word] &= (uint16_t)~(1 << (ch & 15));
+  }
+  xp->hostWrite((uint16_t)(0x3900 + word * 2), relMask[word]);
+  if (launch) {
+    // the commit (shadow -> released + preload) happens on a read
+    // of the reset register, like the firmware's poll
+    xp->hostRead(0x3900);
+  }
+}
+
+void DivPlatformXP::parkVoice(int ch) {
+  releaseMaskWrite(ch, false);
+}
+
+// --- envelope -------------------------------------------------------------
+
+int DivPlatformXP::ampForLevel(int level, int outVol) {
+  if (level < 0) level = 0;
+  if (level > 255) level = 255;
+  if (outVol < 0) outVol = 0;
+  if (outVol > 255) outVol = 255;
+  // combined amp = ((amp >> 3) * (XP_AMP_MOD >> 4)) >> 8; unity TVA
+  // gain is combined == 0x80000. solve for amp and round to even
+  // (the amp ramp services in quanta of 1, destination bit 0 is the
+  // ramp acknowledge flag and must stay clear)
+  double combined = 524288.0 * ((double)level / 255.0) * ((double)outVol / 255.0);
+  long amp = lround(combined * 256.0 / (double)(XP_AMP_MOD >> 4));
+  amp <<= 3;
+  if (amp > 0x3fffe) amp = 0x3fffe;
+  if (amp < 0) amp = 0;
+  return (int)(amp & ~1L);
+}
+
+// program one amp ramp stage. does not touch stageActive (callers
+// own it, LA32-style: a volume rescale must not resurrect a held
+// stage into the sequencer)
+void DivPlatformXP::programEnv(int ch, int rawLevel, int rate) {
+  if (rawLevel < 0) rawLevel = 0;
+  if (rawLevel > 255) rawLevel = 255;
+  if (rate < 0) rate = 0;
+  if (rate > 255) rate = 255;
+  int level = chan[ch].gated ? 0 : rawLevel;
+  int tgt = ampForLevel(level, chan[ch].outVol);
+  auto& v = xp->state().voices[ch];
+  int cur = (int)(v.ampCurrent_1e00 & ~1u);
+  chan[ch].curLevel = rawLevel;
+  chan[ch].curRate = rate;
+  chan[ch].curTargetAmp = tgt;
+  chan[ch].rampDir = tgt > cur ? 1 : (tgt < cur ? -1 : 0);
+  chan[ch].lastOutVol = chan[ch].outVol;
+  if (rate == 0) {
+    // hold: destination is ignored while the ramp is held
+    v.ampDestination_1500 = (uint32_t)tgt;
+    v.ampRamp_1a00 = 0x20000;
+  } else if (rate == 255) {
+    // snap
+    v.ampCurrent_1e00 = (uint32_t)tgt;
+    v.ampDestination_1500 = (uint32_t)tgt;
+    v.ampRamp_1a00 = 0x20000;
+  } else {
+    xpInitRateTable();
+    v.ampDestination_1500 = (uint32_t)tgt;
+    v.ampRamp_1a00 = (uint32_t)xpRateTable[rate].rate |
+      ((uint32_t)xpRateTable[rate].interval << 12);
+  }
+}
+
+void DivPlatformXP::programStage(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  DivInstrumentXPEnvelope& env = chan[ch].inRelease ? ins->xp.rel : ins->xp.vol;
+  int& pos = chan[ch].inRelease ? chan[ch].relPos : chan[ch].volPos;
+  if (env.point.empty()) {
+    holdStage(ch);
+    return;
+  }
+  if (pos < 0 || pos >= (int)env.point.size()) pos = (int)env.point.size() - 1;
+  const DivInstrumentXPPoint& p = env.point[pos];
+  programEnv(ch, p.level, p.rate);
+  chan[ch].stageActive = chan[ch].curRate != 0;
+}
+
+// chain finished outside release: freeze the amp where it is
+// (held ramp; the destination is ignored while held)
+void DivPlatformXP::holdStage(int ch) {
+  chan[ch].stageActive = false;
+  chan[ch].curRate = 0;
+  auto& v = xp->state().voices[ch];
+  v.ampDestination_1500 = (uint32_t)chan[ch].curTargetAmp;
+  v.ampRamp_1a00 = 0x20000;
+}
+
+void DivPlatformXP::advanceStage(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  DivInstrumentXPEnvelope& env = chan[ch].inRelease ? ins->xp.rel : ins->xp.vol;
+  int& pos = chan[ch].inRelease ? chan[ch].relPos : chan[ch].volPos;
+  bool done = true;
+  if (!env.point.empty()) {
+    if (pos + 1 < (int)env.point.size()) {
+      pos++;
+      done = false;
+    } else if (env.loopEnd != 255 && env.loopEnd < (int)env.point.size() &&
+               env.loopStart <= env.loopEnd && env.loopStart < (int)env.point.size()) {
+      pos = env.loopStart;
+      done = false;
+    }
+  }
+  if (done) {
+    if (chan[ch].inRelease) {
+      // release finished: park the voice
+      chan[ch].inRelease = false;
+      chan[ch].stageActive = false;
+      chan[ch].curLevel = -1;
+      chan[ch].curRate = -1;
+      chan[ch].voiceOn = false;
+      parkVoice(ch);
+    } else {
+      holdStage(ch);
+    }
+    return;
+  }
+  programStage(ch);
+}
+
+// per-sample envelope sequencer (runs right after each xp->step())
+void DivPlatformXP::stepEnvelopes() {
+  for (int i = 0; i < XP_CHANS; i++) {
+    if (!chan[i].voiceOn) continue;
+    chan[i].noteAge++;
+    auto& v = xp->state().voices[i];
+    // one-shot end: the fetch pointer has reached the stalled end
+    // cell - snap the amp to zero so the voice settles silent
+    // instead of droning on the repeated last cell. the age guard
+    // keeps tiny samples from muting during their own preload.
+    if (chan[i].oneShot && chan[i].noteAge > 4 &&
+        (int)(v.sampleCurrent_0100 & 0xfffff) >= chan[i].endCell) {
+      v.ampCurrent_1e00 = 0;
+      v.ampDestination_1500 = 0;
+      v.ampRamp_1a00 = 0x20000;
+      chan[i].voiceOn = false;
+      chan[i].stageActive = false;
+      chan[i].curLevel = -1;
+      chan[i].curRate = -1;
+      continue;
+    }
+    if (!chan[i].stageActive) continue;
+    int cur = (int)(v.ampCurrent_1e00 & ~1u);
+    int tgt = chan[i].curTargetAmp;
+    bool arrived = chan[i].rampDir > 0 ? (cur >= tgt) :
+      (chan[i].rampDir < 0 ? (cur <= tgt) : (cur == tgt));
+    if (arrived) {
+      advanceStage(i);
+    }
+  }
+}
+
+// the channel volume moved: reprogram the running stage onto the
+// rescaled target (fast rate 0x7f; a snap stage stays a snap). a
+// rate-0 hold drifts to the new level without becoming sequenced
+// (stageActive is left untouched, see programEnv).
+void DivPlatformXP::rescaleStage(int ch) {
+  if (chan[ch].curLevel < 0) return;
+  int rate = chan[ch].curRate == 255 ? 255 : 0x7f;
+  programEnv(ch, chan[ch].curLevel, rate);
+}
+
+// --- pitch ----------------------------------------------------------------
+
+void DivPlatformXP::writePitch(int ch) {
+  double hz = chan[ch].freq / 1024.0;
+  double center = (double)parent->getCenterRate();
+  if (chan[ch].sample >= 0 && chan[ch].sample < parent->song.sampleLen) {
+    DivSample* smp = parent->song.sample[chan[ch].sample];
+    if (smp != NULL && smp->centerRate >= 1) center = (double)smp->centerRate;
+  }
+  double baseHz = 261.6255653 * ((double)parent->song.tuning / 440.0);
+  double cellsPerSec = (baseHz > 0.0 && hz > 0.0) ? center * hz / baseHz : 0.0;
+  double cpf = cellsPerSec / (double)XP_RATE;
+  long inc = lround(cpf * 65536.0);
+  if (inc < 1) inc = 1;
+  if (inc > 262144) inc = 262144;
+  // mantissa M in [131072, 262144]: M = inc << s, s = octave shift
+  int s = 0;
+  while (s < 15 && (inc << (s + 1)) <= 262144) s++;
+  long M = inc << s;
+  if (M < 131072) M = 131072;
+  if (M > 262144) M = 262144;
+  long kk = lround(16384.0 * (log((double)M / 131072.0) / log(2.0)));
+  if (kk < 0) kk = 0;
+  if (kk > 16383) kk = 16383;
+  uint32_t P = ((uint32_t)(15 - s) << 14) | (uint32_t)kk;
+  P &= ~1u; // destination bit 0 is the ramp acknowledge flag
+  auto& v = xp->state().voices[ch];
+  v.pitchCurrent_1b00 = P;
+  v.pitchDestination_1200 = P;
+  v.pitchRamp_1700 = 0x20000; // hold (static pitch per note)
+}
+
+// --- sample registers / key-on ---------------------------------------------
+
+bool DivPlatformXP::sampleUsable(int s) {
+  return s >= 0 && s < (int)sampleLoaded.size() && sampleLoaded[s];
+}
+
+// Resolve the song sample for the channel (pattern note through the
+// sample map). The XP is a pure sample player (like GP/LP): there
+// is no synth fallback, so resolution is unconditional - the shared
+// useSample flag is not consulted and the editor hides its checkbox.
+// chan.note stays the pattern note; the freq column of the map row
+// was already folded into baseFreq at note-on.
+void DivPlatformXP::refreshSample(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  chan[ch].sample = -1;
+  short s = ins->amiga.getSample(chan[ch].note);
+  if (s >= 0) chan[ch].sample = s;
+}
+
+void DivPlatformXP::writeSampleRegs(int ch, bool keepVolume) {
+  uint32_t start = XP_SILENT_POS, loop = XP_SILENT_POS, end = XP_SILENT_POS;
+  if (sampleUsable(chan[ch].sample)) {
+    start = (uint32_t)sampleStart[chan[ch].sample];
+    loop = (uint32_t)sampleLoopCell[chan[ch].sample];
+    end = (uint32_t)sampleEndCell[chan[ch].sample];
+  }
+  auto& v = xp->state().voices[ch];
+  v.sampleCurrent_0100 = start;
+  v.sampleLoop_0200 = loop;
+  v.sampleEnd_0300 = end;
+  // LDPCM launch format, bank 0 / CS 0; keep the live-marker and
+  // loop-stage bits of a running voice across an instrument change
+  uint32_t keep = keepVolume ? (v.waveControl_0000 & 0x00020080u) : 0;
+  v.waveControl_0000 = keep | xpLib::XP::WaveControl::ldpcmFormat;
+  chan[ch].oneShot = !(sampleUsable(chan[ch].sample) && sampleLooped[chan[ch].sample]);
+  chan[ch].endCell = (int)end;
+  if (!keepVolume) {
+    v.addressFraction_0e00 = 0;
+    v.dpcmAccumulator_0c00 = 0;
+    v.waveFetchState_0400 = 0;
+    v.playbackStateConfig_1000 = 0;
+    v.filterBp_2800 = v.filterLp_2900 = v.filterOutput_2a00 = 0;
+    v.ampCurrent_1e00 = 0;
+    v.ampDestination_1500 = 0;
+    v.ampRamp_1a00 = 0x20000;
+    v.combinedAmp_2300 = 0;
+    v.tvaGain_2700 = 0;
+  }
+}
+
+void DivPlatformXP::keyOnChip(int ch) {
+  chan[ch].volPos = 0;
+  chan[ch].relPos = 0;
+  chan[ch].inRelease = false;
+  chan[ch].stageActive = false;
+  chan[ch].curLevel = -1;
+  chan[ch].curRate = -1;
+  chan[ch].lastOutVol = -1;
+  chan[ch].noteAge = 0;
+  // stop the voice first (parks it if launched), program every
+  // register, then launch through the release mask
+  parkVoice(ch);
+  refreshSample(ch);
+  writeSampleRegs(ch, false);
+  writePitch(ch);
+  auto& v = xp->state().voices[ch];
+  // parked-open TVF filter (held ramps)
+  v.tvfFCurrent_1c00 = XP_OPEN_TVF_F;
+  v.tvfFDestination_1300 = XP_OPEN_TVF_F;
+  v.tvfFRamp_1800 = 0x20000;
+  v.tvfQCurrent_2100 = XP_OPEN_TVF_Q;
+  v.tvfQDestination_1100 = XP_OPEN_TVF_Q;
+  v.tvfQRamp_1600 = 0x20000;
+  v.tvfFCoefficient_2200 = 0; // decoded by the initialize phase
+  programStage(ch);
+  if (chan[ch].curRate == 255 && chan[ch].curLevel >= 0) {
+    // snap attack: seed the TVA gain at the target so the attack
+    // does not swell through the gain smoothing (firmware seeds
+    // the gain the same way)
+    uint32_t combined = (uint32_t)(((uint64_t)(v.ampCurrent_1e00 >> 3) *
+      (XP_AMP_MOD >> 4)) >> 8);
+    v.tvaGain_2700 = (uint16_t)(combined >> 4);
+  }
+  releaseMaskWrite(ch, true);
+  chan[ch].voiceOn = true;
+}
+
+// OFF - plain key-off: park the voice dead, right now.
+void DivPlatformXP::cutChip(int ch) {
+  chan[ch].voiceOn = false;
+  chan[ch].inRelease = false;
+  chan[ch].stageActive = false;
+  chan[ch].curLevel = -1;
+  chan[ch].curRate = -1;
+  parkVoice(ch);
+}
+
+// === - note release: run the instrument's release chain. This is
+// the ONLY thing that starts it.
+void DivPlatformXP::releaseChip(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  if (ins->xp.relEnable && !ins->xp.rel.point.empty() && chan[ch].voiceOn) {
+    chan[ch].inRelease = true;
+    chan[ch].relPos = 0;
+    programStage(ch);
+    return;
+  }
+  cutChip(ch);
+}
+
+// --- rendering --------------------------------------------------------------
+
+void DivPlatformXP::acquire(short** buf, size_t len) {
+  for (int i = 0; i < XP_CHANS; i++) {
+    oscBuf[i]->begin(len);
+  }
+
+  for (size_t h = 0; h < len; h++) {
+    xp->step();
+    // envelope sequencer advances at chip rate
+    stepEnvelopes();
+
+    auto& dsp = xp->dsp();
+    const auto& out = dsp.serialOutput(xpLib::Dsp::SerialBus::a);
+    size_t outCount = dsp.serialOutputCount(xpLib::Dsp::SerialBus::a);
+    int l = outCount > 0 ? (int)(out[0] >> XP_OUT_SHIFT) : 0;
+    int r = outCount > 1 ? (int)(out[1] >> XP_OUT_SHIFT) : 0;
+    CLAMP_VAR(l, -32768, 32767);
+    CLAMP_VAR(r, -32768, 32767);
+    buf[0][h] = (short)l;
+    buf[1][h] = (short)r;
+
+    for (int i = 0; i < XP_CHANS; i++) {
+      int o = 0;
+      if (!isMuted[i]) {
+        uint32_t fo = xp->state().voices[i].filterOutput_2a00;
+        o = (int)((int32_t)(fo << 8) >> 8) >> XP_OUT_SHIFT;
+        CLAMP_VAR(o, -32768, 32767);
+      }
+      oscBuf[i]->putSample(h, o);
+    }
+  }
+
+  for (int i = 0; i < XP_CHANS; i++) {
+    oscBuf[i]->end(len);
+  }
+}
+
+void DivPlatformXP::tick(bool sysTick) {
+  for (int i = 0; i < XP_CHANS; i++) {
+    chan[i].std.next();
+
+    if (chan[i].std.vol.had) {
+      // multiplicative macro: macroVolMul = full scale (matches the GUI range)
+      int mul = chan[i].macroVolMul;
+      if (mul < 1) mul = 1;
+      int mv = chan[i].std.vol.val;
+      if (mv > mul) mv = mul;
+      if (mv < 0) mv = 0;
+      chan[i].outVol = ((chan[i].vol & 0xff) * mv) / mul;
+    }
+
+    // envelope targets carry the volume (scaled at programming time),
+    // so a volume change on a sounding voice re-programs the current
+    // stage. (The first-note case needs no rescale: keyOnChip below
+    // programs its first stage with the then-current outVol, after
+    // the row's dispatch batch - including any pattern volume - has
+    // already landed.)
+    if (chan[i].voiceOn && chan[i].curLevel >= 0 && chan[i].outVol != chan[i].lastOutVol) {
+      rescaleStage(i);
+    }
+
+    if (NEW_ARP_STRAT) {
+      chan[i].handleArp();
+    } else if (chan[i].std.arp.had && !chan[i].rawFreq) {
+      if (!chan[i].inPorta) {
+        chan[i].baseFreq = chan[i].calcBaseFreq(parent->calcArp(chan[i].note, chan[i].std.arp.val));
+      }
+      chan[i].freqChanged = true;
+    }
+
+    if (chan[i].std.pitch.had) {
+      if (chan[i].std.pitch.mode) {
+        chan[i].pitch2 += chan[i].std.pitch.val;
+        CLAMP_VAR(chan[i].pitch2, -131071, 131071);
+      } else {
+        chan[i].pitch2 = chan[i].std.pitch.val;
+      }
+      chan[i].freqChanged = true;
+    }
+  }
+
+  for (int i = 0; i < XP_CHANS; i++) {
+    if (chan[i].freqChanged || chan[i].keyOn || chan[i].keyOff) {
+      if (chan[i].keyOn) {
+        chan[i].freq = chan[i].calcFreq();
+        keyOnChip(i);
+        chan[i].keyOn = false;
+        chan[i].insChanged = false;
+      } else if (chan[i].keyOff) {
+        if (chan[i].relNote) {
+          releaseChip(i);
+        } else {
+          cutChip(i);
+        }
+        chan[i].keyOff = false;
+        chan[i].relNote = false;
+      } else if (chan[i].freqChanged) {
+        chan[i].freq = chan[i].calcFreq();
+        if (chan[i].voiceOn) {
+          writePitch(i);
+        }
+      }
+      chan[i].freqChanged = false;
+    }
+    if (chan[i].insChanged) {
+      // instrument change on a sounding voice: re-resolve the sample
+      // and reprogram the sample registers + pitch (the envelope
+      // keeps running; the new chains apply from the next note)
+      refreshSample(i);
+      if (chan[i].voiceOn) {
+        writeSampleRegs(i, true);
+        writePitch(i);
+      }
+      chan[i].insChanged = false;
+    }
+  }
+}
+
+int DivPlatformXP::dispatch(DivCommand c) {
+  switch (c.cmd) {
+    case DIV_CMD_NOTE_ON: {
+      DivInstrument* ins = parent->getIns(chan[c.chan].ins, DIV_INS_XP);
+      chan[c.chan].macroVolMul = 255;
+      if (c.value2 > 0) {
+        chan[c.chan].vol = c.value2;
+      }
+      if (c.value != DIV_NOTE_NULL) {
+        chan[c.chan].note = c.value;
+        // sample map: the row for the played note carries the note
+        // the sample actually sounds at (its freq column),
+        // independent of the pattern note. chan.note stays the
+        // pattern note - refreshSample resolves the sample through
+        // it - while pitch starts from the mapped note;
+        // sampleNoteDelta carries the offset into legato/porta/arp,
+        // which arrive in pattern-note space (same convention as
+        // GP/LA32/LP). Unconditional: the XP always plays its sample
+        // (no useSample gate, as on GP/LP).
+        chan[c.chan].sampleNote = c.value;
+        int mapped = ins->amiga.getFreq(c.value);
+        chan[c.chan].sampleNoteDelta = mapped - c.value;
+        chan[c.chan].baseFreq = chan[c.chan].calcBaseFreq(mapped);
+        chan[c.chan].freqChanged = true;
+      }
+      chan[c.chan].active = true;
+      chan[c.chan].keyOn = true;
+      chan[c.chan].relNote = false;
+      chan[c.chan].macroInit(ins);
+      if (!chan[c.chan].std.vol.will) {
+        chan[c.chan].outVol = chan[c.chan].vol;
+      }
+      break;
+    }
+    case DIV_CMD_NOTE_OFF:
+      // OFF - plain key-off. Park the voice, NO release envelope.
+      chan[c.chan].active = false;
+      chan[c.chan].keyOff = true;
+      chan[c.chan].relNote = false;
+      chan[c.chan].macroInit(NULL);
+      break;
+    case DIV_CMD_NOTE_OFF_ENV:
+      // === - note release. This, and only this, starts the release chain.
+      chan[c.chan].keyOff = true;
+      chan[c.chan].relNote = true;
+      chan[c.chan].std.release();
+      break;
+    case DIV_CMD_ENV_RELEASE:
+      // macro release: releases the tracker macros only, NOT the
+      // release envelope (same rule as the === handling above)
+      chan[c.chan].std.release();
+      break;
+    case DIV_CMD_VOLUME:
+      if (chan[c.chan].vol != c.value) {
+        chan[c.chan].vol = c.value;
+        if (!chan[c.chan].std.vol.has) {
+          chan[c.chan].outVol = c.value;
+        }
+      }
+      break;
+    case DIV_CMD_GET_VOLUME:
+      return chan[c.chan].vol;
+    case DIV_CMD_GET_VOLMAX:
+      return 255;
+    case DIV_CMD_INSTRUMENT:
+      if (chan[c.chan].ins != c.value || c.value2 == 1) {
+        chan[c.chan].insChanged = true;
+        chan[c.chan].ins = c.value;
+      }
+      break;
+    case DIV_CMD_PITCH:
+      // pitch offset (E5xx fine pitch, vibrato): chan.pitch is in
+      // 1/128 semitone in linear mode; tick() applies it via calcFreq()
+      chan[c.chan].pitch = c.value;
+      chan[c.chan].freqChanged = true;
+      break;
+    case DIV_CMD_NOTE_PORTA: {
+      // pitch slides (01xy/02xy/E1xy/E2xy) and tone portamento
+      // (03xy): step baseFreq toward the target by c.value per tick;
+      // the engine stops when we return 2 (target reached). baseFreq
+      // units are note<<7 in linear pitch mode (speed 255 ~= 2
+      // semitones/tick).
+      int destFreq = chan[c.chan].calcBaseFreq(c.value2 + chan[c.chan].sampleNoteDelta);
+      bool return2 = false;
+      if (destFreq > chan[c.chan].baseFreq) {
+        chan[c.chan].baseFreq += c.value;
+        if (chan[c.chan].baseFreq >= destFreq) {
+          chan[c.chan].baseFreq = destFreq;
+          return2 = true;
+        }
+      } else {
+        chan[c.chan].baseFreq -= c.value;
+        if (chan[c.chan].baseFreq <= destFreq) {
+          chan[c.chan].baseFreq = destFreq;
+          return2 = true;
+        }
+      }
+      chan[c.chan].freqChanged = true;
+      if (return2) {
+        chan[c.chan].inPorta = false;
+        return 2;
+      }
+      break;
+    }
+    case DIV_CMD_LEGATO: {
+      // instant pitch change without retriggering (arpeggio 0xy,
+      // legato notes, portamento arrival): envelope and sample
+      // phase keep running, only the pitch register moves (applied
+      // in tick())
+      chan[c.chan].baseFreq = chan[c.chan].calcBaseFreq(c.value + chan[c.chan].sampleNoteDelta + ((HACKY_LEGATO_MESS) ? (chan[c.chan].std.arp.val - 12) : (0)));
+      chan[c.chan].note = c.value;
+      chan[c.chan].freqChanged = true;
+      break;
+    }
+    case DIV_CMD_PRE_PORTA:
+      // let the arp macro know a slide is starting/stopping (old arp
+      // strategy only; with NEW_ARP_STRAT the engine drives arpeggio
+      // via LEGATO and this is inert)
+      if (chan[c.chan].active && c.value2) {
+        if (parent->song.compatFlags.resetMacroOnPorta) chan[c.chan].macroInit(parent->getIns(chan[c.chan].ins, DIV_INS_XP));
+      }
+      if (!chan[c.chan].inPorta && c.value && !parent->song.compatFlags.brokenPortaArp && chan[c.chan].std.arp.will && !NEW_ARP_STRAT) {
+        chan[c.chan].baseFreq = chan[c.chan].calcBaseFreq(chan[c.chan].note);
+      }
+      chan[c.chan].inPorta = c.value;
+      break;
+    case DIV_CMD_PANNING:
+      // pan is not wired yet (voices send unity to L/R); accepted
+      // and ignored
+      break;
+    default:
+      break;
+  }
+  return 0;
+}
+
+void DivPlatformXP::muteChannel(int ch, bool mute) {
+  // the bus mix cannot be unmixed, so gating drives the voice's
+  // envelope target to zero (and back) through the rescale path;
+  // the sequencer state is untouched, unmute restores the level
+  isMuted[ch] = mute;
+  chan[ch].gated = mute;
+  if (chan[ch].voiceOn && chan[ch].curLevel >= 0) {
+    rescaleStage(ch);
+  }
+}
+
+void DivPlatformXP::forceIns() {
+  for (int i = 0; i < XP_CHANS; i++) {
+    chan[i].insChanged = true;
+    chan[i].freqChanged = true;
+  }
+}
+
+SharedChannel* DivPlatformXP::getChanState(int chan) {
+  return &this->chan[chan];
+}
+
+DivMacroInt* DivPlatformXP::getChanMacroInt(int ch) {
+  return &chan[ch].std;
+}
+
+unsigned short DivPlatformXP::getPan(int chan) {
+  // unity to both sides for now: report center for the GUI pan display
+  return (128 << 8) | 128;
+}
+
+DivDispatchOscBuffer* DivPlatformXP::getOscBuffer(int ch) {
+  return oscBuf[ch];
+}
+
+float DivPlatformXP::getPostAmp() {
+  return 1.0f;
+}
+
+int DivPlatformXP::getOutputCount() {
+  return 2;
+}
+
+bool DivPlatformXP::hasSoftPan(int ch) {
+  return false;
+}
+
+bool DivPlatformXP::keyOffAffectsArp(int ch) {
+  return false;
+}
+
+bool DivPlatformXP::keyOffAffectsPorta(int ch) {
+  return false;
+}
+
+bool DivPlatformXP::getLegacyAlwaysSetVolume() {
+  return false;
+}
+
+unsigned int DivPlatformXP::getMaxFreq(int ch) {
+  return 8000 * 1024;
+}
+
+int DivPlatformXP::getPortaFloor(int ch) {
+  return -60;
+}
+
+void DivPlatformXP::notifyInsChange(int ins) {
+  for (int i = 0; i < XP_CHANS; i++) {
+    if (chan[i].ins == ins) {
+      chan[i].insChanged = true;
+    }
+  }
+}
+
+void DivPlatformXP::notifyInsDeletion(void* ins) {
+  for (int i = 0; i < XP_CHANS; i++) {
+    chan[i].std.notifyInsDeletion((DivInstrument*)ins);
+  }
+}
+
+void DivPlatformXP::notifyPitchTable(int sample) {
+  // DivPitchTable::get returns freq * (divider/clock) * 32, so with
+  // divider/clock = 32 calcFreq() is frequency * 1024 (fixed point Hz)
+  pitchTable.init(parent->song.tuning, (double)XP_RATE, (double)(XP_RATE * 32),
+                  0x7fffffff, false, parent->song.compatFlags.linearPitch);
+  for (int i = 0; i < XP_CHANS; i++) {
+    if (!chan[i].rawFreq) chan[i].freqChanged = true;
+  }
+}
+
+void DivPlatformXP::regWrite(uint32_t addr, uint8_t val) {
+  xp->hostWrite8((uint16_t)addr, val);
+  if (addr < regPool.size()) regPool[addr] = val;
+}
+
+void DivPlatformXP::poke(unsigned int addr, unsigned short val) {
+  // addr is a chip host word address
+  xp->hostWrite((uint16_t)addr, val);
+  if (addr * 2 + 1 < regPool.size()) {
+    regPool[addr * 2] = (unsigned char)(val & 0xff);
+    regPool[addr * 2 + 1] = (unsigned char)(val >> 8);
+  }
+}
+
+unsigned char* DivPlatformXP::getRegisterPool() {
+  return regPool.data();
+}
+
+int DivPlatformXP::getRegisterPoolSize() {
+  return (int)regPool.size();
+}
+
+void DivPlatformXP::poke(std::vector<DivRegWrite>& wlist) {
+  for (DivRegWrite& i : wlist) {
+    poke(i.addr, i.val);
+  }
+}
+
+const void* DivPlatformXP::getSampleMem(int index) {
+  return index == 0 ? (const void*)pcmRom.data() : NULL;
+}
+
+size_t DivPlatformXP::getSampleMemCapacity(int index) {
+  return index == 0 ? XP_ROM_SIZE : 0;
+}
+
+size_t DivPlatformXP::getSampleMemUsage(int index) {
+  return index == 0 ? romUsed : 0;
+}
+
+bool DivPlatformXP::isSampleLoaded(int index, int sample) {
+  if (index != 0) return false;
+  return sampleUsable(sample);
+}
+
+const DivMemoryComposition* DivPlatformXP::getMemCompo(int index) {
+  return index == 0 ? &memCompo : NULL;
+}
+
+// --- LDPCM encoder ----------------------------------------------------------
+// greedy with exact predictor feedback, same law as the LP encoder
+// (see platform/lp.cpp): for each target, emit the byte whose
+// decoded delta lands closest. Two XP-specific constraints (the
+// accumulator is an 18-bit register holding pred << 6):
+// - pred is kept inside +-2047: one unit past that and the
+//   accumulator sign-flips, turning peaks into full-scale clicks;
+// - a loop's deltas must sum to exactly zero, or every repeat
+//   shifts the waveform by the residue until it flips the same
+//   way - handled by the wrap-byte chain in renderSamples.
+static int xpDecDelta(int8_t b) {
+  int sign = b < 0 ? -1 : 1;
+  int v = b < 0 ? -b : b;
+  int sh = v >> 4;
+  v &= 15;
+  return sign * (sh ? ((16 + v) << (sh - 1)) : v);
+}
+
+static int8_t xpEncDelta(int d) {
+  int sign = d < 0 ? -1 : 1;
+  int mag = d < 0 ? -d : d;
+  int bestErr = 1 << 30;
+  int bestByte = 0;
+  for (int s = 0; s <= 8; s++) {
+    int m;
+    int cand;
+    if (s == 0) {
+      if (mag > 15) continue;
+      m = mag;
+      cand = mag;
+    } else {
+      int unit = 1 << (s - 1);
+      m = (int)lround((double)mag / (double)unit) - 16;
+      if (m < 0) m = 0;
+      if (m > 15) m = 15;
+      cand = (16 + m) << (s - 1);
+    }
+    int byteMag = (s << 4) | m;
+    if (sign > 0 && byteMag > 127) continue;
+    if (sign < 0 && byteMag > 128) continue;
+    int err = cand > mag ? cand - mag : mag - cand;
+    if (err < bestErr || (err == bestErr && byteMag < bestByte)) {
+      bestErr = err;
+      bestByte = byteMag;
+    }
+  }
+  return (int8_t)(sign * bestByte);
+}
+
+struct XpEncoder {
+  int pred;
+  XpEncoder():
+    pred(0) {}
+  // byte landing pred closest to target (analytic candidate, rail
+  // fallback to a constrained search); pred stays inside +-2047
+  uint8_t emit(int target) {
+    int8_t b = xpEncDelta(target - pred);
+    int dec = xpDecDelta(b);
+    if (pred + dec < -2047 || pred + dec > 2047) {
+      b = (int8_t)bestInRange(target - pred);
+      dec = xpDecDelta(b);
+    }
+    pred += dec;
+    return (uint8_t)b;
+  }
+  // wrap-chain step: byte whose decoded delta is closest to
+  // `delta`, pred kept in +-2047; pred advances by the delta used
+  uint8_t emitDelta(int delta) {
+    int8_t b = xpEncDelta(delta);
+    int dec = xpDecDelta(b);
+    if (pred + dec < -2047 || pred + dec > 2047) {
+      b = (int8_t)bestInRange(delta);
+      dec = xpDecDelta(b);
+    }
+    pred += dec;
+    return (uint8_t)b;
+  }
+ private:
+  int bestInRange(int delta) const {
+    int best = 0, bestErr = 1 << 30;
+    for (int b = -128; b <= 127; b++) {
+      int dec = xpDecDelta((int8_t)b);
+      int np = pred + dec;
+      if (np > 2047 || np < -2047) continue;
+      int err = dec > delta ? dec - delta : delta - dec;
+      if (err < bestErr) {
+        bestErr = err;
+        best = b;
+      }
+    }
+    return best;
+  }
+};
+
+// Build the 1 MiB wave ROM from the song's samples, LDPCM-encoded
+// as described in the file header. Samples are packed sequentially
+// (16-byte aligned); a sample that does not fit simply is not
+// loaded (its voice then points at the silent zero region: no
+// sound at all). Backward/ping-pong sample loops degrade to plain
+// forward loops (the chip's alternate/reverse modes apply the same
+// signed deltas in reverse position order, which cannot reproduce
+// a reversed waveform - the sample editor warns about both).
+void DivPlatformXP::renderSamples(int chipID) {
+  if (parent == NULL) return;
+  pcmRom.assign(XP_ROM_SIZE, 0);
+  memCompo = DivMemoryComposition();
+  memCompo.name = "Wave ROM";
+  memCompo.capacity = XP_ROM_SIZE;
+  int n = parent->song.sampleLen;
+  sampleStart.assign(n, XP_SILENT_POS);
+  sampleLoopCell.assign(n, XP_SILENT_POS);
+  sampleEndCell.assign(n, XP_SILENT_POS);
+  sampleLoaded.assign(n, 0);
+  sampleLooped.assign(n, 0);
+  int cursor = XP_PACK_START;
+  for (int i = 0; i < n; i++) {
+    DivSample* s = parent->song.sample[i];
+    if (s == NULL) continue;
+    if (!s->renderOn[0][chipID]) continue; // not rendered on this system
+    unsigned int len = s->samples;
+    const short* data16 = NULL;
+    const signed char* data8 = NULL;
+    if (len >= 1) {
+      if (s->depth == DIV_SAMPLE_DEPTH_16BIT) {
+        data16 = s->data16;
+      } else if (s->depth == DIV_SAMPLE_DEPTH_8BIT) {
+        data8 = s->data8;
+      } else {
+        s->render(1U << DIV_SAMPLE_DEPTH_16BIT);
+        data16 = s->data16;
+      }
+    }
+    if (len < 1 || (data16 == NULL && data8 == NULL)) {
+      // empty sample: play the silent zero region
+      sampleLoaded[i] = 1;
+      continue;
+    }
+    const auto sampleVal = [data16, data8](unsigned int idx) -> int32_t {
+      return data16 != NULL ? (int32_t)data16[idx] : ((int32_t)data8[idx] << 8);
+    };
+    const auto target12 = [&sampleVal](unsigned int idx) -> int {
+      long v = lround((double)sampleVal(idx) / 16.0);
+      if (v > 2047) v = 2047;
+      if (v < -2047) v = -2047;
+      return (int)v;
+    };
+    // loop region [loopStart, loopEnd): the chip wraps between the
+    // loop cell and the end cell. anything past loopEnd is not
+    // played, sample data after the region is dropped (Furnace loop
+    // semantics). the loop mode is not consulted: backward/pingpong
+    // degrade to a forward loop here and are warned about in the
+    // sample editor.
+    bool loop = s->loop && s->loopStart >= 0 && s->loopEnd > s->loopStart &&
+                (unsigned int)s->loopEnd <= len;
+    unsigned int ls = loop ? (unsigned int)s->loopStart : 0;
+    unsigned int le = loop ? (unsigned int)s->loopEnd : len;
+    // loops reserve room for the anchor wrap bytes (a handful of
+    // cells; see below), one-shots for the decay tail
+    unsigned int total = loop ? le + 12 : le + 4;
+    cursor = (cursor + 15) & ~15;
+    if (cursor + (int)total > XP_ROM_SIZE) continue; // does not fit: not loaded
+    int basePos = cursor;
+    size_t out = (size_t)cursor;
+    XpEncoder enc;
+    int anchorPred = 0; // predictor value just before the loop cell
+    for (unsigned int p = 0; p < le; p++) {
+      if (p == ls) anchorPred = enc.pred;
+      pcmRom[out++] = enc.emit(target12(p));
+    }
+    unsigned int written = le;
+    if (loop) {
+      // loop anchor: the accumulator integrates across the wrap
+      // and never resets, so the loop deltas must sum to exactly
+      // zero or every repeat shifts the waveform by the residue
+      // (until the 18-bit register sign-flips: loud clicks).
+      // wrap bytes after the loop region walk the predictor back
+      // to its loop-entry value: a greedy closest-delta chain,
+      // exact because the dense small ranges finish the residue
+      // and each step at least halves it
+      int residual = anchorPred - enc.pred;
+      for (int guard = 0; residual != 0 && guard < 12; guard++) {
+        int before = enc.pred;
+        pcmRom[out++] = enc.emitDelta(residual);
+        written++;
+        residual -= enc.pred - before;
+        if (enc.pred == before) break; // predictor at the rail: accept the residue
+      }
+      sampleEndCell[i] = basePos + (int)written - 1;
+      sampleLoopCell[i] = basePos + (int)ls;
+    } else {
+      // decay tail: walk the predictor to zero (plain zero padding
+      // would hold the last DC level); the end cell then stalls
+      // on a zero-delta byte: silence
+      pcmRom[out++] = enc.emit(enc.pred * 3 / 4);
+      written++;
+      pcmRom[out++] = enc.emit(enc.pred / 2);
+      written++;
+      pcmRom[out++] = enc.emit(0);
+      written++;
+      pcmRom[out++] = 0; // stall byte: delta exactly zero
+      written++;
+      sampleEndCell[i] = basePos + (int)written - 1;
+      sampleLoopCell[i] = sampleEndCell[i];
+    }
+    sampleStart[i] = basePos;
+    sampleLooped[i] = loop ? 1 : 0;
+    sampleLoaded[i] = 1;
+    memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE, s->name, i,
+                                              (size_t)basePos, (size_t)basePos + total));
+    cursor += (int)total;
+  }
+  romUsed = (size_t)cursor;
+  memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED, "Silent region", -1,
+                                            XP_SILENT_POS, XP_SILENT_POS + 256));
+  memCompo.used = romUsed;
+  memCompo.memory = pcmRom.data();
+  // the core holds a raw pointer into pcmRom: re-map after a rebuild
+  // and park every voice (their address registers are stale now)
+  xp->mapWaveRom(0, pcmRom.data(), pcmRom.size(), xpLib::XP::PhysicalWaveRomWidth::bits8);
+  memset(relMask, 0, sizeof(relMask));
+  for (int i = 0; i < XP_CHANS; i++) {
+    xp->hostWrite((uint16_t)(0x3900 + (i >> 4) * 2), 0);
+    chan[i].voiceOn = false;
+  }
+}
+
+void DivPlatformXP::setFlags(const DivConfig& flags) {
+  rate = XP_RATE;
+}
+
+int DivPlatformXP::init(DivEngine* p, int channels, int sugRate, const DivConfig& flags) {
+  parent = p;
+  dumpWrites = false;
+  skipRegisterWrites = false;
+
+  for (int i = 0; i < XP_CHANS; i++) {
+    isMuted[i] = false;
+    oscBuf[i] = new DivDispatchOscBuffer;
+  }
+  setFlags(flags);
+  notifyPitchTable();
+  reset();
+
+  return XP_CHANS;
+}
+
+void DivPlatformXP::reset() {
+  xp->reset();
+  if (regPool.size() < 0x4000) regPool.assign(0x4000, 0);
+  memset(regPool.data(), 0, regPool.size());
+  // XP::reset wipes the whole state (including the DSP program):
+  // reload the statics on the fresh chip
+  initChipStatics();
+  for (int i = 0; i < XP_CHANS; i++) {
+    chan[i] = DivPlatformXP::Channel(parent->song.compatFlags.linearPitch);
+    chan[i].pitchTable = &pitchTable;
+    chan[i].std.setEngine(parent);
+  }
+
+  forceIns();
+}
+
+void DivPlatformXP::onSongLoop() {
+}
+
+void DivPlatformXP::quit() {
+  for (int i = 0; i < XP_CHANS; i++) {
+    delete oscBuf[i];
+  }
+}
+
+DivPlatformXP::DivPlatformXP():
+  romUsed(0) {
+  memset(relMask, 0, sizeof(relMask));
+  memset(isMuted, 0, sizeof(isMuted));
+  pcmRom.assign(XP_ROM_SIZE, 0);
+  xp = new xpLib::XP;
+  xp->mapWaveRom(0, pcmRom.data(), pcmRom.size(), xpLib::XP::PhysicalWaveRomWidth::bits8);
+  initChipStatics();
+  regPool.assign(0x4000, 0);
+  memCompo.name = "Wave ROM";
+  memCompo.capacity = XP_ROM_SIZE;
+  memCompo.memory = pcmRom.data();
+}
+
+DivPlatformXP::~DivPlatformXP() {
+  delete xp;
+}

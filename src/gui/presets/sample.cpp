@@ -137,5 +137,10 @@ void initSystemPresetsSample(std::vector<FurnaceGUISysCategory>& sysCategories) 
       CH(DIV_SYSTEM_LP, 1.0f, 0, "")
     }
   );
+  ENTRY(
+    "Roland XP", {
+      CH(DIV_SYSTEM_XP, 1.0f, 0, "")
+    }
+  );
   CATEGORY_END;
 }

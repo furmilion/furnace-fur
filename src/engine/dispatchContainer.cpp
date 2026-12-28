@@ -79,6 +79,7 @@
 #include "platform/gp.h"
 #include "platform/la32.h"
 #include "platform/lp.h"
+#include "platform/xp.h"
 #include "platform/supervision.h"
 #include "platform/scvtone.h"
 #include "platform/sm8521.h"
@@ -748,6 +749,9 @@ void DivDispatchContainer::init(DivSystem sys, DivEngine* eng, int chanCount, do
       break;
     case DIV_SYSTEM_LP:
       dispatch=new DivPlatformLP;
+      break;
+    case DIV_SYSTEM_XP:
+      dispatch=new DivPlatformXP;
       break;
     case DIV_SYSTEM_PCM_DAC:
       dispatch=new DivPlatformPCMDAC;

@@ -396,6 +396,7 @@ enum FurnaceGUIColors {
   GUI_COLOR_INSTR_GP,
   GUI_COLOR_INSTR_LA32,
   GUI_COLOR_INSTR_LP,
+  GUI_COLOR_INSTR_XP,
   GUI_COLOR_INSTR_UNKNOWN,
 
   GUI_COLOR_CHANNEL_BG,
@@ -3235,6 +3236,7 @@ class FurnaceGUI {
   void insEditGP(DivInstrument* ins);
   void insEditLA32(DivInstrument* ins);
   void insEditLP(DivInstrument* ins);
+  void insEditXP(DivInstrument* ins);
   void insEditC64(DivInstrument* ins);
   void insEditGenericSample(DivInstrument* ins, int volMacroMax=64, int panMacroMax=127);
   // the wavetable (if used) + Macros part of insEditGenericSample, split
