@@ -318,15 +318,16 @@ bool DivPlatformLP::sampleUsable(int s) {
 }
 
 // Resolve the song sample for the channel (pattern note through the
-// sample map). chan.note stays the pattern note; the freq column of
-// the map row was already folded into baseFreq at note-on.
+// sample map). The LP is a pure sample player (like the GP): there
+// is no synth fallback, so resolution is unconditional - the shared
+// useSample flag is not consulted and the editor hides its checkbox.
+// chan.note stays the pattern note; the freq column of the map row
+// was already folded into baseFreq at note-on.
 void DivPlatformLP::refreshSample(int ch) {
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LP);
   chan[ch].sample = -1;
-  if (ins->amiga.useSample) {
-    short s = ins->amiga.getSample(chan[ch].note);
-    if (s >= 0) chan[ch].sample = s;
-  }
+  short s = ins->amiga.getSample(chan[ch].note);
+  if (s >= 0) chan[ch].sample = s;
 }
 
 void DivPlatformLP::keyOnChip(int ch) {
@@ -490,23 +491,18 @@ int DivPlatformLP::dispatch(DivCommand c) {
       }
       if (c.value != DIV_NOTE_NULL) {
         chan[c.chan].note = c.value;
-        if (ins->amiga.useSample) {
-          // sample map: the row for the played note carries the note the
-          // sample actually sounds at (its freq column), independent of
-          // the pattern note. chan.note stays the pattern note -
-          // refreshSample resolves the sample through it - while pitch
-          // starts from the mapped note; sampleNoteDelta carries the
-          // offset into legato/porta/arp, which arrive in pattern-note
-          // space (same convention as LA32/PCE/Amiga).
-          chan[c.chan].sampleNote = c.value;
-          int mapped = ins->amiga.getFreq(c.value);
-          chan[c.chan].sampleNoteDelta = mapped - c.value;
-          chan[c.chan].baseFreq = chan[c.chan].calcBaseFreq(mapped);
-        } else {
-          chan[c.chan].sampleNote = DIV_NOTE_NULL;
-          chan[c.chan].sampleNoteDelta = 0;
-          chan[c.chan].baseFreq = chan[c.chan].calcBaseFreq(c.value);
-        }
+        // sample map: the row for the played note carries the note the
+        // sample actually sounds at (its freq column), independent of
+        // the pattern note. chan.note stays the pattern note -
+        // refreshSample resolves the sample through it - while pitch
+        // starts from the mapped note; sampleNoteDelta carries the
+        // offset into legato/porta/arp, which arrive in pattern-note
+        // space (same convention as GP/LA32/PCE/Amiga). Unconditional:
+        // the LP always plays its sample (no useSample gate, as on GP).
+        chan[c.chan].sampleNote = c.value;
+        int mapped = ins->amiga.getFreq(c.value);
+        chan[c.chan].sampleNoteDelta = mapped - c.value;
+        chan[c.chan].baseFreq = chan[c.chan].calcBaseFreq(mapped);
         chan[c.chan].freqChanged = true;
       }
       chan[c.chan].active = true;

@@ -44,7 +44,7 @@ def build_fur(path, rows,
               vol=((255, 0xff),), volLoop=(255, 255),
               relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
               volCmd=0x80, sampleList=None, initSample=0,
-              noteMap=None):
+              noteMap=None, useSampleFlag=True):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
         samples = sampleList
@@ -86,7 +86,7 @@ def build_fur(path, rows,
               chain_bytes(rel, relLoop[0], relLoop[1]))
     ins2 = struct.pack('<HBB', 260, 70, 0) + feat(b'NA', cstr('tone')) + feat(b'LP', lpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
-    sm = struct.pack('<hBB', initSample, 2 | (1 if noteMap is not None else 0), 0)
+    sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
     if noteMap is not None:
         # file version 244 stores note-map entries for notes 60..179 only;
         # entries are (freq, map) pairs with freq stored minus 60 (the
@@ -236,6 +236,13 @@ for note, expect in fr_notes.items():
         # (measured peak ~14400 with the >>2 staging - headroom for
         # predictor/interpolation overshoot, still strong)
         check('full-scale level sane', 10000.0 < pk < 32767.0, 'peak %.0f' % pk)
+
+# --- the useSample flag is not consulted (pure sample player, like GP) ----------
+x = render_case('noflag', note_rows(108), sampleList=loopSine, useSampleFlag=False)
+f = peak_freq(x, 0.5, 1.5)
+r = rms(x, 0.5, 1.5)
+check('plays with useSample flag off', abs(f / 125.0 - 1) < 0.02 and r > 3000.0,
+      'measured %.2f Hz rms %.1f' % (f, r))
 
 # --- envelope attack timing ----------------------------------------------------
 # rate 0x20: increment (8|0)<<(3+4) = 1024/sample -> the vol-0x80 target

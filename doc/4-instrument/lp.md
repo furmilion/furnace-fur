@@ -22,7 +22,7 @@ the volume envelope stages. each stage is a target level (`0` to `255`) and a ra
 
 ## Sample
 
-enable "use sample" here and the voice plays the assigned DPCM-encoded sample: pitch comes from the sample's center rate (`261.63 Hz` at note `C-4`), scaled by the note ratio (the sample map's note column applies, as on the other sample platforms). the ROM is a `1 MiB` bank shared by all voices; a sample that does not fit is reported as not loaded and the voice stays silent. loops use the chip's anchor/wrap encoding, so loop start and end can be anywhere; backward/ping-pong loop modes play as forward loops (the sample editor warns). one-shot samples decay to silence at the end.
+the voice always plays the assigned DPCM-encoded sample here (the LP is a pure sample player like the GP, so there is no "use sample" toggle on this tab): pitch comes from the sample's center rate (`261.63 Hz` at note `C-4`), scaled by the note ratio (the sample map's note column applies, as on the other sample platforms). the ROM is a `1 MiB` bank shared by all voices; a sample that does not fit is reported as not loaded and the voice stays silent. loops use the chip's anchor/wrap encoding, so loop start and end can be anywhere; backward/ping-pong loop modes play as forward loops (the sample editor warns). one-shot samples decay to silence at the end.
 
 for the shared sample settings, see [the Sample instrument editor](sample.md).
 
