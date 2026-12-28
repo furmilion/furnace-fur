@@ -1457,7 +1457,14 @@ if (WIN32 AND CONSOLE_SUBSYSTEM)
   list(APPEND DEPENDENCIES_DEFINES "TA_SUBSYSTEM_CONSOLE")
 endif()
 
-# the gearmulator XP core needs C++17 (std::clamp etc.)
+# the gearmulator XP core needs C++17 (std::clamp etc.); spell the
+# flag for the compiler in use (per-source CXX_STANDARD is not
+# honored by every generator, and MSVC ignores -std=... outright)
+if (MSVC)
+  set(XP_STD_OPTION /std:c++17)
+else()
+  set(XP_STD_OPTION -std=c++17)
+endif()
 set_source_files_properties(
 src/engine/platform/sound/xp/xp.cpp
 src/engine/platform/sound/xp/xp_host.cpp
@@ -1466,7 +1473,7 @@ src/engine/platform/sound/xp/xp_dsp.cpp
 src/engine/platform/sound/xp/xp_dsp_naive.cpp
 src/engine/platform/sound/xp/xp_dsp_program.cpp
 src/engine/platform/xp.cpp
-PROPERTIES COMPILE_OPTIONS "-std=c++17")
+PROPERTIES COMPILE_OPTIONS "${XP_STD_OPTION}")
 
 if (MAKE_BUNDLE)
   set(FURNACE Furnace)
