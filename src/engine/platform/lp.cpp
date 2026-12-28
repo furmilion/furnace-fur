@@ -178,6 +178,26 @@ int DivPlatformLP::levelToByte(int level, int outVol) {
   return lo;
 }
 
+// single choke point for envelope word3 writes: the Ex1 macro rate
+// override wins over whatever rate the caller picked (chain stage
+// rate, 2Exx armed rate, volume rescale rate - LA32 Ex9 recipe).
+// holdStage bypasses this on purpose (its rate must stay 0).
+void DivPlatformLP::programEnv(int ch, int rawLevel, int rate) {
+  if (chan[ch].effRate >= 0) rate = chan[ch].effRate;
+  if (rawLevel < 0) rawLevel = 0;
+  if (rawLevel > 255) rawLevel = 255;
+  if (rate < 0) rate = 0;
+  if (rate > 255) rate = 255;
+  int tb = levelToByte(rawLevel, chan[ch].outVol);
+  chan[ch].curLevel = rawLevel;
+  chan[ch].curRate = rate;
+  chan[ch].curTargetByte = tb;
+  chan[ch].curTarget26 = lpLib::LP::envelopeLevel((uint8_t)tb);
+  chan[ch].lastOutVol = chan[ch].outVol;
+  // word3 commit: arms the chip envelope when the voice is enabled
+  writeParamWord(ch, 3, (unsigned short)((tb << 8) | rate));
+}
+
 void DivPlatformLP::programStage(int ch) {
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LP);
   DivInstrumentLPEnvelope& env = chan[ch].inRelease ? ins->lp.rel : ins->lp.vol;
@@ -188,15 +208,25 @@ void DivPlatformLP::programStage(int ch) {
   }
   if (pos < 0 || pos >= (int)env.point.size()) pos = (int)env.point.size() - 1;
   const DivInstrumentLPPoint& p = env.point[pos];
-  int tb = levelToByte(p.level, chan[ch].outVol);
-  chan[ch].curLevel = p.level;
-  chan[ch].curRate = p.rate;
-  chan[ch].curTargetByte = tb;
-  chan[ch].curTarget26 = lpLib::LP::envelopeLevel((uint8_t)tb);
-  chan[ch].stageActive = p.rate != 0;
-  chan[ch].lastOutVol = chan[ch].outVol;
-  // word3 commit: arms the chip envelope when the voice is enabled
-  writeParamWord(ch, 3, (unsigned short)((tb << 8) | (p.rate & 0xff)));
+  int level = p.level;
+  int rate = p.rate;
+  // while the Ex2 macro owns the level the chain levels are bypassed
+  // (the release chain is exempt: === takes over from the macro)
+  if (!chan[ch].inRelease && chan[ch].levelByMacro) {
+    level = chan[ch].macroLevel;
+  }
+  // a 2Exx rate captured for this note overrides every chain stage
+  // after the first (the attack stage keeps the instrument rate);
+  // the Ex1 macro override still wins inside programEnv
+  if (chan[ch].rampFirstDone && chan[ch].fxRateNote >= 0) {
+    rate = chan[ch].fxRateNote;
+  }
+  programEnv(ch, level, rate);
+  chan[ch].rampFirstDone = true;
+  // a macro-owned level never completes a stage (chain paused);
+  // everywhere else the stage is in flight iff its rate is not 0
+  chan[ch].stageActive = chan[ch].curRate != 0 &&
+    !(!chan[ch].inRelease && chan[ch].levelByMacro);
 }
 
 // chain finished outside release: freeze the volume where it is
@@ -250,7 +280,14 @@ void DivPlatformLP::stepEnvelopes() {
   for (int i = 0; i < LP_CHANS; i++) {
     if (!chan[i].voiceOn || !chan[i].stageActive) continue;
     if (lp->voiceState(i).volume == chan[i].curTarget26) {
-      advanceStage(i);
+      // a manual (2Fxx) ramp just holds its level on completion; the
+      // envelope chain resumes on the next note
+      if (chan[i].manualRamp) {
+        chan[i].manualRamp = false;
+        holdStage(i);
+      } else {
+        advanceStage(i);
+      }
     }
   }
 }
@@ -262,12 +299,10 @@ void DivPlatformLP::stepEnvelopes() {
 // stage through the poll in stepEnvelopes.
 void DivPlatformLP::rescaleStage(int ch) {
   if (chan[ch].curLevel < 0) return;
-  int tb = levelToByte(chan[ch].curLevel, chan[ch].outVol);
-  chan[ch].curTargetByte = tb;
-  chan[ch].curTarget26 = lpLib::LP::envelopeLevel((uint8_t)tb);
-  chan[ch].lastOutVol = chan[ch].outVol;
+  // fast move to the rescaled target (0x7f; a snap stays a snap);
+  // the Ex1 macro rate override still wins inside programEnv
   int rate = chan[ch].curRate == 0xff ? 0xff : 0x7f;
-  writeParamWord(ch, 3, (unsigned short)((tb << 8) | rate));
+  programEnv(ch, chan[ch].curLevel, rate);
 }
 
 void DivPlatformLP::writeStep(int ch) {
@@ -330,6 +365,19 @@ void DivPlatformLP::refreshSample(int ch) {
   if (s >= 0) chan[ch].sample = s;
 }
 
+// Resolve the effective envelope overrides from the instrument
+// macros: Ex1 = envelope rate (0-255, wins over every stage rate),
+// Ex2 = envelope level (0-255, owns the volume chain's level while
+// present; the release chain is exempt). Called at key-on (after
+// the tick's macro advance, so first macro values are in) and on
+// instrument change. Live values keep arriving through tick().
+void DivPlatformLP::refreshFx(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LP);
+  chan[ch].effRate = ins->std.ex1Macro.len > 0 ? (chan[ch].std.ex1.val & 255) : -1;
+  chan[ch].levelByMacro = ins->std.ex2Macro.len > 0;
+  chan[ch].macroLevel = chan[ch].std.ex2.val & 255;
+}
+
 void DivPlatformLP::keyOnChip(int ch) {
   chan[ch].volPos = 0;
   chan[ch].relPos = 0;
@@ -338,6 +386,19 @@ void DivPlatformLP::keyOnChip(int ch) {
   chan[ch].curLevel = -1;
   chan[ch].curRate = -1;
   chan[ch].lastOutVol = -1;
+  chan[ch].manualRamp = false;
+  // playback dispatches pattern effects before the note-on, so a 2Exx
+  // on this very row is already stored here: capture its rate for this
+  // note's stages after the first. a rate set during a previous note
+  // (pending long cleared) does not carry over - the new note plays
+  // at the instrument stage rates again.
+  if (!chan[ch].fxRatePending) {
+    chan[ch].fxRateNote = -1;
+  }
+  chan[ch].fxRatePending = false;
+  chan[ch].fxRate = -1;
+  chan[ch].rampFirstDone = false;
+  refreshFx(ch);
   refreshSample(ch);
   // stop the voice first (also lands the predictor reset on the rising
   // enable edge below), program every word, then enable
@@ -356,6 +417,11 @@ void DivPlatformLP::cutChip(int ch) {
   chan[ch].stageActive = false;
   chan[ch].curLevel = -1;
   chan[ch].curRate = -1;
+  chan[ch].fxRate = -1;
+  chan[ch].fxRateNote = -1;
+  chan[ch].fxRatePending = false;
+  chan[ch].rampFirstDone = false;
+  chan[ch].manualRamp = false;
   setVoiceEnabled(ch, false);
 }
 
@@ -366,6 +432,10 @@ void DivPlatformLP::releaseChip(int ch) {
   if (ins->lp.relEnable && !ins->lp.rel.point.empty() && chan[ch].voiceOn) {
     chan[ch].inRelease = true;
     chan[ch].relPos = 0;
+    // the release chain plays at the instrument's release rates; a
+    // manual ramp in flight is superseded by the release takeover
+    chan[ch].fxRateNote = -1;
+    chan[ch].manualRamp = false;
     programStage(ch);
     return;
   }
@@ -442,6 +512,37 @@ void DivPlatformLP::tick(bool sysTick) {
       }
       chan[i].freqChanged = true;
     }
+
+    // envelope macros: Ex1 rate (reprograms the current stage live),
+    // Ex2 level (owns the level while present; the chain pauses).
+    // Values are stored into the effective state as they arrive;
+    // key-on resolves everything via refreshFx.
+    {
+      bool live = chan[i].voiceOn;
+      if (chan[i].std.ex1.had) {
+        chan[i].effRate = chan[i].std.ex1.val & 255;
+        if (live && !chan[i].manualRamp) {
+          if (chan[i].levelByMacro && !chan[i].inRelease) {
+            programEnv(i, chan[i].macroLevel, chan[i].effRate);
+            chan[i].stageActive = false;
+          } else {
+            programStage(i);
+          }
+        }
+      }
+      if (chan[i].std.ex2.had) {
+        chan[i].levelByMacro = true;
+        chan[i].macroLevel = chan[i].std.ex2.val & 255;
+        if (live && !chan[i].inRelease) {
+          // the macro takes over the level from a manual ramp too
+          chan[i].manualRamp = false;
+          int rate = chan[i].effRate >= 0 ? chan[i].effRate :
+            (chan[i].stageActive ? chan[i].curRate : 0x7f);
+          programEnv(i, chan[i].macroLevel, rate);
+          chan[i].stageActive = false;
+        }
+      }
+    }
   }
 
   for (int i = 0; i < LP_CHANS; i++) {
@@ -469,15 +570,29 @@ void DivPlatformLP::tick(bool sysTick) {
     }
     if (chan[i].insChanged) {
       // instrument change on a sounding voice: re-resolve the sample
-      // and reprogram the sample registers + step (the envelope keeps
-      // running; the new chains apply from the next note)
+      // and the envelope macro overrides, and reprogram the sample
+      // registers + step (the envelope keeps running; the new chains
+      // apply from the next note)
       refreshSample(i);
+      refreshFx(i);
       if (chan[i].voiceOn) {
         writeSampleRegs(i, true);
         writeStep(i);
+        if (chan[i].levelByMacro && !chan[i].inRelease && !chan[i].manualRamp) {
+          int rate = chan[i].effRate >= 0 ? chan[i].effRate :
+            (chan[i].curRate >= 0 ? chan[i].curRate : 0x7f);
+          programEnv(i, chan[i].macroLevel, rate);
+          chan[i].stageActive = false;
+        }
       }
       chan[i].insChanged = false;
     }
+  }
+  // a 2Exx not consumed by a key-on this tick was aimed at the
+  // still-running note (its rate already applies there via
+  // fxRateNote); it must not be captured by a later note
+  for (int i = 0; i < LP_CHANS; i++) {
+    chan[i].fxRatePending = false;
   }
 }
 
@@ -604,6 +719,41 @@ int DivPlatformLP::dispatch(DivCommand c) {
       }
       chan[c.chan].inPorta = c.value;
       break;
+    case DIV_CMD_LP_ENV_RATE: {
+      // 2Exx: envelope rate (full byte; 00 = hold, FF = snap). armed
+      // for the next 2Fxx and, while a stage is in flight, the running
+      // ramp is reprogrammed at the new rate at once (target
+      // unchanged; the Ex1 macro rate still wins inside programEnv).
+      // it also becomes this note's chain-stage override (stages
+      // after the first; see programStage). pending marks it as set
+      // in the current row batch so a same-row note-on captures it in
+      // keyOnChip instead of resetting to the instrument rates.
+      chan[c.chan].fxRate = c.value & 255;
+      chan[c.chan].fxRateNote = c.value & 255;
+      chan[c.chan].fxRatePending = true;
+      if (chan[c.chan].voiceOn && chan[c.chan].stageActive) {
+        programEnv(c.chan, chan[c.chan].curLevel, c.value & 255);
+        chan[c.chan].stageActive = chan[c.chan].curRate != 0;
+      }
+      return 1;
+    }
+    case DIV_CMD_LP_ENV_TARGET: {
+      // 2Fxx: manual envelope target at the armed rate (or the
+      // current stage rate). completion holds the level; the
+      // envelope chain resumes on the next note. ignored while the
+      // Ex2 macro owns the level or the release chain is running.
+      if (chan[c.chan].voiceOn && !chan[c.chan].levelByMacro && !chan[c.chan].inRelease) {
+        int rate = chan[c.chan].fxRate;
+        if (rate < 0) rate = chan[c.chan].fxRateNote;
+        if (rate < 0) {
+          rate = chan[c.chan].curRate >= 0 ? chan[c.chan].curRate : 0x40;
+        }
+        chan[c.chan].manualRamp = true;
+        programEnv(c.chan, c.value & 255, rate);
+        chan[c.chan].stageActive = chan[c.chan].curRate != 0;
+      }
+      return 1;
+    }
     case DIV_CMD_PANNING:
       // the LP is a mono mixing engine (no per-voice pan in the chip);
       // accepted and ignored

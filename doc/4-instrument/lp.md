@@ -31,5 +31,7 @@ for the shared sample settings, see [the Sample instrument editor](sample.md).
 - **Volume**: volume sequence (`0` to `255`, multiplicative).
 - **Arpeggio**: pitch sequence.
 - **Pitch**: fine pitch.
+- **Envelope rate**: envelope rate override (`0` to `255`); while this macro is present it replaces the rate of every stage, including the release chain, manual `2Fxx` ramps and volume rescales.
+- **Envelope level**: direct envelope level (`0` to `255`); while this macro is present the volume chain is bypassed and this value is the envelope target (the release chain on `===` still takes over).
 
 hover a macro's name in the list for what it does and when it acts.

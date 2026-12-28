@@ -373,6 +373,8 @@ enum DivDispatchCmds {
   DIV_CMD_LA32_RING, // (0/1) Roland LA32: ring modulation (29xx)
   DIV_CMD_LA32_PW_SLIDE, // (value, direction) Roland LA32: pulse width slide per tick (2Axx up / 2Bxx down)
   DIV_CMD_LA32_CUTOFF_SLIDE, // (value, direction) Roland LA32: filter cutoff slide per tick (2Cxx up / 2Dxx down)
+  DIV_CMD_LP_ENV_RATE, // (rate 0-255) Roland LP: arm envelope rate (2Exx)
+  DIV_CMD_LP_ENV_TARGET, // (level 0-255) Roland LP: manual envelope target (2Fxx)
 
   DIV_CMD_MAX
 };

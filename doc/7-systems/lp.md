@@ -18,4 +18,11 @@ a plain `OFF` cuts the voice immediately. `===` runs the instrument's release ch
 
 ## pattern effects
 
-the standard tracker pitch and volume effects apply: pitch slides (`01`/`02`), tone portamento (`03`), vibrato (`04`/`05`), arpeggio (`00`, via legato pitch changes that do not retrigger the voice), fine pitch (`E5`) and the shortcut slides (`E1`/`E2`); slides step the base frequency per tick and stop on the target note. per-voice hardware effects are not exposed yet.
+the standard tracker pitch and volume effects apply: pitch slides (`01`/`02`), tone portamento (`03`), vibrato (`04`/`05`), arpeggio (`00`, via legato pitch changes that do not retrigger the voice), fine pitch (`E5`) and the shortcut slides (`E1`/`E2`); slides step the base frequency per tick and stop on the target note.
+
+per-voice volume envelope effects (values persist per channel until changed):
+
+- `2Exx`: envelope rate (`00`–`FF`; `00` holds the volume, `FF` snaps). it is armed for the next `2Fxx` and, while a ramp is running, reprograms it at the new rate immediately. it also becomes the current note's stage-rate override for every chain stage after the first (a `2Exx` on the same row as a note is captured at key-on; the next note without the effect is back to the instrument stage rates).
+- `2Fxx`: manual envelope target level (`00`–`FF`) at the armed rate (or the current stage rate). when the manual ramp completes it holds its level - the envelope chain resumes on the next note. ignored while the Envelope level macro owns the envelope or the release chain is running.
+
+the instrument's **Envelope rate** macro (Ex1) overrides the rate of every stage (and of manual ramps and volume rescales) while present; the **Envelope level** macro (Ex2) owns the envelope level while present, pausing the volume chain (the release chain is exempt - `===` takes over).

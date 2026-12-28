@@ -2904,11 +2904,19 @@ void DivEngine::registerSystems() {
     la32EffectHandlerMap
   );
 
+  // Roland LP effect handlers (2Exx/2Fxx): manual volume envelope
+  // rate/target (single envelope per voice - the LA32 ramp recipe).
+  EffectHandlerMap lpEffectHandlerMap={
+      {0x2e, {DIV_CMD_LP_ENV_RATE, _("2Exx: Set envelope rate (00 to FF; 00 = hold, FF = snap)")}},
+      {0x2f, {DIV_CMD_LP_ENV_TARGET, _("2Fxx: Set envelope target level (00 to FF)")}},
+  };
+
   sysDefs[DIV_SYSTEM_LP]=new DivSysDef(
     _("Roland LP"), NULL, 0xec, 0, 32, 1, 32,
     false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT), 0, 0,
     _("the Roland LP PCM sound engine (Fujitsu MB87419 + MB87420) of the U-110/U-220, CM-32P/CM-64, R-8M and D-70.\n32 voices of DPCM sample playback, each with its own volume envelope."),
-    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_LP>)
+    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_LP>),
+    lpEffectHandlerMap
   );
 
   sysDefs[DIV_SYSTEM_DUMMY]=new DivSysDef(

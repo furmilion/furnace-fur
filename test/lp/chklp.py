@@ -12,6 +12,8 @@
 #   * one-shot samples end in silence (decay tail, no DC hang)
 #   * sample-map freq column drives the sounding pitch
 #   * pattern volume scales the envelope target linearly
+#   * 2Exx envelope rate reprogram, 2Fxx manual target holds on completion
+#   * Ex1/Ex2 macros override envelope rate/level
 #
 #   python3 test/lp/chklp.py            (needs build/furnace)
 import struct, math, wave, subprocess, sys, os
@@ -44,7 +46,7 @@ def build_fur(path, rows,
               vol=((255, 0xff),), volLoop=(255, 255),
               relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
               volCmd=0x80, sampleList=None, initSample=0,
-              noteMap=None, useSampleFlag=True):
+              noteMap=None, useSampleFlag=True, macros=()):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
         samples = sampleList
@@ -99,6 +101,16 @@ def build_fur(path, rows,
             else:
                 sm += struct.pack('<hh', nn - 60, e)
     ins2 += feat(b'SM', sm)
+    if macros:
+        # MA feature: u16 header len 8, macro records
+        # [type][len][loop][rel][mode][open|wordSize][delay][speed] + u8 vals
+        def mac_rec(t, vals, delay=0, loop=255, speed=1):
+            return bytes([t, len(vals), loop & 255, 255, 0, 0, delay & 255, speed & 255] + [v & 255 for v in vals])
+        def mac_all(m):
+            return mac_rec(m[0], m[1], m[2] if len(m) > 2 else 0,
+                           m[3] if len(m) > 3 else 255, m[4] if len(m) > 4 else 1)
+        ma = struct.pack('<H', 8) + b''.join(mac_all(m) for m in macros) + b'\xff'
+        ins2 += feat(b'MA', ma)
     ins2 += b'EN'
     def smp_chunk(sm):
         data = sm['data']
@@ -297,6 +309,42 @@ x = render_case('volf', note_rows(108), sampleList=loopSine, volCmd=0xff)
 full = rms(x, 0.5, 1.5)
 check('pattern volume 0x40 ~ 64/255 of full', abs(q / full - 64.0 / 255.0) < 0.04,
       'ratio %.3f expected %.3f' % (q / full, 64.0 / 255.0))
+
+# --- 2Exx reprograms a running ramp at the new rate ------------------------------
+# attack rate 0x14: increment 384/sample -> ~2.6 s to full at vol 0x80.
+# 2Exx=0x7F at row 4 (0.48 s, ~18% volume) fast-forwards it to full.
+rows = [{'note': 108}, {}, {}, {}, {'fx': (0x2e, 0x7f)}] + [{}] * (PATLEN - 5)
+x = render_case('envrate', rows, sampleList=loopSine, vol=((255, 0x14),))
+early = rms(x, 0.10, 0.25)
+late = rms(x, 0.7, 1.0)
+check('2Exx rate reprogram', late > 3800.0 and early < 0.25 * late,
+      'early %.1f late %.1f' % (early, late))
+
+# --- 2Fxx manual ramp holds (chain does not resume) --------------------------------
+# looping single-stage attack (0x20, ~1 s); at row 2 arm rate, row 3 target 0
+# -> manual decay to silence, stays silent (a resumed chain would re-attack
+# to full within ~1 s)
+rows = [{'note': 108}, {}, {'fx': (0x2e, 0x20)}, {'fx': (0x2f, 0x00)}] + [{}] * (PATLEN - 4)
+x = render_case('envhold', rows, sampleList=loopSine, vol=((255, 0x20),), volLoop=(0, 0))
+early = rms(x, 0.05, 0.15)
+mid = rms(x, 0.55, 0.75)
+late = rms(x, 1.5, 1.9)
+check('2Fxx manual ramp holds', early > 300.0 and late < 0.02 * 4770.0 and mid < 0.5 * 4770.0,
+      'early %.1f mid %.1f late %.1f' % (early, mid, late))
+
+# --- Ex1 macro overrides every stage rate ------------------------------------------
+# chain rate 0x14 is slow (~2.6 s); constant Ex1 macro [0x7F] makes it instant
+x = render_case('macrate', note_rows(108), sampleList=loopSine,
+                vol=((255, 0x14),), macros=[(5, [0x7f], 0)])
+r = rms(x, 0.2, 0.5)
+check('Ex1 envelope rate macro', r > 3800.0, 'rms %.1f' % r)
+
+# --- Ex2 macro owns the envelope level ----------------------------------------------
+# snap-full chain, but constant Ex2 macro [0xEF] (~half level at vol 0x80)
+x = render_case('maclevel', note_rows(108), sampleList=loopSine,
+                vol=((255, 0xff),), macros=[(6, [0xef], 0)])
+r = rms(x, 0.5, 1.5)
+check('Ex2 envelope level macro ~half', 1800.0 < r < 3000.0, 'rms %.1f' % r)
 
 print()
 if fails:

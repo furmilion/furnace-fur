@@ -363,7 +363,9 @@ const char* cmdName[]={
   "LA32_OUTPUT_PAIR",
   "LA32_RING",
   "LA32_PW_SLIDE",
-  "LA32_CUTOFF_SLIDE"
+  "LA32_CUTOFF_SLIDE",
+  "LP_ENV_RATE",
+  "LP_ENV_TARGET"
 };
 
 // fail build if you forgot to update the array

@@ -55,6 +55,15 @@ class DivPlatformLP: public DivDispatch {
       int32_t curTarget26; // envelopeLevel(curTargetByte), arrival test
       bool stageActive;   // a stage with rate != 0 is in flight
       int lastOutVol;     // outVol at the last stage programming
+      // envelope effects/macros (2Exx/2Fxx + Ex1/Ex2), LA32-style
+      int effRate;        // Ex1 macro rate override, -1 = chain rates
+      bool levelByMacro;  // Ex2 macro owns the envelope level
+      int macroLevel;     // current Ex2 macro value
+      int fxRate;         // 2Exx armed rate, -1 = none
+      int fxRateNote;     // 2Exx rate captured for the current note, -1
+      bool fxRatePending; // 2Exx seen in the current row batch
+      bool rampFirstDone; // first chain stage of the note programmed
+      bool manualRamp;    // a 2Fxx manual ramp owns the envelope
       Channel(bool linear=true):
         SharedChannel(127,linear),
         macroVolMul(255),
@@ -69,7 +78,15 @@ class DivPlatformLP: public DivDispatch {
         curTargetByte(0),
         curTarget26(0),
         stageActive(false),
-        lastOutVol(-1) {}
+        lastOutVol(-1),
+        effRate(-1),
+        levelByMacro(false),
+        macroLevel(0),
+        fxRate(-1),
+        fxRateNote(-1),
+        fxRatePending(false),
+        rampFirstDone(false),
+        manualRamp(false) {}
     };
     Channel chan[32];
     DivDispatchOscBuffer* oscBuf[32];
@@ -108,6 +125,7 @@ class DivPlatformLP: public DivDispatch {
     // the channel volume: the level curve is baked in, the volume is
     // applied as a scaling of the 26-bit target (inverse level lookup)
     static int levelToByte(int level, int outVol);
+    void programEnv(int ch, int rawLevel, int rate);
     void programStage(int ch);
     void holdStage(int ch);
     void advanceStage(int ch);
@@ -123,6 +141,9 @@ class DivPlatformLP: public DivDispatch {
     // resolve the song sample for the channel from the instrument and
     // the pattern note (sample map aware)
     void refreshSample(int ch);
+    // resolve the effective envelope rate/level overrides from the
+    // Ex1/Ex2 macros (key-on and instrument change)
+    void refreshFx(int ch);
     bool sampleUsable(int s);
 
   public:
