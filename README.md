@@ -3,7 +3,7 @@ This branch adds following stuff:
 - Roland XP (not yet started), 64-voice sample player used in SC-88 series and JV-1080 and JV-2080
 - Roland EP (not yet started), 32-voice sample player used in JD-990
 - Roland LP (not yet started), 32-voice sample player used in CM-32P and CM-64
-- Roland LA32 (not yet started), a 32-voice sample player and subtractive synth used in MT-32, CM-32L, and CM-64
+- Roland LA32, a 32-voice sample player and subtractive synth used in MT-32, CM-32L, and CM-64
 
 Here's jumpers to other branches:
 
