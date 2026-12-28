@@ -262,6 +262,9 @@ void FurnaceGUI::drawInsEdit() {
           case DIV_INS_LA32:
             insEditLA32(ins);
             break;
+          case DIV_INS_LP:
+            insEditLP(ins);
+            break;
           case DIV_INS_PCE:
             insEditPCE(ins);
             break;

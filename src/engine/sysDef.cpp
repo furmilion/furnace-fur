@@ -2904,6 +2904,13 @@ void DivEngine::registerSystems() {
     la32EffectHandlerMap
   );
 
+  sysDefs[DIV_SYSTEM_LP]=new DivSysDef(
+    _("Roland LP"), NULL, 0xec, 0, 32, 1, 32,
+    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT), 0, 0,
+    _("the Roland LP PCM sound engine (Fujitsu MB87419 + MB87420) of the U-110/U-220, CM-32P/CM-64, R-8M and D-70.\n32 voices of DPCM sample playback, each with its own volume envelope."),
+    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_LP>)
+  );
+
   sysDefs[DIV_SYSTEM_DUMMY]=new DivSysDef(
     _("Dummy System"), NULL, 0xfd, 0, 8, 1, 128,
     false, true, 0, false, 0, 0, 0,

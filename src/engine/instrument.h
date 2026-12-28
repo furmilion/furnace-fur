@@ -104,6 +104,7 @@ enum DivInstrumentType: unsigned short {
   DIV_INS_KLATTSCH=67,
   DIV_INS_GP=68,
   DIV_INS_LA32=69,
+  DIV_INS_LP=70,
   DIV_INS_MAX,
   DIV_INS_NULL
 };
@@ -658,6 +659,58 @@ struct DivInstrumentLA32 {
     rampA.point.push_back(DivInstrumentLA32Point(0,0));
     rampB.point.push_back(DivInstrumentLA32Point(255,0x7f));
     rel.point.push_back(DivInstrumentLA32Point(0,0x40));
+  }
+};
+
+struct DivInstrumentLPPoint {
+  // one envelope stage: the chip volume ramps to (level) at (rate).
+  // level is the raw LP envelope target byte (the chip's exponential
+  // level curve: values below 0x30 are silence, 0xff is full volume);
+  // rate is the raw LP envelope rate byte (0 = hold the current volume,
+  // 0xff = snap to the target, anything else ramps at the chip's
+  // measured increment - see test/lp/probe_lp.cpp).
+  unsigned char level, rate;
+
+  DivInstrumentLPPoint():
+    level(0),
+    rate(0x60) {}
+  DivInstrumentLPPoint(unsigned char l, unsigned char r):
+    level(l),
+    rate(r) {}
+};
+
+struct DivInstrumentLPEnvelope {
+  std::vector<DivInstrumentLPPoint> point;
+  // loop region (inclusive); 255 = no loop (hold at the last stage).
+  unsigned char loopStart, loopEnd;
+
+  DivInstrumentLPEnvelope():
+    loopStart(255),
+    loopEnd(255) {}
+};
+
+// Roland LP (Fujitsu MB87419 + MB87420 PCM engine of the U-110/U-220,
+// CM-32P/CM-64, R-8M and D-70): pure DPCM sample playback, 32 voices,
+// one volume envelope per voice. The sample selection itself lives in
+// the shared Amiga sample fields (useSample/initSample/noteMap), as on
+// the GP/LA32 platforms.
+struct DivInstrumentLP {
+  // amplitude envelope chain, run from key-on
+  DivInstrumentLPEnvelope vol;
+  // release chain, run only on === (note release); OFF cuts the voice
+  bool relEnable;
+  DivInstrumentLPEnvelope rel;
+
+  bool operator==(const DivInstrumentLP& other);
+  bool operator!=(const DivInstrumentLP& other) {
+    return !(*this==other);
+  }
+
+  DivInstrumentLP():
+    relEnable(false) {
+    // defaults: fast attack to full volume, silence on release
+    vol.point.push_back(DivInstrumentLPPoint(255,0x7f));
+    rel.point.push_back(DivInstrumentLPPoint(0,0x40));
   }
 };
 
@@ -1253,6 +1306,7 @@ struct DivInstrumentPOD {
   DivInstrumentGB gb;
   DivInstrumentGP gp;
   DivInstrumentLA32 la32;
+  DivInstrumentLP lp;
   DivInstrumentC64 c64;
   DivInstrumentAmiga amiga;
   DivInstrumentX1_010 x1_010;
@@ -1367,6 +1421,7 @@ struct DivInstrument: DivInstrumentPOD {
   void writeFeatureGB(SafeWriter* w);
   void writeFeatureGP(SafeWriter* w);
   void writeFeatureLA(SafeWriter* w);
+  void writeFeatureLP(SafeWriter* w);
   void writeFeatureSM(SafeWriter* w);
   void writeFeatureOx(SafeWriter* w, int op);
   void writeFeatureLD(SafeWriter* w);
@@ -1394,6 +1449,7 @@ struct DivInstrument: DivInstrumentPOD {
   void readFeatureGB(SafeReader& reader, short version);
   void readFeatureGP(SafeReader& reader, short version);
   void readFeatureLA(SafeReader& reader, short version);
+  void readFeatureLP(SafeReader& reader, short version);
   void readFeatureSM(SafeReader& reader, short version);
   void readFeatureOx(SafeReader& reader, int op, short version);
   void readFeatureLD(SafeReader& reader, short version);

@@ -766,6 +766,7 @@ src/engine/platform/sound/gp/gp.cpp
 src/engine/platform/sound/gp/gp_effects.cpp
 
 src/engine/platform/sound/la32/la32.cpp
+src/engine/platform/sound/lp/lp.cpp
 
 src/engine/platform/sound/sm8521.c
 
@@ -912,6 +913,7 @@ src/engine/platform/k007232.cpp
 src/engine/platform/ga20.cpp
 src/engine/platform/gp.cpp
 src/engine/platform/la32.cpp
+src/engine/platform/lp.cpp
 src/engine/platform/sm8521.cpp
 src/engine/platform/supervision.cpp
 src/engine/platform/scvtone.cpp
@@ -1014,6 +1016,7 @@ src/gui/insEdit/gbaminmod.cpp
 src/gui/insEdit/gb.cpp
 src/gui/insEdit/gp.cpp
 src/gui/insEdit/la32.cpp
+src/gui/insEdit/lp.cpp
 src/gui/insEdit/k007232.cpp
 src/gui/insEdit/k053260.cpp
 src/gui/insEdit/klattsch.cpp

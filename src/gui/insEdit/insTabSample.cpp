@@ -147,6 +147,7 @@ void FurnaceGUI::insTabSample(DivInstrument* ins) {
         ins->type==DIV_INS_SUPERVISION ||
         ins->type==DIV_INS_SID3 ||
         ins->type==DIV_INS_LA32 ||
+        ins->type==DIV_INS_LP ||
         ins->type==DIV_INS_GP) {
       P(ImGui::Checkbox(_("Use sample"),&ins->amiga.useSample));
       if (ins->type==DIV_INS_X1_010) {
