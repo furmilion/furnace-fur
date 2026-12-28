@@ -16,10 +16,22 @@ namespace xpLib
 		// Only ever called with a non-zero mask.
 		size_t countTrailingZeros(const uint64_t _mask)
 		{
-#ifdef _MSC_VER
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64) || defined(_M_ARM64EC))
 			unsigned long index;
 			_BitScanForward64(&index, _mask);
 			return static_cast<size_t>(index);
+#elif defined(_MSC_VER)
+			// 32-bit MSVC has no 64-bit scan intrinsic (the Furnace
+			// CI builds a Win32 configuration): compose it from the
+			// 32-bit one. _mask is non-zero here (see above).
+			unsigned long index;
+			if ((_mask & 0xffffffffULL) != 0)
+			{
+				_BitScanForward(&index, static_cast<unsigned long>(_mask));
+				return static_cast<size_t>(index);
+			}
+			_BitScanForward(&index, static_cast<unsigned long>(_mask >> 32));
+			return static_cast<size_t>(index + 32);
 #else
 			return static_cast<size_t>(__builtin_ctzll(_mask));
 #endif
