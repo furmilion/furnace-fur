@@ -99,7 +99,8 @@ class DivPlatformLP: public DivDispatch {
     // format; the core holds a reference to this vector.
     std::vector<uint8_t> pcmRom;
     DivMemoryComposition memCompo;
-    std::vector<int> sampleBank;     // 0..3
+    std::vector<int> sampleBank;     // 0..15
+    std::vector<int> samplePlayMode; // 0=forward, 1=reverse bit, 2=alternate bit
     std::vector<int> sampleStart;    // bank-relative byte position
     std::vector<int> sampleLoopWord; // word7 (loopAddress >> 2)
     std::vector<int> sampleEndWord;  // word6 (endAddress >> 2)

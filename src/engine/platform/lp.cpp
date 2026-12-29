@@ -41,7 +41,8 @@
  *   pass only; repeats start at the following byte. The byte at
  *   endAddress is fetched once per pass and is encoded as the wrap
  *   delta that takes the predictor back to the anchor value, so
- *   repeats continue seamlessly.
+ *   repeats continue seamlessly. (Alternate mode bounces at
+ *   endAddress instead - see the traversal paragraph below.)
  * - loopAddress and endAddress are stored shifted (word << 2), so
  *   both byte positions must be 4-aligned. The packing aligns the
  *   anchor; when the loop length is not a multiple of 4, a few
@@ -53,13 +54,17 @@
  *   instead of freezing at a DC level.
  * A sample that does not fit the ROM is not loaded; its voice points
  * at a reserved silent byte and stays silent (never a fallback sound).
- * Backward/ping-pong loops are encoded in the playback domain: the
- * chip's reverse/alternate modes integrate the same signed deltas in
- * reverse position order, which cannot reproduce a reversed waveform,
- * so the packer instead builds the exact sequence the hardware will
- * fetch (backward: the loop region reversed; ping-pong: the loop
- * region followed by its mirror) and plays it as a forward loop.
- * Ping-pong therefore costs up to twice the loop bytes.
+ * Backward/ping-pong loops use the chip's hardware traversal bits
+ * (reverse/alternate in bankMode), exactly like the GP platform's
+ * addrCtl bits: the core walks the stream backwards, or bounces
+ * between the loop points, integrating the stored signed deltas in
+ * fetch order (the probe's captured alternate-loop program pins
+ * this behavior, delta-mirrored return leg included). Backward
+ * loops are stored in mirror order (playback runs from high
+ * addresses down: intro forward, loop reversed). Ping-pong uses
+ * the normal forward layout with the cycle made to sum to exactly
+ * zero (the bounce fetches every cycle byte twice per round trip),
+ * sacrificing the first-pass anchor sample to the loop-end value.
  *
  * Pitch: word2 is a 14-bit-fraction byte step per output sample
  * (0x4000 = one DPCM byte per sample = the sample's center rate at
@@ -341,6 +346,8 @@ void DivPlatformLP::writeSampleRegs(int ch, bool keepVolume) {
   int loopWord = LP_SILENT_POS >> 2;
   if (sampleUsable(chan[ch].sample)) {
     bankMode = sampleBank[chan[ch].sample] << 2;
+    if (samplePlayMode[chan[ch].sample] == 1) bankMode |= 0x40; // reverse traversal
+    else if (samplePlayMode[chan[ch].sample] == 2) bankMode |= 0x80; // alternate traversal
     addr = (uint32_t)sampleStart[chan[ch].sample] << 14;
     endWord = sampleEndWord[chan[ch].sample];
     loopWord = sampleLoopWord[chan[ch].sample];
@@ -981,6 +988,7 @@ void DivPlatformLP::renderSamples(int chipID) {
   memCompo.capacity = LP_ROM_SIZE;
   int n = parent->song.sampleLen;
   sampleBank.assign(n, 0);
+  samplePlayMode.assign(n, 0);
   sampleStart.assign(n, LP_SILENT_POS);
   sampleLoopWord.assign(n, LP_SILENT_POS >> 2);
   sampleEndWord.assign(n, LP_SILENT_POS >> 2);
@@ -1018,46 +1026,41 @@ void DivPlatformLP::renderSamples(int chipID) {
       return (int)v;
     };
     // loop region [loopStart, loopEnd): the chip loops between the
-    // anchor byte at loopStart and the wrap byte at loopEnd. anything
+    // anchor byte at loopStart and the end byte at loopEnd. anything
     // past loopEnd is not played, sample data after the region is
-    // dropped (Furnace loop semantics). backward/ping-pong modes are
-    // encoded in the playback domain (see the file header): the
-    // packer emits the exact fetch sequence - for backward the loop
-    // region reversed, for ping-pong the loop region followed by its
-    // mirror (endpoints once) - and plays it as a forward loop. the
-    // intro before the loop always plays forward, as on the PCM DAC.
+    // dropped (Furnace loop semantics). backward/ping-pong modes use
+    // the chip's hardware traversal bits (reverse/alternate in
+    // bankMode, from samplePlayMode in writeSampleRegs), like the GP
+    // platform's addrCtl bits: the core walks the stream backwards
+    // (reverse) or bounces between the loop points (alternate),
+    // integrating the stored signed deltas in fetch order. the
+    // packer lays out and encodes each mode for its traversal (see
+    // the file header); the intro before the loop plays forward.
     bool loop = s->loop && s->loopStart >= 0 && s->loopEnd > s->loopStart &&
                 (unsigned int)s->loopEnd <= len;
     unsigned int ls = loop ? (unsigned int)s->loopStart : 0;
     unsigned int le = loop ? (unsigned int)s->loopEnd : len;
     unsigned int loopLen = le - ls;
-    // effective (playback-domain) geometry: els..ele is the fetched
-    // loop cycle; playback position p maps back to a source index
-    // through effIdx.
-    unsigned int els = ls;
-    unsigned int ele = le;
-    if (loop && s->loopMode == DIV_SAMPLE_LOOP_PINGPONG && loopLen >= 2) {
-      ele = le + (loopLen - 2); // loop region + its mirror
-    }
-    const auto effIdx = [&](unsigned int p) -> unsigned int {
-      if (!loop) return p;
-      if (s->loopMode == DIV_SAMPLE_LOOP_BACKWARD) {
-        return p < ls ? p : (le - 1 - (p - ls));
-      }
-      if (s->loopMode == DIV_SAMPLE_LOOP_PINGPONG) {
-        return p < le ? p : (le - 2 - (p - le));
-      }
-      return p;
-    };
+    bool backward = loop && s->loopMode == DIV_SAMPLE_LOOP_BACKWARD;
+    bool pingpong = loop && s->loopMode == DIV_SAMPLE_LOOP_PINGPONG && loopLen >= 2;
     // loopAddress/endAddress are stored as word << 2 in the chip, so
     // both byte positions must be 4-aligned: k hold-bytes inside the
-    // loop make (ele - els + k) a multiple of 4
-    int k = loop ? ((4 - ((int)(ele - els) & 3)) & 3) : 0;
-    unsigned int total = loop ? (ele + (unsigned int)k + 1) : (len + 8);
+    // loop align the end point (forward/backward: the wrap byte;
+    // ping-pong: its last cycle byte, the bounce point).
+    int k = 0;
+    if (loop) {
+      k = pingpong ? ((4 - ((int)(loopLen - 1) & 3)) & 3)
+                   : ((4 - ((int)loopLen & 3)) & 3);
+    }
+    unsigned int total = loop ? (pingpong ? (le + (unsigned int)k)
+                                          : (le + (unsigned int)k + 1))
+                              : (len + 8);
     // larger than one bank can never be placed (the placement loop
     // below would never terminate): not loaded, voice stays silent
     if ((int)total > LP_BANK_SIZE) continue;
-    // placement: stay inside one bank; for loops also align the anchor
+    // placement: stay inside one bank; for loops also align the
+    // anchor (backward: its mirror image, total-1-ls bytes into the
+    // block, since playback runs from high addresses down)
     for (;;) {
       int bankPos = cursor & (LP_BANK_SIZE - 1);
       if (bankPos + (int)total > LP_BANK_SIZE) {
@@ -1065,9 +1068,9 @@ void DivPlatformLP::renderSamples(int chipID) {
         continue;
       }
       if (loop) {
-        int anchor = bankPos + (int)els;
-        if ((anchor & 3) != 0) {
-          cursor += (4 - (anchor & 3)) & 3;
+        int anchorOff = backward ? (int)(total - 1 - ls) : (int)ls;
+        if (((bankPos + anchorOff) & 3) != 0) {
+          cursor += (4 - ((bankPos + anchorOff) & 3)) & 3;
           continue;
         }
       }
@@ -1076,52 +1079,108 @@ void DivPlatformLP::renderSamples(int chipID) {
     if (cursor + (int)total > LP_ROM_SIZE) continue; // does not fit: not loaded
     int bank = cursor >> 18;
     int basePos = cursor & (LP_BANK_SIZE - 1);
+    int startPos = basePos;
     size_t out = (size_t)cursor;
     LpEncoder enc;
     unsigned int written = 0;
-    if (loop) {
+    // The wrap/final byte must return the predictor to the exact
+    // value it had right after the anchor byte, or repeats drift by
+    // the anchor/wrap quantization mismatch every cycle until the
+    // 12-bit predictor wraps through its rail (audible plunge). If
+    // that exact delta is not representable, nudge the last emitted
+    // byte (a hold byte, or the final cycle byte - never the anchor
+    // itself) by the smallest amount that makes both it and the
+    // wrap delta exact, so the cycle sums to exactly zero.
+    const auto exactZeroTweak = [&](int anchorPred, size_t lastPos, bool canTweak) {
+      int need = lpWrap12(anchorPred - enc.pred);
+      if (!canTweak || lpDecDelta(lpEncDelta(need)) == need) return;
+      int lastDelta = lpDecDelta((int8_t)pcmRom[lastPos]);
+      for (int mag = 1; mag <= 256; mag++) {
+        bool tweaked = false;
+        for (int sgn = -1; sgn <= 1 && !tweaked; sgn += 2) {
+          int d = sgn * mag;
+          int newLast = lastDelta + d;
+          int need2 = lpWrap12(anchorPred - (enc.pred + d));
+          if (lpDecDelta(lpEncDelta(newLast)) == newLast &&
+              lpDecDelta(lpEncDelta(need2)) == need2) {
+            pcmRom[lastPos] = (uint8_t)lpEncDelta(newLast);
+            enc.pred = lpWrap12(enc.pred + d);
+            tweaked = true;
+          }
+        }
+        if (tweaked) break;
+      }
+    };
+    if (loop && backward) {
+      // mirror layout: playback byte j lives at top-j (top = block
+      // base + total - 1); the anchor byte is playback byte ls and
+      // the wrap byte sits at the block base (endAddress). the
+      // core's reverse traversal fetches intro, anchor, cycle, wrap,
+      // then repeats the cycle - the forward scheme in mirror image.
+      const auto qIdx = [&](unsigned int p) -> unsigned int {
+        return p < ls ? p : (le - 1 - (p - ls));
+      };
+      size_t o = (size_t)cursor + total - 1;
       int anchorPred = 0;
-      for (unsigned int p = 0; p < ele; p++) {
-        pcmRom[out++] = enc.emit(target12(effIdx(p)));
-        if (p == els) anchorPred = enc.pred;
+      for (unsigned int p = 0; p < le; p++) {
+        pcmRom[o--] = enc.emit(target12(qIdx(p)));
+        if (p == ls) anchorPred = enc.pred;
         written++;
       }
-      int holdT = target12(effIdx(ele - 1));
+      int holdT = target12(qIdx(le - 1));
+      for (int j = 0; j < k; j++) {
+        pcmRom[o--] = enc.emit(holdT);
+        written++;
+      }
+      exactZeroTweak(anchorPred, o + 1, written > ls + 1);
+      pcmRom[o--] = enc.emit(anchorPred);
+      written++;
+      sampleLoopWord[i] = (basePos + (int)(total - 1 - ls)) >> 2;
+      sampleEndWord[i] = basePos >> 2;
+      startPos = basePos + (int)total - 1;
+      samplePlayMode[i] = 1;
+    } else if (loop && pingpong) {
+      // forward layout; the alternate bounce fetches every cycle byte
+      // twice per round trip, so the cycle must sum to exactly zero:
+      // the final cycle byte (at endAddress, the bounce point) emits
+      // the anchor predictor instead of the loop-end target, and the
+      // anchor byte carries the loop-end value instead of the
+      // loop-start value (one first-pass sample at the loop entry).
+      int anchorPred = 0;
+      for (unsigned int p = 0; p + 1 < le; p++) {
+        int tgt = (p == ls) ? target12(le - 1) : target12(p);
+        pcmRom[out++] = enc.emit(tgt);
+        if (p == ls) anchorPred = enc.pred;
+        written++;
+      }
+      int holdT = target12(le - 1);
       for (int j = 0; j < k; j++) {
         pcmRom[out++] = enc.emit(holdT);
         written++;
       }
-      // The wrap byte at endAddress must return the predictor to the
-      // exact value it had right after the anchor byte, or repeats
-      // drift by the anchor/wrap quantization mismatch every cycle
-      // until the 12-bit predictor wraps through its rail (audible
-      // plunge). If that exact delta is not representable, nudge the
-      // last emitted byte (a hold byte, or the final cycle byte -
-      // never the anchor itself) by the smallest amount that makes
-      // both it and the wrap delta exact, so the cycle sums to zero.
-      int need = lpWrap12(anchorPred - enc.pred);
-      if (lpDecDelta(lpEncDelta(need)) != need && written > (int)els + 1) {
-        int lastDelta = lpDecDelta((int8_t)pcmRom[out - 1]);
-        for (int mag = 1; mag <= 256; mag++) {
-          bool tweaked = false;
-          for (int sgn = -1; sgn <= 1 && !tweaked; sgn += 2) {
-            int d = sgn * mag;
-            int newLast = lastDelta + d;
-            int need2 = lpWrap12(anchorPred - (enc.pred + d));
-            if (lpDecDelta(lpEncDelta(newLast)) == newLast &&
-                lpDecDelta(lpEncDelta(need2)) == need2) {
-              pcmRom[out - 1] = (uint8_t)lpEncDelta(newLast);
-              enc.pred = lpWrap12(enc.pred + d);
-              tweaked = true;
-            }
-          }
-          if (tweaked) break;
-        }
-      }
+      exactZeroTweak(anchorPred, out - 1, written > ls + 1);
       pcmRom[out++] = enc.emit(anchorPred);
       written++;
-      sampleLoopWord[i] = (basePos + (int)els) >> 2;
-      sampleEndWord[i] = (basePos + (int)ele + k) >> 2;
+      sampleLoopWord[i] = (basePos + (int)ls) >> 2;
+      sampleEndWord[i] = (basePos + (int)le - 1 + k) >> 2;
+      samplePlayMode[i] = 2;
+    } else if (loop) {
+      int anchorPred = 0;
+      for (unsigned int p = 0; p < le; p++) {
+        pcmRom[out++] = enc.emit(target12(p));
+        if (p == ls) anchorPred = enc.pred;
+        written++;
+      }
+      int holdT = target12(le - 1);
+      for (int j = 0; j < k; j++) {
+        pcmRom[out++] = enc.emit(holdT);
+        written++;
+      }
+      exactZeroTweak(anchorPred, out - 1, written > ls + 1);
+      pcmRom[out++] = enc.emit(anchorPred);
+      written++;
+      sampleLoopWord[i] = (basePos + (int)ls) >> 2;
+      sampleEndWord[i] = (basePos + (int)le + k) >> 2;
     } else {
       for (unsigned int p = 0; p < len; p++) {
         pcmRom[out++] = enc.emit(target12(p));
@@ -1150,7 +1209,7 @@ void DivPlatformLP::renderSamples(int chipID) {
       sampleEndWord[i] = endPos >> 2;
     }
     sampleBank[i] = bank;
-    sampleStart[i] = basePos;
+    sampleStart[i] = startPos;
     sampleLoaded[i] = 1;
     memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE, s->name, i,
                                               (size_t)cursor, (size_t)cursor + written));
