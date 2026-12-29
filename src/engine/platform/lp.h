@@ -28,15 +28,15 @@
 // The chip (gearmulator core in sound/lp/, GPL-3.0) is a 32-voice DPCM
 // sample engine at a 32 kHz sample rate: one rendered chip sample is
 // one output sample. Each Furnace channel here is one LP voice. Samples
-// are DPCM-encoded into a 1 MiB ROM image (4 banks of 256 KiB) at song
+// are DPCM-encoded into a 4 MiB ROM image (16 banks of 256 KiB) at song
 // load; a sample that does not fit simply is not loaded and its voice
 // points at a reserved silent byte (silence, never a fallback sound).
 //
 // Each voice has the chip's single volume envelope (rate + target byte,
 // exponential level curve). The instrument's stage chain (DivInstrumentLP)
-// is sequenced by polling the chip volume at chip rate, the same way the
-// LA32 platform polls its ramp counters: a stage completes when the
-// volume reaches the stage target (rate 0xff snaps, rate 0 holds).
+// is sequenced by the chip's completion IRQ queue (snap stages, which
+// never queue, are caught by an equality poll): a stage completes when
+// the volume reaches the stage target (rate 0xff snaps, rate 0 holds).
 // OFF cuts the voice dead; === runs the release chain (same rule as the
 // GP/LA32 platforms).
 class DivPlatformLP: public DivDispatch {
@@ -99,7 +99,8 @@ class DivPlatformLP: public DivDispatch {
     // format; the core holds a reference to this vector.
     std::vector<uint8_t> pcmRom;
     DivMemoryComposition memCompo;
-    std::vector<int> sampleBank;     // 0..3
+    std::vector<int> sampleBank;     // 0..15
+    std::vector<int> samplePlayMode; // 0=forward, 1=reverse bit, 2=alternate bit
     std::vector<int> sampleStart;    // bank-relative byte position
     std::vector<int> sampleLoopWord; // word7 (loopAddress >> 2)
     std::vector<int> sampleEndWord;  // word6 (endAddress >> 2)

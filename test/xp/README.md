@@ -23,3 +23,180 @@
   ```
   python3 test/xp/chkxp.py
   ```
+
+## XP core survey (what the silicon can do; glaze roadmap notes)
+
+The vendored core is a measured-on-hardware model of the SC-88 XP
+chip (see the comments in `xp_voice.cpp`/`xp.cpp`). The platform
+wrapper currently uses a small subset; the rest is parked as
+noted. This section records the full capability map so the glaze
+steps below can be implemented without re-deriving it.
+
+### Voice path
+
+`wave source -> interpolation -> TVF filter -> TVA -> mixer sends
+-> DSP -> serial buses A-D` (`XP::prepareSample` in
+`xp_dsp.cpp`'s sibling `xp.cpp`, `stepVoiceSource` in
+`xp_voice.cpp`). Per voice (`VoiceState` in `xp.h`): sample
+current/loop/end pointers, 8-cell circular fetch FIFO, DPCM
+accumulator (18 bit, `pred << 6` in t-units), packed phase,
+playbackStateConfig, five destination/ramp/current triples,
+filter config, TVF coefficient, combined amp, three ramp step
+registers, TVA gain, filter bp/lp/output state, four mixer sends.
+
+- **Interpolation**: shared 384x12 table with GP/LP
+  (`../gp/pcmInterpolation.h`); 4 taps over decoded deltas around
+  the accumulator; output shifted by the playbackStateConfig gain
+  field (`(cfg >> 3) & 3`): `>> (3 - gain)` — a coarse per-voice
+  wave gain of x1/x2/x4/x8 the wrapper leaves at 0.
+- **TVA**: `combinedAmp` from `combineAmp` (product law by
+  default: `((amp >> 3) * (ampMod >> 4)) >> 8`; sum law when
+  ampModRamp bit 0x04000 set); gain smoothing
+  `gain += ((target - gain) * 2 + 7) >> 4` per frame, target
+  `combined >> 4`; `applyTva` saturates at 24 bit.
+
+### The five ramps
+
+One per family — pitch, TVF-F (cutoff), TVF-Q (resonance),
+amp-mod, amp — each with destination, control (interval field
+bits 12-13, curve bits 14-15, hold bit 0x20000, rate bits 0-11)
+and current registers. Serviced from `stepVoiceRamps`
+(`xp.cpp`): the playback counter picks one ramp family per frame
+(pitch on counter 6, amp-mod 0, TVF-Q 2, TVF-F 4, amp on odd
+counters), so slow families service every 8 frames at interval 0,
+amp every 2 frames. Frames per service by interval:
+slow families {8, 64, 256, 1024}, amp {2, 16, 64, 256}
+(the wrapper's rate table already uses the amp row).
+
+Curves (control bits 14-15):
+
+- `0` log: closes `rate/8192` of the remaining distance per
+  service (`stepLogRamp`), quantum 1 (pitch, TVF-F, amp-mod,
+  amp) or 4 (TVF-Q, which also shifts its destination <<2).
+- `1` linear: velocity step computed once at the first service
+  (`calculateLinearRampStep`, stored in the family's step
+  register); constant-velocity approach with +/-1 parity
+  dither. This is the hardware portamento / filter-envelope
+  curve. Reaching the target takes ~`4096/rate` services
+  regardless of distance.
+- `2` trunk (amp only): an inertial curve with an accumulator
+  in ampStep that decelerates by `rate` per service above the
+  destination and accelerates toward the -1 sentinel below it;
+  a curve-2 write reads back as curve 3. Firmware uses it for
+  percussive amp envelopes. Other families treat nonzero curves
+  as log steps (only curve==1 is linear there).
+
+Ramp terminals raise IRQ reasons (`IrqReason`: tvfQ 0, tvfF 1,
+pitch 2, ampMod 3, amp 4) when `waveControl.irqEnable` is set —
+firmware sequences envelopes off these; the wrapper polls
+currents instead (equivalent). Destination bit 0 is the ramp
+acknowledge flag: cleared by the host write, set by the chip
+when a linear ramp takes its step.
+
+### TVF filter
+
+Chamberlin state-variable (`stepVoiceFilter`, `xp.cpp`): the
+F coefficient is decoded from tvfFCurrent at the TVF-F service
+slot (`decodeTvfCoefficient`, mantissa table
+`round(0x4000 * 2^(i/256))`, Q19; products use the top 16 bits,
+low nibble dropped); Q current is the damping (quantum 4).
+Modes (`filterConfig.modeMask`): 0 = LP, 1 = BP, 2 = HP,
+3 = HP-LP. Beware: coefficients near the maximum self-oscillate
+(measured in the probe — the parked-open values F=0x3b113,
+Q=0x48000 are stable).
+
+**Paired voices**: an even voice with `filterConfig.pairRole`
+set and structure field 1-9 chains its filter with the next
+voice's (`stepPairedVoiceFilter`): cascaded filters in various
+orders, a booster stage (`boosterMask`, x1/x2/x4/x8 into 16-bit
+saturation) and a ring-modulator variant (`pairedSecondMode`).
+This is how hardware stereo patches share one filter path. The
+wrapper never sets pairRole (structure 0 = single voice).
+
+### Wave playback
+
+Formats latched at launch from `waveControl`:
+`ldpcmFormat` (0x200, the wrapper's choice — LP byte law <<6),
+`fceDpcmExponent0OrProducerLive` (0x80), default FCE-DPCM:
+16-bit words (signed mantissa byte + exponent nibble) with a
+64-byte-block exponent cache read from the ROM
+(`readExponentCache`). The 16-bit wave bus
+(`waveRomConfig[cs] & 1`) changes fetching to whole-word
+refills by FIFO level. Chip-select (`waveControl` bits 4-6)
+picks one of 8 ROMs (`mapWaveRom` each, 1 MiB voice address
+space each); `bankMask` (bits 0-3) plus the aperture/voice bank
+shifts select banks within a CS on the SC-8850 wiring
+(aperture encoding 0/4/8/C vs voice 0/1/2/3).
+
+`waveControl.reverse` plays the sample backwards;
+`alternateLoop` toggles direction at the loop point (hardware
+ping-pong). With DPCM formats the deltas integrate in the
+played order, so backwards playback sounds like the chip (not
+like a reversed waveform) — the wrapper degrades backward and
+ping-pong sample loops to forward and warns in the editor.
+`waveEngineHalt` freezes the producer (filter/TVA keep running
+on the held phase sample); mute bits park the voice.
+
+### Mixer
+
+Four sends per voice (`mixer_3a00[4]`): destination
+`word & 0x3f` (IRAM cell 0-63), level `word >> 6` (Q9),
+contribution `output * level >> 9` into the ping-pong IRAM
+bank the DSP is not reading. Deposits saturate per-send at
+24 bit with a replay for cells that clipped mid-sum
+(`DspMixerSummary`). Wrapper today: A->0, B->1 at 512, C/D off.
+
+### DSP
+
+A full programmable DSP (`xp_dsp_program.h`,
+`xp_dsp_naive.cpp` — the naive interpreter we vendor; upstream
+also has JITs we stub out). Memories: 288 PRAM words (28-bit,
+256 executable) each with a parallel 16-bit CRAM word; IRAM1/2
+the mixer's 64 ping-pong cells; IRAM3 parameter cells (top
+partition, count from `serialAudioConfig[1]`) whose host writes
+are smoothed by hardware ramps (`stepIram3Ramps`); ERAM 65536
+words of delay memory. Slot ops: primary functions 1-F
+(multiply-add ALU forms over accumulator/IRAM/ERAM reads with a
+CRAM coefficient or immediate), parallel op 0x30 (CRAM word is
+the instruction, factor multiply), indexed ERAM read 0x20,
+branch 0x10. Serial in/out on 4 buses (ioCtrl in PRAM bits:
+1 = next bank word out, 2 = B/C/D rotation, 4-7 = OUTP pins);
+`dspControl` bit2 run, bit1 serial-in, bits0-1 == 3 serial-out.
+
+Firmware loads reverb/chorus/delay programs here; none of that
+data is in gearmulator (it is SC-88 firmware), so effects in
+this platform mean writing our own programs against the op
+encoding in `xp_dsp_program.cpp` and verifying impulse
+responses with a probe. The wrapper's whole DSP use today is a
+2-slot ioCtrl=1 passthrough (`initChipStatics`).
+
+Also: `highestVoice` caps the active voice count — the frame
+budget is `voices * 4` DSP slots (768 master clocks at 64
+voices), the hardware's polyphony accounting. The wrapper
+leaves it at 63.
+
+### Wrapper state (what is parked today)
+
+- pitch: static per note (held ramp); slides/vibrato/porta are
+  software (`writePitch`), sample-map via `sampleNoteDelta`.
+- TVF: held open (F 0x3b113, Q 0x48000, both ramp-hold), mode 0.
+- ampMod: held at XP_AMP_MOD (0x1fff0) — product law at unity.
+- amp: the one hardware ramp in use (stage chains sequenced by
+  polling ampCurrent; rate byte table inverts the log law).
+- mixer: A->0/B->1 unity; C/D zero. waveControl: LDPCM format,
+  CS0 bank0, gain field 0. DSP: passthrough. Loops forward only.
+
+### Glaze roadmap (priority order, for later steps)
+
+1. TVF filter + cutoff/Q envelopes in the instrument
+   (stage chains next to amp; `2Exx/2Fxx` + Ex1/Ex2 macros by
+   the LP recipe). Verify with filtered probes in `chkxp.py`.
+2. Amp-mod as a second modulator chain (same ramp machinery).
+3. Wave gain steps in the instrument (near-free).
+4. Hardware pitch ramp (linear curve) for portamento.
+5. DSP effect programs of our own (echo first, then a small
+   ERAM reverb) + sends C/D + IRAM3 parameters.
+6. Native FCE-DPCM sample depth (reuse the GP encoder) and
+   hardware reverse/ping-pong loops with the editor warning
+   flipped to "sounds like the hardware".
+7. Paired-voice structures, only if stereo patches need them.

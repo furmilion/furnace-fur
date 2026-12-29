@@ -33,7 +33,9 @@
 // (level, rate) pairs played in sequence, with an optional loop region
 // and a separate release chain. Level is the raw LP envelope target
 // byte (exponential curve: below 48 is silence, 255 is full volume);
-// rate is the raw LP rate byte (0 = hold, 0xff = snap). The caption
+// rate is stored as the raw LP rate byte, but the speed slider walks
+// the 160 distinct chip behaviors in ascending-speed order (see
+// lpRateToSlider below). The caption
 // next to the rate slider shows the stage's exact duration in ms at
 // the 32 kHz chip rate, computed with the core's measured curves
 // (lpLib::LP::envelopeLevel/envelopeIncrement, test/lp/probe_lp.cpp).
@@ -73,11 +75,41 @@ void lpFmtMs(char* buf, size_t sz, float ms) {
   }
 }
 
+// The chip rate byte is not monotonic in speed: 0x80..0xdf duplicate
+// the increments of 0x01..0x7f exactly, and only 0xe0..0xfe reaches
+// slower than the lower half's slowest (0x01 = 72/sample). The speed
+// slider therefore walks the 160 distinct chip behaviors in
+// ascending-speed order: 0 = hold (0x00), 1..31 = the unique
+// ultra-slow tail (0xfe..0xe0, increments 2..64), 32..158 =
+// 0x01..0x7f, 159 = snap (0xff). File format is untouched: points
+// still store the raw chip byte; duplicate bytes (0x80..0xdf, only
+// reachable from older songs or raw macro/effect values displayed
+// here) show at the position of their identical-speed lower twin.
+int lpRateToSlider(int rate) {
+  if (rate <= 0) return 0;
+  if (rate >= 0xff) return 159;
+  if (rate >= 0xe0) return 0xff - rate; // 0xfe..0xe0 -> 1..31
+  if (rate < 0x80) return rate + 31; // 0x01..0x7f -> 32..158
+  // duplicate-speed byte: find its lower-half twin by increment
+  int32_t inc = lpLib::LP::envelopeIncrement((uint8_t)rate);
+  for (int r = 1; r < 0x80; r++) {
+    if (lpLib::LP::envelopeIncrement((uint8_t)r) == inc) return r + 31;
+  }
+  return 159;
+}
+
+int lpSliderToRate(int slider) {
+  if (slider <= 0) return 0;
+  if (slider >= 159) return 0xff;
+  if (slider <= 31) return 0xff - slider; // 1..31 -> 0xfe..0xe0
+  return slider - 31; // 32..158 -> 0x01..0x7f
+}
+
 } // anonymous namespace
 
 void FurnaceGUI::insEditLP(DivInstrument* ins) {
   static const unsigned char lpMax255=255;
-  static const int lpRateMax=255;
+  static const int lpRateSliderMax=159;
 
   static int selVol=0, selRel=0;
 
@@ -109,7 +141,7 @@ void FurnaceGUI::insEditLP(DivInstrument* ins) {
     ImGui::BeginChild(id,ImVec2(0,rowH*3.5f),true);
     for (int i=0; i<(int)env.point.size(); i++) {
       char lab[64];
-      snprintf(lab,sizeof(lab),"%d: lvl %3d spd %3d###%s%d",i+1,env.point[i].level,env.point[i].rate,id,i);
+      snprintf(lab,sizeof(lab),"%d: lvl %3d spd %3d###%s%d",i+1,env.point[i].level,lpRateToSlider(env.point[i].rate),id,i);
       if (ImGui::Selectable(lab,sel==i)) sel=i;
     }
     ImGui::EndChild();
@@ -167,13 +199,13 @@ void FurnaceGUI::insEditLP(DivInstrument* ins) {
     ImGui::Text("%s",_("Speed"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-64.0f*dpiScale);
-    int spd=p.rate;
-    if (CWSliderScalar(idRate,ImGuiDataType_S32,&spd,&_ZERO,&lpRateMax)) {
-      p.rate=(unsigned char)spd;
+    int spd=lpRateToSlider(p.rate);
+    if (CWSliderScalar(idRate,ImGuiDataType_S32,&spd,&_ZERO,&lpRateSliderMax)) {
+      p.rate=(unsigned char)lpSliderToRate(spd);
       PARAMETER;
     }
     rightClickable
-    ImGui::SetItemTooltip("%s",_("envelope rate (0-255): 0 = hold the volume, 255 = snap to the level\nthe number at right is the exact stage time at the 32 kHz chip rate\n(full 0-255 range time when this stage does not change the level)"));
+    ImGui::SetItemTooltip("%s",_("envelope speed (0-159): 0 = hold the volume, 1-31 = ultra slow, 32-158 = normal range, 159 = snap to the level\nthe number at right is the exact stage time at the 32 kHz chip rate\n(full 0-255 range time when this stage does not change the level)"));
     ImGui::SameLine();
     char cap[32];
     unsigned char from=(sel>0)?env.point[sel-1].level:(unsigned char)startLevel;

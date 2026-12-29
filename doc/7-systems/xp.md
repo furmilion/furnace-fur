@@ -5,7 +5,7 @@ the Roland XP PCM sound engine of the SC-88 series and the JV-1080/JV-2080. the 
 this chip features:
 
 - 64 voices of LDPCM sample playback at a `44100 Hz` rate - one Furnace channel per voice; the output is stereo (each voice sends to both mixer buses)
-- samples are LDPCM-encoded into a `1 MiB` wave ROM at song load (packed sequentially; a sample can also be stored directly in this format - the `LDPCM` depth in the sample editor, 1 byte per sample); a sample that does not fit is not loaded and its voice is silent. forward loops can start and end anywhere: wrap bytes after the loop region keep the chip's free-running 18-bit DPCM accumulator seamless across repeats. backward/ping-pong loops play as forward loops (the editor warns about both). one-shot samples decay to silence at the end instead of hanging on a DC level
+- samples are LDPCM-encoded into a `64 MiB` wave ROM at song load (4 chip-selects of 16 MiB, each with sixteen 1 MiB banks - twice the SC-8850's 32 MiB; packed sequentially, a sample must fit in one bank window; a sample can also be stored directly in this format - the `LDPCM` depth in the sample editor, 1 byte per sample); a sample that does not fit is not loaded and its voice is silent. forward loops can start and end anywhere: wrap bytes after the loop region keep the chip's free-running 18-bit DPCM accumulator seamless across repeats. backward/ping-pong loops play as forward loops (the editor warns about both). one-shot samples decay to silence at the end instead of hanging on a DC level
 - the pitch law: the chip pitch register is inverted from the note frequency (cells per frame = register increment / 65536). the sample plays at its center rate at note C-4 (108), scaled by the note ratio. the sample map applies in full: its note column sets the pitch the sample sounds at regardless of the pattern note (the offset is carried into legato/portamento/arpeggio, which arrive in pattern-note space)
 
 ## volume envelope
@@ -19,3 +19,15 @@ a plain `OFF` cuts the voice immediately. `===` runs the instrument's release ch
 ## pattern effects
 
 the standard tracker pitch and volume effects apply: pitch slides (`01`/`02`), tone portamento (`03`), vibrato (`04`/`05`), arpeggio (`00`, via legato pitch changes that do not retrigger the voice), fine pitch (`E5`) and the shortcut slides (`E1`/`E2`); slides step the base frequency per tick and stop on the target note.
+
+## in the hardware, not yet exposed
+
+the emulated core is a faithful model of the chip, and much of it is not wired up in this platform yet (the volume envelope above is the only hardware envelope in use):
+
+- the per-voice **TVF filter**: cutoff and resonance each have their own hardware envelope ramp (exponential or linear), four modes (low-pass, band-pass, high-pass, high-pass minus low-pass), and paired-voice structures that cascade two voices' filters (with a booster gain and a ring modulator variant) for stereo patches. here the filter is parked wide open
+- the **amp modulator**: a second amplitude envelope per voice, multiplied with the volume envelope (tremolo-style chains). here it is held constant
+- **hardware pitch ramps** (linear curve) for portamento instead of the software slides. here pitch is static per note and slides are done by the tracker layer
+- the chip's **effects DSP** with its reverb/chorus/delay programs and the extra mixer sends that feed them. here the DSP runs a fixed passthrough, so there are no built-in effects yet
+- the native **FCE-DPCM** wave format (the samples exchange below is LDPCM), hardware **reverse and ping-pong loops** (samples loop forward here; the editor warns), and the per-voice coarse **wave gain** steps
+
+all of these exist in the core and are planned as later steps for this platform; the tracked survey of the core's registers and programming model lives in `test/xp/README.md` in the source tree.

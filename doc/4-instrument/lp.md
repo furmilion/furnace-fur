@@ -10,10 +10,10 @@ this tab holds the per-voice volume envelope settings.
 
 ### Volume
 
-the volume envelope stages. each stage is a target level (`0` to `255`) and a raw chip rate byte (`00` to `FF`), played in sequence from key-on, with an optional loop region.
+the volume envelope stages. each stage is a target level (`0` to `255`) and a chip rate (stored as the raw rate byte, edited with the speed slider below), played in sequence from key-on, with an optional loop region.
 
 - the level is the raw envelope target byte on the chip's exponential curve: below `48` is silence, `255` is full volume.
-- the rate is the raw chip rate: `00` holds the current volume forever, `FF` snaps to the level on the next sample, anything else ramps at the chip's measured increment (the caption next to the rate shows the exact stage time at the `32 kHz` chip rate).
+- the speed slider (`0` to `159`) covers the chip's distinct rate behaviors in speed order, because the raw rate byte is not monotonic: `0` holds the current volume forever, `1` to `31` are the unique ultra-slow rates (`0xFE`..`0xE0`), `32` to `158` are the normal range (`0x01`..`0x7F`), and `159` snaps to the level on the next sample. (Raw rates `0x80`..`0xDF` duplicate lower-half speeds exactly, so the slider skips them; the caption next to the slider shows the exact stage time at the `32 kHz` chip rate.)
 - the tracker volume (pattern volume column and the Volume macro) scales the stage targets linearly and can change while the note sounds.
 
 ### Release
@@ -22,7 +22,7 @@ the volume envelope stages. each stage is a target level (`0` to `255`) and a ra
 
 ## Sample
 
-the voice always plays the assigned DPCM-encoded sample here (the LP is a pure sample player like the GP, so there is no "use sample" toggle on this tab): pitch comes from the sample's center rate (`261.63 Hz` at note `C-4`), scaled by the note ratio (the sample map's note column applies, as on the other sample platforms). the ROM is a `1 MiB` bank shared by all voices; a sample that does not fit is reported as not loaded and the voice stays silent. loops use the chip's anchor/wrap encoding, so loop start and end can be anywhere; backward/ping-pong loop modes play as forward loops (the sample editor warns). one-shot samples decay to silence at the end.
+the voice always plays the assigned DPCM-encoded sample here (the LP is a pure sample player like the GP, so there is no "use sample" toggle on this tab): pitch comes from the sample's center rate (`261.63 Hz` at note `C-4`), scaled by the note ratio (the sample map's note column applies, as on the other sample platforms). the ROM is the chip's full `4 MiB` (16 banks of `256 KiB`) shared by all voices; a sample must fit in a single bank or it is reported as not loaded and the voice stays silent. loops use the chip's anchor/wrap encoding, so loop start and end can be anywhere; backward and ping-pong loop modes are supported via the chip's hardware reverse/alternate traversal (see the LP system doc). one-shot samples decay to silence at the end.
 
 for the shared sample settings, see [the Sample instrument editor](sample.md).
 

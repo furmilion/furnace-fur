@@ -14,6 +14,8 @@
 #   * pattern volume scales the envelope target linearly
 #   * 2Exx envelope rate reprogram, 2Fxx manual target holds on completion
 #   * Ex1/Ex2 macros override envelope rate/level
+#   * backward/ping-pong loops via the chip's hardware traversal bits
+#   * 4 MiB / 16-bank ROM: samples past the old 1 MiB limit still play
 #
 #   python3 test/lp/chklp.py            (needs build/furnace)
 import struct, math, wave, subprocess, sys, os
@@ -345,6 +347,60 @@ x = render_case('maclevel', note_rows(108), sampleList=loopSine,
                 vol=((255, 0xff),), macros=[(6, [0xef], 0)])
 r = rms(x, 0.5, 1.5)
 check('Ex2 envelope level macro ~half', 1800.0 < r < 3000.0, 'rms %.1f' % r)
+
+# --- backward / ping-pong loop encoding ----------------------------------------------
+# asymmetric loop waveform (ramp-down sawtooth, whole-sample loop): forward
+# playback wraps with a big positive jump per cycle, backward-heard playback
+# wraps with a big negative jump, ping-pong (triangle) has no jumps at all.
+def saw(n=2048, period=256, amp=28000):
+    return [int(round(amp * (1.0 - 2.0 * (i % period) / (period - 1)))) for i in range(n)]
+
+def jump_stats(x, t0, t1):
+    a = int(t0 * SR); b = int(t1 * SR)
+    d = np.diff(x[a:b])
+    pos = float(d[d > 2000].sum())
+    neg = float(-d[d < -2000].sum())
+    tot = float(np.abs(d).sum())
+    return pos, neg, tot
+
+sawData = saw(257, 257)  # one ramp per loop: discontinuities only at the loop seams; pingpong cycle 512 (no pad bytes)
+for mode, tag, name in ((0, 'sawfwd', 'forward'), (1, 'sawback', 'backward')):
+    smp = [{'data': sawData, 'rate': 32000, 'loop': (0, 257, mode)}]
+    x = render_case(tag, note_rows(108), sampleList=smp, volCmd=0xff)
+    pos, neg, tot = jump_stats(x, 0.5, 1.5)
+    r = rms(x, 0.5, 1.5)
+    detail = 'pos %.0f neg %.0f rms %.0f' % (pos, neg, r)
+    if mode == 0:
+        check('saw forward loop jumps up', pos > 5.0 * max(neg, 1.0) and r > 3000.0, detail)
+    elif mode == 1:
+        f = peak_freq(x, 0.5, 1.5)
+        check('saw backward loop jumps down', neg > 5.0 * max(pos, 1.0) and r > 3000.0 and abs(f / 125.0 - 1) < 0.02,
+              detail + ' freq %.2f' % f)
+# sine ping-pong through the hardware alternate traversal: the bounce
+# integrates the same signed deltas on the return leg, which for an
+# integer-cycle sine is again a sine - assert pitch and that the level
+# does not walk away over the song (the cycle sums to exactly zero).
+sinePing = [{'data': sine(2048, 8), 'rate': 32000, 'loop': (0, 2048, 2)}]
+x = render_case('sineping', note_rows(108), sampleList=sinePing, volCmd=0xff)
+f = peak_freq(x, 0.5, 1.5)
+rEarly = rms(x, 0.5, 1.5)
+rLate = rms(x, 6.0, 7.0)
+check('sine pingpong loop (hardware alternate)',
+      abs(f / 125.0 - 1) < 0.02 and rEarly > 3000.0 and abs(rLate / rEarly - 1) < 0.2,
+      'measured %.2f Hz rms %.0f->%.0f' % (f, rEarly, rLate))
+
+# --- 4 MiB ROM banking ------------------------------------------------------------------
+# five 200000-sample loops: whole-bank placement puts them in banks 0..4, so
+# the fifth only fits the full 4 MiB ROM (the old 1 MiB limit dropped it).
+bigSine = sine(200000, 8000)
+bigList = [{'data': bigSine, 'rate': 32000, 'loop': (0, 200000, 0)} for _ in range(5)]
+bankMap = [0] * 180
+bankMap[108] = (108, 4)
+x = render_case('bank4', note_rows(108), sampleList=bigList, noteMap=bankMap, volCmd=0xff)
+f = peak_freq(x, 0.5, 1.5)
+r = rms(x, 0.5, 1.5)
+check('sample in bank 4 plays', r > 3000.0 and abs(f / 1280.0 - 1) < 0.02,
+      'measured %.2f Hz rms %.1f' % (f, r))
 
 print()
 if fails:

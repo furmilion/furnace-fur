@@ -486,7 +486,7 @@ void FurnaceGUI::drawSampleWarning(DivSample* sample, int index, String &warnLoo
     default:
       break;
   }
-  if (system!=DIV_SYSTEM_PCM_DAC && system!=DIV_SYSTEM_GP) {
+  if (system!=DIV_SYSTEM_PCM_DAC && system!=DIV_SYSTEM_GP && system!=DIV_SYSTEM_LP) {
     if (system==DIV_SYSTEM_ES5506) {
       if (sample->loopMode==DIV_SAMPLE_LOOP_BACKWARD) {
         SAMPLE_WARN(warnLoopMode,_("ES5506: backward loop mode isn't supported"));
@@ -495,16 +495,12 @@ void FurnaceGUI::drawSampleWarning(DivSample* sample, int index, String &warnLoo
       if (sample->loopMode!=DIV_SAMPLE_LOOP_FORWARD) {
         SAMPLE_WARN(warnLoopMode,_("LA32: backward/ping-pong loop modes aren't supported"));
       }
-    } else if (system==DIV_SYSTEM_LP) {
-      if (sample->loopMode!=DIV_SAMPLE_LOOP_FORWARD) {
-        SAMPLE_WARN(warnLoopMode,_("LP: backward/ping-pong loop modes play as forward loops"));
-      }
     } else if (system==DIV_SYSTEM_XP) {
       if (sample->loopMode!=DIV_SAMPLE_LOOP_FORWARD) {
         SAMPLE_WARN(warnLoopMode,_("XP: backward/ping-pong loop modes play as forward loops"));
       }
     } else if (sample->loopMode!=DIV_SAMPLE_LOOP_FORWARD) {
-      SAMPLE_WARN(warnLoopMode,_("backward/ping-pong only supported in Generic PCM DAC\nping-pong also on ES5506\nbackward/ping-pong also on GP"));
+      SAMPLE_WARN(warnLoopMode,_("backward/ping-pong only supported in Generic PCM DAC\nping-pong also on ES5506\nbackward/ping-pong also on GP\nbackward/ping-pong also on LP"));
     }
   }
 
