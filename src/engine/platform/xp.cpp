@@ -27,7 +27,7 @@
  * naive interpreter (the JIT back ends are stubbed out in
  * sound/xp/xp_dsp_jit.h); audio leaves the chip on serial bus A.
  *
- * Samples are packed into a 64 MiB wave ROM in the chip's LDPCM byte
+ * Samples are packed into a 128 MiB wave ROM in the chip's LDPCM byte
  * format (sign-magnitude exponent/mantissa, the LP law scaled by
  * 64 - see the LP platform for the measured law and the greedy
  * exact-predictor encoder, reused here):
@@ -91,15 +91,15 @@
 
 #define XP_RATE 44100
 #define XP_CHANS 64
-// Wave ROM: 64 MiB across 4 chip-selects of 16 MiB each (the core
-// addresses 8 CS x 16 banks x 1 MiB = 128 MiB in theory; 64 MiB is
-// already twice the SC-8850's 32 MiB). One bank window is 1 MiB; a
-// sample never crosses a bank boundary. Slices of the single
-// pcmRom buffer are mapped per chip-select.
-#define XP_ROM_SIZE 0x4000000
+// Wave ROM: 128 MiB across 8 chip-selects of 16 MiB each - the
+// chip's full address space (8 CS x 16 banks x 1 MiB, four times
+// the SC-8850's 32 MiB board). One bank window is 1 MiB; a sample
+// never crosses a bank boundary. Slices of the single pcmRom
+// buffer are mapped per chip-select.
+#define XP_ROM_SIZE 0x8000000
 #define XP_BANK_SIZE 0x100000
 #define XP_CS_SIZE 0x1000000
-#define XP_CS_COUNT 4
+#define XP_CS_COUNT 8
 // zeroed region used as the shared silent sample (delta 0 bytes)
 static const int XP_SILENT_POS = 0x800;
 static const int XP_PACK_START = 0x1000;
@@ -986,7 +986,7 @@ struct XpEncoder {
   }
 };
 
-// Build the 64 MiB wave ROM from the song's samples, LDPCM-encoded
+// Build the 128 MiB wave ROM from the song's samples, LDPCM-encoded
 // as described in the file header. Samples are packed sequentially
 // (16-byte aligned); a sample that does not fit simply is not
 // loaded (its voice then points at the silent zero region: no
