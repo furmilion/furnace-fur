@@ -1096,7 +1096,7 @@ unsigned short DivPlatformLA32::getPan(int chan) {
 
 void DivPlatformLA32::getPaired(int ch, std::vector<DivChannelPair>& ret) {
   if (chan[ch].effRing) {
-    if (!(ch%2)) {
+    if (ch%2) {
       ret.push_back(DivChannelPair(_("ring"),ch-1));
 	}
   }
