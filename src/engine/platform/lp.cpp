@@ -27,7 +27,7 @@
  * with GP/XP (../gp/pcmInterpolation.h). Chorus/tremolo voices are not
  * modelled by the core and do not exist here.
  *
- * Samples are packed into a 1 MiB ROM image (4 banks of 256 KiB) in the
+ * Samples are packed into a 4 MiB ROM image (16 banks of 256 KiB) in the
  * chip's DPCM byte format (sign-magnitude exponent/mantissa, see
  * lpEncodeDelta in test/lp/probe_lp.cpp for the measured law):
  *   delta = sign * (shift ? (0x10 + mantissa) << (shift - 1) : mantissa)
@@ -53,10 +53,13 @@
  *   instead of freezing at a DC level.
  * A sample that does not fit the ROM is not loaded; its voice points
  * at a reserved silent byte and stays silent (never a fallback sound).
- * Backward/ping-pong sample loops degrade to forward loops (the chip's
- * alternate/reverse modes apply the same signed deltas in reverse
- * position order, which cannot reproduce a reversed waveform - the
- * sample editor warns about both).
+ * Backward/ping-pong loops are encoded in the playback domain: the
+ * chip's reverse/alternate modes integrate the same signed deltas in
+ * reverse position order, which cannot reproduce a reversed waveform,
+ * so the packer instead builds the exact sequence the hardware will
+ * fetch (backward: the loop region reversed; ping-pong: the loop
+ * region followed by its mirror) and plays it as a forward loop.
+ * Ping-pong therefore costs up to twice the loop bytes.
  *
  * Pitch: word2 is a 14-bit-fraction byte step per output sample
  * (0x4000 = one DPCM byte per sample = the sample's center rate at
@@ -68,14 +71,15 @@
  *
  * Envelopes: one chip envelope per voice (rate byte + target byte on
  * the exponential level curve). The instrument chain is sequenced by
- * polling the voice volume once per rendered sample: the core clamps
- * an arriving ramp exactly onto its target, so arrival is an equality
- * test (rate 0xff snaps on the next render and completes the same way;
- * rate 0 holds the volume and never completes). At most one stage
- * advances per voice per sample, which also tames loops made entirely
- * of snap stages. The chip's completion IRQ queue is drained and
- * discarded - the poll is the sequencer (the IRQ port read is the
- * firmware's job on hardware).
+ * the chip's completion IRQ queue: a segment that reaches its target
+ * queues its voice number, and stepEnvelopes advances that voice's
+ * stage (arriving ramps clamp exactly onto the target, so an equality
+ * check on IRQ'd voices also drops stale entries queued before a
+ * retrigger or takeover). Snap stages (rate 0xff) load immediately
+ * without an IRQ (see test/lp/probe_lp.cpp), so they are still caught
+ * by an equality poll; rate 0 holds and never completes. At most one
+ * stage advances per voice per sample, which also tames loops made
+ * entirely of snap stages.
  *
  * Volume: the envelope target carries the channel volume - targets
  * are computed as envelopeLevel(level) * outVol / 255 mapped back to
@@ -104,10 +108,11 @@
 #define LP_RATE 32000
 #define LP_CHANS 32
 
-// PCM ROM: 4 banks of 256 KiB (the bank field selects the bank, the
-// 18-bit high phase addresses bytes inside it). Byte 0x100 of bank 0
-// is reserved as the shared silent byte for empty/unloaded samples.
-#define LP_ROM_SIZE 0x100000
+// PCM ROM: 16 banks of 256 KiB (the bank field selects the bank, the
+// 18-bit high phase addresses bytes inside it) - the chip's full
+// 4 MiB address space. Byte 0x100 of bank 0 is reserved as the shared
+// silent byte for empty/unloaded samples.
+#define LP_ROM_SIZE 0x400000
 #define LP_BANK_SIZE 0x40000
 static const int LP_SILENT_POS = 0x100;
 static const int LP_PACK_START = 0x1000;
@@ -270,24 +275,33 @@ void DivPlatformLP::advanceStage(int ch) {
   programStage(ch);
 }
 
-// per-sample envelope sequencer (runs right after each renderSample)
+// per-sample envelope sequencer (runs right after each renderSample).
+// completions arrive through the chip's IRQ queue (voice numbers in
+// arrival order); snap stages (rate 0xff) never queue - they load on
+// the next render - so they are caught by the equality poll instead.
+// the equality check on IRQ'd voices drops stale queue entries (a
+// completion queued before a retrigger or a release takeover whose
+// target no longer matches the running stage).
 void DivPlatformLP::stepEnvelopes() {
-  // drain the chip completion queue (the poll below is the sequencer;
-  // the reads only keep the hardware IRQ state from backing up)
+  bool irqDone[LP_CHANS] = {};
   while (lp->interruptActive()) {
-    lp->read(0);
+    irqDone[lp->read(0) & (LP_CHANS - 1)] = true;
   }
   for (int i = 0; i < LP_CHANS; i++) {
     if (!chan[i].voiceOn || !chan[i].stageActive) continue;
-    if (lp->voiceState(i).volume == chan[i].curTarget26) {
-      // a manual (2Fxx) ramp just holds its level on completion; the
-      // envelope chain resumes on the next note
-      if (chan[i].manualRamp) {
-        chan[i].manualRamp = false;
-        holdStage(i);
-      } else {
-        advanceStage(i);
-      }
+    bool done = irqDone[i];
+    if (!done && chan[i].curRate == 0xff) {
+      done = lp->voiceState(i).volume == chan[i].curTarget26;
+    }
+    if (!done) continue;
+    if (lp->voiceState(i).volume != chan[i].curTarget26) continue;
+    // a manual (2Fxx) ramp just holds its level on completion; the
+    // envelope chain resumes on the next note
+    if (chan[i].manualRamp) {
+      chan[i].manualRamp = false;
+      holdStage(i);
+    } else {
+      advanceStage(i);
     }
   }
 }
@@ -296,7 +310,7 @@ void DivPlatformLP::stepEnvelopes() {
 // rescaled target (fast rate 0x7f; a snap stage stays a snap). a
 // rate-0 hold keeps stageActive=false and merely drifts to the new
 // level. arrival at the rescaled target still completes a running
-// stage through the poll in stepEnvelopes.
+// stage through the IRQ in stepEnvelopes (snaps through the poll).
 void DivPlatformLP::rescaleStage(int ch) {
   if (chan[ch].curLevel < 0) return;
   // fast move to the rescaled target (0x7f; a snap stays a snap);
@@ -954,9 +968,9 @@ struct LpEncoder {
   }
 };
 
-// Build the 1 MiB PCM ROM from the song's samples, DPCM-encoded as
+// Build the 4 MiB PCM ROM from the song's samples, DPCM-encoded as
 // described in the file header. Samples are packed sequentially into
-// the four 256 KiB banks (never crossing a bank boundary, loop
+// the sixteen 256 KiB banks (never crossing a bank boundary, loop
 // anchors 4-aligned); a sample that does not fit simply is not loaded
 // (its voice then reads the reserved silent byte: no sound at all).
 void DivPlatformLP::renderSamples(int chipID) {
@@ -1006,18 +1020,43 @@ void DivPlatformLP::renderSamples(int chipID) {
     // loop region [loopStart, loopEnd): the chip loops between the
     // anchor byte at loopStart and the wrap byte at loopEnd. anything
     // past loopEnd is not played, sample data after the region is
-    // dropped (Furnace loop semantics). the loop mode is not consulted:
-    // backward/pingpong degrade to a forward loop here and are warned
-    // about in the sample editor.
+    // dropped (Furnace loop semantics). backward/ping-pong modes are
+    // encoded in the playback domain (see the file header): the
+    // packer emits the exact fetch sequence - for backward the loop
+    // region reversed, for ping-pong the loop region followed by its
+    // mirror (endpoints once) - and plays it as a forward loop. the
+    // intro before the loop always plays forward, as on the PCM DAC.
     bool loop = s->loop && s->loopStart >= 0 && s->loopEnd > s->loopStart &&
                 (unsigned int)s->loopEnd <= len;
     unsigned int ls = loop ? (unsigned int)s->loopStart : 0;
     unsigned int le = loop ? (unsigned int)s->loopEnd : len;
+    unsigned int loopLen = le - ls;
+    // effective (playback-domain) geometry: els..ele is the fetched
+    // loop cycle; playback position p maps back to a source index
+    // through effIdx.
+    unsigned int els = ls;
+    unsigned int ele = le;
+    if (loop && s->loopMode == DIV_SAMPLE_LOOP_PINGPONG && loopLen >= 2) {
+      ele = le + (loopLen - 2); // loop region + its mirror
+    }
+    const auto effIdx = [&](unsigned int p) -> unsigned int {
+      if (!loop) return p;
+      if (s->loopMode == DIV_SAMPLE_LOOP_BACKWARD) {
+        return p < ls ? p : (le - 1 - (p - ls));
+      }
+      if (s->loopMode == DIV_SAMPLE_LOOP_PINGPONG) {
+        return p < le ? p : (le - 2 - (p - le));
+      }
+      return p;
+    };
     // loopAddress/endAddress are stored as word << 2 in the chip, so
     // both byte positions must be 4-aligned: k hold-bytes inside the
-    // loop make (le - ls + k) a multiple of 4
-    int k = loop ? ((4 - ((int)(le - ls) & 3)) & 3) : 0;
-    unsigned int total = loop ? (le + (unsigned int)k + 1) : (len + 8);
+    // loop make (ele - els + k) a multiple of 4
+    int k = loop ? ((4 - ((int)(ele - els) & 3)) & 3) : 0;
+    unsigned int total = loop ? (ele + (unsigned int)k + 1) : (len + 8);
+    // larger than one bank can never be placed (the placement loop
+    // below would never terminate): not loaded, voice stays silent
+    if ((int)total > LP_BANK_SIZE) continue;
     // placement: stay inside one bank; for loops also align the anchor
     for (;;) {
       int bankPos = cursor & (LP_BANK_SIZE - 1);
@@ -1026,7 +1065,7 @@ void DivPlatformLP::renderSamples(int chipID) {
         continue;
       }
       if (loop) {
-        int anchor = bankPos + (int)ls;
+        int anchor = bankPos + (int)els;
         if ((anchor & 3) != 0) {
           cursor += (4 - (anchor & 3)) & 3;
           continue;
@@ -1041,22 +1080,48 @@ void DivPlatformLP::renderSamples(int chipID) {
     LpEncoder enc;
     unsigned int written = 0;
     if (loop) {
-      for (unsigned int p = 0; p < le; p++) {
-        pcmRom[out++] = enc.emit(target12(p));
+      int anchorPred = 0;
+      for (unsigned int p = 0; p < ele; p++) {
+        pcmRom[out++] = enc.emit(target12(effIdx(p)));
+        if (p == els) anchorPred = enc.pred;
         written++;
       }
-      int holdT = target12(le - 1);
+      int holdT = target12(effIdx(ele - 1));
       for (int j = 0; j < k; j++) {
         pcmRom[out++] = enc.emit(holdT);
         written++;
       }
-      // the wrap byte at endAddress: takes the predictor to the loop
-      // anchor value, so the repeat (which starts at anchor + 1)
-      // continues seamlessly
-      pcmRom[out++] = enc.emit(target12(ls));
+      // The wrap byte at endAddress must return the predictor to the
+      // exact value it had right after the anchor byte, or repeats
+      // drift by the anchor/wrap quantization mismatch every cycle
+      // until the 12-bit predictor wraps through its rail (audible
+      // plunge). If that exact delta is not representable, nudge the
+      // last emitted byte (a hold byte, or the final cycle byte -
+      // never the anchor itself) by the smallest amount that makes
+      // both it and the wrap delta exact, so the cycle sums to zero.
+      int need = lpWrap12(anchorPred - enc.pred);
+      if (lpDecDelta(lpEncDelta(need)) != need && written > (int)els + 1) {
+        int lastDelta = lpDecDelta((int8_t)pcmRom[out - 1]);
+        for (int mag = 1; mag <= 256; mag++) {
+          bool tweaked = false;
+          for (int sgn = -1; sgn <= 1 && !tweaked; sgn += 2) {
+            int d = sgn * mag;
+            int newLast = lastDelta + d;
+            int need2 = lpWrap12(anchorPred - (enc.pred + d));
+            if (lpDecDelta(lpEncDelta(newLast)) == newLast &&
+                lpDecDelta(lpEncDelta(need2)) == need2) {
+              pcmRom[out - 1] = (uint8_t)lpEncDelta(newLast);
+              enc.pred = lpWrap12(enc.pred + d);
+              tweaked = true;
+            }
+          }
+          if (tweaked) break;
+        }
+      }
+      pcmRom[out++] = enc.emit(anchorPred);
       written++;
-      sampleLoopWord[i] = (basePos + (int)ls) >> 2;
-      sampleEndWord[i] = (basePos + (int)le + k) >> 2;
+      sampleLoopWord[i] = (basePos + (int)els) >> 2;
+      sampleEndWord[i] = (basePos + (int)ele + k) >> 2;
     } else {
       for (unsigned int p = 0; p < len; p++) {
         pcmRom[out++] = enc.emit(target12(p));
