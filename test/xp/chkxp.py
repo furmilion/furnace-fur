@@ -329,6 +329,51 @@ if len(x) > 3 * SR:
     r2 = rms(x, 2.0, 3.0)
     check('FCE loop level stable', abs(r2 / r1 - 1) < 0.06, 'early %.1f late %.1f' % (r1, r2))
 
+# --- hardware loop traversals: backward (reverse bit) and ping-pong --------
+def sawramp(n):
+    return [int(round(-28000 + 56000.0 * i / (n - 1))) for i in range(n)]
+
+def fracNeg(x, t0, t1):
+    a = x[int(t0 * SR):int(t1 * SR)]
+    neg = sum(1 for i in range(1, len(a)) if a[i] - a[i - 1] < 0)
+    return neg / max(1, len(a) - 1)
+
+backSaw = [{'data': sawramp(2048), 'rate': 44100, 'loop': (0, 2048, 1)}]
+x = render_case('backldpcm', note_rows(108), sampleList=backSaw, volCmd=0xff)
+fn = fracNeg(x, 0.5, 1.5)
+r = rms(x, 0.5, 1.5)
+check('LDPCM backward loop descends (reverse bit)', fn > 0.9 and r > 1000.0,
+      'negfrac %.3f rms %.1f' % (fn, r))
+
+ppSine = [{'data': sine(2048, 8), 'rate': 44100, 'loop': (0, 2048, 2)}]
+x = render_case('ppldpcm', note_rows(108), sampleList=ppSine, volCmd=0xff)
+f = peak_freq(x, 0.5, 1.5)
+pk = peak(x, 0.5, 1.5)
+check('LDPCM ping-pong loop pitch+level', abs(f / 172.27 - 1) < 0.03 and 1000.0 < pk < 20000.0,
+      'measured %.2f Hz expected 172.27 peak %.0f' % (f, pk))
+if len(x) > 3 * SR:
+    r1 = rms(x, 0.5, 1.5)
+    r2 = rms(x, 2.0, 3.0)
+    check('LDPCM ping-pong level stable', abs(r2 / r1 - 1) < 0.06, 'early %.1f late %.1f' % (r1, r2))
+
+fceBack = [{'data': fce_encode_stream(sawramp(2048)), 'rate': 44100, 'loop': (0, 2048, 1), 'depth': 17, 'count': 2048}]
+x = render_case('backfce', note_rows(108), sampleList=fceBack, volCmd=0xff)
+fn = fracNeg(x, 0.5, 1.5)
+r = rms(x, 0.5, 1.5)
+check('FCE backward loop descends (reverse bit)', fn > 0.9 and r > 1000.0,
+      'negfrac %.3f rms %.1f' % (fn, r))
+
+fcePP = [{'data': fce_encode_stream(sine(2048, 8)), 'rate': 44100, 'loop': (0, 2048, 2), 'depth': 17, 'count': 2048}]
+x = render_case('ppfce', note_rows(108), sampleList=fcePP, volCmd=0xff)
+f = peak_freq(x, 0.5, 1.5)
+pk = peak(x, 0.5, 1.5)
+check('FCE ping-pong loop pitch+level', abs(f / 172.27 - 1) < 0.03 and 1000.0 < pk < 20000.0,
+      'measured %.2f Hz expected 172.27 peak %.0f' % (f, pk))
+if len(x) > 3 * SR:
+    r1 = rms(x, 0.5, 1.5)
+    r2 = rms(x, 2.0, 3.0)
+    check('FCE ping-pong level stable', abs(r2 / r1 - 1) < 0.06, 'early %.1f late %.1f' % (r1, r2))
+
 # --- the useSample flag is not consulted (pure sample player, like GP/LP) -----
 x = render_case('noflag', note_rows(108), sampleList=loopSine, useSampleFlag=False)
 f = peak_freq(x, 0.5, 1.5)

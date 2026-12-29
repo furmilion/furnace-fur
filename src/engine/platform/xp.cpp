@@ -104,15 +104,16 @@
 #define XP_BANK_SIZE 0x100000
 #define XP_CS_SIZE 0x1000000
 #define XP_CS_COUNT 8
-// FCE-DPCM mantissa zone: FCE samples live in the second half of
-// dedicated banks. The core reads the exponent cache word for the
-// 64-cell block at B from ROM bytes B/2, B/2+1 (bank-relative), so
-// blocks in [0x80000, 0x100000) have their slots strided through
-// [0x40000, 0x80000) - never colliding with mantissas.
-#define XP_FCE_MANT_BASE 0x80000
+// Every bank reserves its first 32 KiB for the delta-scalar
+// (exponent) table - the GP bank layout: the FCE fetch reads the
+// exponent nibble for the 16-cell block at B from byte (B>>5) of
+// the same bank (high nibble when bit 4 of B is set), and sample
+// streams of either format live at [XP_BANK_DATA_BASE, XP_BANK_SIZE).
+#define XP_BANK_DATA_BASE 0x8000
+#define XP_EXP_BASE 0x400
 // zeroed region used as the shared silent sample (delta 0 bytes)
-static const int XP_SILENT_POS = 0x800;
-static const int XP_PACK_START = 0x1000;
+static const int XP_SILENT_POS = 0x200; // inside the reserved head of bank 0 (never written)
+static const int XP_PACK_START = XP_BANK_DATA_BASE;
 
 // parked-open TVF filter: frequency coefficient ~0.85 (Chamberlin
 // f in Q19), damping ~0.56 - stable, mild presence (measured in
@@ -426,18 +427,28 @@ void DivPlatformXP::writeSampleRegs(int ch, bool keepVolume) {
   v.sampleCurrent_0100 = start;
   v.sampleLoop_0200 = loop;
   v.sampleEnd_0300 = end;
-  // Launch format in the sample's bank/chip-select; keep the
-  // live-marker and loop-stage bits of a running voice across an
-  // instrument change. FCE-DPCM samples launch with both format
-  // bits clear (the core latches at preload: bit9 = LDPCM, else
-  // bit7 = FCE exp0, else native FCE with exponents from the ROM
-  // cache strided at block>>5).
+  // Launch format and loop traversal mode in the sample's
+  // bank/chip-select; keep the live-marker and loop-stage bits of
+  // a running voice across an instrument change. FCE-DPCM samples
+  // launch with both format bits clear (the core latches at
+  // preload: bit9 = LDPCM, else bit7 = FCE exp0, else native FCE
+  // with exponents from the ROM table at block>>5). Backward and
+  // ping-pong loops use the hardware reverse/alternate bits
+  // (directionState always starts clear: fresh forward first leg).
   uint32_t keep = keepVolume ? (v.waveControl_0000 & 0x00020080u) : 0;
   bool fce = sampleUsable(chan[ch].sample) && sampleFormat[chan[ch].sample];
+  uint32_t modeBits = 0;
+  if (sampleUsable(chan[ch].sample)) {
+    if (samplePlayMode[chan[ch].sample] == 1) {
+      modeBits = xpLib::XP::WaveControl::reverse;
+    } else if (samplePlayMode[chan[ch].sample] == 2) {
+      modeBits = xpLib::XP::WaveControl::alternateLoop;
+    }
+  }
   if (fce) {
-    v.waveControl_0000 = (keep & ~0x80u) | romBank;
+    v.waveControl_0000 = (keep & ~0x80u) | modeBits | romBank;
   } else {
-    v.waveControl_0000 = keep | xpLib::XP::WaveControl::ldpcmFormat | romBank;
+    v.waveControl_0000 = keep | xpLib::XP::WaveControl::ldpcmFormat | modeBits | romBank;
   }
   chan[ch].oneShot = !(sampleUsable(chan[ch].sample) && sampleLooped[chan[ch].sample]);
   chan[ch].endCell = (int)end;
@@ -1006,14 +1017,24 @@ struct XpEncoder {
 
 // Build the 128 MiB wave ROM from the song's samples (LDPCM-encoded
 // as described in the file header; depth-17 FCE-DPCM samples are
-// packed in the chip's native FCE layout instead - see the FCE
-// branch below). Samples are packed sequentially
-// (16-byte aligned); a sample that does not fit simply is not
+// packed in the chip's native FCE layout instead - see below).
+// Every bank reserves its first 32 KiB for the delta-scalar
+// (exponent) table the FCE fetch reads at blockAddr>>5 - the GP
+// bank layout; sample streams (either format) live after it,
+// 16-byte aligned (the address->nibble map is injective only on
+// a 16-byte grid). A sample that does not fit simply is not
 // loaded (its voice then points at the silent zero region: no
-// sound at all). Backward/ping-pong sample loops degrade to plain
-// forward loops (the chip's alternate/reverse modes apply the same
-// signed deltas in reverse position order, which cannot reproduce
-// a reversed waveform - the sample editor warns about both).
+// sound at all) and the packer logs it, GP-style.
+//
+// Loops use the chip's hardware traversal bits (reverse /
+// alternate), like GP/LP: the core integrates the stored signed
+// deltas in fetch order with no negation on reverse legs, so
+// backward samples are stored mirrored (intro reversed, loop
+// segment forward, wrap cells at the bottom) and ping-pong
+// samples keep the forward layout with an exactly-zero loop
+// delta sum. Forward loops use the anchor wrap-cell chain. In
+// every mode the repeated cycle must sum to exactly zero or the
+// free-running 18-bit accumulator drifts until it sign-flips.
 void DivPlatformXP::renderSamples(int chipID) {
   if (parent == NULL) return;
   pcmRom.assign(XP_ROM_SIZE, 0);
@@ -1028,11 +1049,22 @@ void DivPlatformXP::renderSamples(int chipID) {
   sampleLoaded.assign(n, 0);
   sampleLooped.assign(n, 0);
   sampleFormat.assign(n, 0);
+  samplePlayMode.assign(n, 0);
   int cursor = XP_PACK_START;
-  // FCE banks are reserved from the top of the ROM downward
-  // (LDPCM packing must stop at fceBankBase); -1 = none yet.
-  int fceBankBase = -1;
-  int fceCursor = 0; // next free FCE mantissa offset (global)
+  // Place the next stream: 16-aligned, past the exponent table,
+  // hopping to the next bank when the remainder is too small.
+  // Returns false when the ROM is full.
+  auto placeStream = [&](unsigned int total) -> bool {
+    cursor = (cursor + 15) & ~15;
+    int bankBase = cursor & ~(XP_BANK_SIZE - 1);
+    if (cursor < bankBase + XP_BANK_DATA_BASE) cursor = bankBase + XP_BANK_DATA_BASE;
+    int remain = XP_BANK_SIZE - (cursor - bankBase);
+    if ((int)total > remain) {
+      cursor += remain;
+      cursor = (cursor & ~(XP_BANK_SIZE - 1)) + XP_BANK_DATA_BASE;
+    }
+    return cursor + (int)total <= XP_ROM_SIZE;
+  };
   for (int i = 0; i < n; i++) {
     DivSample* s = parent->song.sample[i];
     if (s == NULL) continue;
@@ -1067,76 +1099,123 @@ void DivPlatformXP::renderSamples(int chipID) {
     // loop region [loopStart, loopEnd): the chip wraps between the
     // loop cell and the end cell. anything past loopEnd is not
     // played, sample data after the region is dropped (Furnace loop
-    // semantics). the loop mode is not consulted: backward/pingpong
-    // degrade to a forward loop here and are warned about in the
-    // sample editor.
+    // semantics).
     bool loop = s->loop && s->loopStart >= 0 && s->loopEnd > s->loopStart &&
                 (unsigned int)s->loopEnd <= len;
     unsigned int ls = loop ? (unsigned int)s->loopStart : 0;
     unsigned int le = loop ? (unsigned int)s->loopEnd : len;
-    // Native FCE-DPCM packing for depth-17 samples: one signed
-    // mantissa byte per cell (delta = mantissa << exponent), one
-    // exponent nibble per 16 cells. The core loads the exponent
-    // cache word for the 64-cell block at B from ROM bytes B/2 and
-    // B/2+1 (bank-relative), so mantissas are placed in the second
-    // half of dedicated banks (reserved from the top of the ROM
-    // down) and their exponent slots stride through the first
-    // half - the two regions can never collide, and consecutive
-    // FCE samples in one bank map to consecutive slot ranges.
-    // Exponents are restricted to 6..10 (steps of 64..1024 core
-    // units = 1..16 pred12 units), so every emitted delta stays on
-    // the pred12 grid and the loop wrap chain can close exactly
-    // at exponent 6. Oversize samples fall back to LDPCM below.
+    unsigned int loopLen = le - ls;
+    // hardware traversal mode: 0 = forward, 1 = reverse bit
+    // (backward loop), 2 = alternate bit (ping-pong loop)
+    int playMode = 0;
+    if (loop) {
+      if (s->loopMode == DIV_SAMPLE_LOOP_BACKWARD) playMode = 1;
+      else if (s->loopMode == DIV_SAMPLE_LOOP_PINGPONG) playMode = 2;
+    }
+    // ---- native FCE-DPCM (depth 17) --------------------------------
+    // One signed mantissa byte per cell (delta = mantissa <<
+    // exponent), one exponent nibble per 16 cells at byte
+    // (blockAddr>>5) of the bank table. Exponents are restricted
+    // to 6..10 (steps of 64..1024 core units = 1..16 pred12
+    // units), so every emitted delta stays on the pred12 grid
+    // and the wrap/closing chains can land exactly. Encoding runs
+    // in fetch order; addresses descend for backward loops.
     if (s->depth == DIV_SAMPLE_DEPTH_FCE_DPCM) {
-      unsigned int fceTotal = loop ? le + 56 : le + 80;
-      int fceS = -1;
-      if ((int)fceTotal <= XP_BANK_SIZE / 2) {
-        int cand = (fceCursor + 63) & ~63;
-        if (fceBankBase < 0 || cand + (int)fceTotal > fceBankBase + XP_BANK_SIZE) {
-          int nextBase = (fceBankBase < 0 ? XP_ROM_SIZE : fceBankBase) - XP_BANK_SIZE;
-          if (nextBase >= 0 && nextBase >= cursor) {
-            fceBankBase = nextBase;
-            cand = nextBase + XP_FCE_MANT_BASE;
-          } else {
-            cand = -1;
-          }
-        }
-        if (cand >= 0 && cand + (int)fceTotal <= fceBankBase + XP_BANK_SIZE) fceS = cand;
-      }
-      if (fceS >= 0) {
-        int basePos = fceS - fceBankBase; // bank-relative mantissa base
-        unsigned int groups = ((fceTotal + 15) >> 4);
-        groups = (groups + 3) & ~3u;
+      unsigned int fceTotal = !loop ? le + 80 : (playMode == 1 ? le + 48 : (playMode == 2 ? le : le + 56));
+      if ((int)fceTotal > XP_BANK_SIZE - XP_BANK_DATA_BASE) {
+        logW("XP: FCE sample %d (%u cells) does not fit in one wave ROM bank, packing as LDPCM!", i, fceTotal);
+        // fall through to the LDPCM path below
+      } else if (!placeStream(fceTotal)) {
+        logW("XP: out of wave ROM for FCE sample %d, skipping!", i);
+        continue;
+      } else {
+        int bankBase = cursor & ~(XP_BANK_SIZE - 1);
+        int basePos = cursor - bankBase;
+        unsigned int groups = (fceTotal + 15) >> 4;
         std::vector<int> gexp(groups, 6);
         std::vector<unsigned char> mant(fceTotal, 0);
         std::vector<int> tgt(le);
         for (unsigned int p = 0; p < le; p++) tgt[p] = target12(p);
-        int predCore = 0; // accumulator in core units (pred12 << 6)
-        int anchorCore = 0;
-        for (unsigned int g0 = 0; g0 < le; g0 += 16) {
-          unsigned int g1 = le < g0 + 16 ? le : g0 + 16;
-          int maxAbs = 0;
-          for (unsigned int p = g0; p < g1; p++) {
-            int d = (tgt[p] - (p == 0 ? 0 : tgt[p - 1])) << 6;
+        // fetch-order targets: backward loops fetch the intro in
+        // source order, then the loop segment in reverse source order
+        std::vector<int> fetchTgt;
+        fetchTgt.reserve(le);
+        if (playMode == 1) {
+          for (unsigned int p = 0; p < ls; p++) fetchTgt.push_back(tgt[p]);
+          for (int p = (int)le - 1; p >= (int)ls; p--) fetchTgt.push_back(tgt[p]);
+        } else {
+          for (unsigned int p = 0; p < le; p++) fetchTgt.push_back(tgt[p]);
+        }
+        auto fetchAddr = [&](unsigned int fi) -> int {
+          return playMode == 1 ? basePos + (int)fceTotal - 1 - (int)fi : basePos + (int)fi;
+        };
+        // per-group exponents from ideal fetch deltas
+        {
+          std::vector<int> gmax(groups, 0);
+          for (unsigned int fi = 0; fi < le; fi++) {
+            int d = (fetchTgt[fi] - (fi ? fetchTgt[fi - 1] : 0)) << 6;
             if (d < 0) d = -d;
-            if (d > maxAbs) maxAbs = d;
+            unsigned int g = ((unsigned int)(fetchAddr(fi) - basePos)) >> 4;
+            if (d > gmax[g]) gmax[g] = d;
           }
-          int e = 6;
-          while (e < 10 && maxAbs > (127 << e)) e++;
-          gexp[g0 >> 4] = e;
-          int step = 1 << e;
-          for (unsigned int p = g0; p < g1; p++) {
-            if (loop && p == ls) anchorCore = predCore;
-            int dCore = (tgt[p] << 6) - predCore;
-            int m = dCore >= 0 ? (dCore + (step >> 1)) / step : -(((-dCore) + (step >> 1)) / step);
-            if (m > 127) m = 127;
-            if (m < -127) m = -127;
-            mant[p] = (unsigned char)(m & 0xff);
-            predCore += m * step;
+          for (unsigned int g = 0; g < groups; g++) {
+            int e = 6;
+            while (e < 10 && gmax[g] > (127 << e)) e++;
+            gexp[g] = e;
+          }
+          if (playMode == 2 && loop && loopLen > 1) {
+            // the closing cell must land exactly: step 64 in its group
+            gexp[((unsigned int)(fetchAddr(le - 1) - basePos)) >> 4] = 6;
           }
         }
-        unsigned int used = le;
-        if (loop) {
+        int predCore = 0; // accumulator in core units (pred12 << 6)
+        int anchorCore = 0;
+        unsigned int used = 0;
+        for (unsigned int fi = 0; fi < le; fi++) {
+          int addr = fetchAddr(fi);
+          unsigned int g = ((unsigned int)(addr - basePos)) >> 4;
+          int step = 1 << gexp[g];
+          if (loop && fi == ls) anchorCore = predCore;
+          int goal = fetchTgt[fi] << 6;
+          if (playMode == 2 && loop) {
+            if (loopLen == 1) {
+              goal = anchorCore; // delta 0: stable park
+            } else if (fi == ls) {
+              goal = tgt[le - 1] << 6; // anchor cell carries the end value
+            } else if (fi == le - 1) {
+              goal = anchorCore; // closing cell: exact zero cycle sum
+            }
+          }
+          int dCore = goal - predCore;
+          int m = dCore >= 0 ? (dCore + (step >> 1)) / step : -(((-dCore) + (step >> 1)) / step);
+          if (m > 127) m = 127;
+          if (m < -127) m = -127;
+          mant[fi] = (unsigned char)(m & 0xff);
+          predCore += m * step;
+          used = fi + 1;
+          if (playMode == 2 && loop && loopLen > 1 && fi + 2 == le) {
+            // penultimate cell: nudge its mantissa by the smallest
+            // amount bringing the closing delta within +-127 steps
+            // at exponent 6 (exactness - the LP drift lesson)
+            int8_t m0 = (int8_t)mant[fi];
+            bool done = false;
+            for (int ad = 0; ad <= 127 && !done; ad++) {
+              for (int sgn = -1; sgn <= 1 && !done; sgn += 2) {
+                if (ad == 0 && sgn > 0) continue;
+                int nm = m0 + sgn * ad;
+                if (nm < -127 || nm > 127) continue;
+                int pred2 = predCore + sgn * ad * step;
+                int dClose = anchorCore - pred2;
+                if (dClose <= (127 << 6) && dClose >= -(127 << 6)) {
+                  mant[fi] = (unsigned char)(nm & 0xff);
+                  predCore = pred2;
+                  done = true;
+                }
+              }
+            }
+          }
+        }
+        if (loop && playMode == 0) {
           // zero pads to a fresh 16-group (the partial group keeps
           // its data exponent; a zero delta plays at any exponent),
           // then an exact wrap chain at exponent 6 back to the
@@ -1151,8 +1230,28 @@ void DivPlatformXP::renderSamples(int chipID) {
             predCore += d << 6;
             residual -= d;
           } while (residual != 0);
-          sampleEndCell[i] = basePos + (int)used - 1;
+          sampleStart[i] = basePos;
           sampleLoopCell[i] = basePos + (int)ls;
+          sampleEndCell[i] = basePos + (int)used - 1;
+        } else if (loop && playMode == 1) {
+          // wrap fetches continue descending into the reserved
+          // bottom groups (exponent 6 there by construction)
+          int residual = (anchorCore - predCore) >> 6;
+          while (used < fceTotal) {
+            int d = residual;
+            if (d > 127) d = 127;
+            if (d < -127) d = -127;
+            mant[used++] = (unsigned char)(d & 0xff);
+            predCore += d << 6;
+            residual -= d;
+          }
+          sampleStart[i] = basePos + (int)fceTotal - 1;
+          sampleLoopCell[i] = basePos + 48 + (int)loopLen - 1;
+          sampleEndCell[i] = basePos;
+        } else if (loop) { // ping-pong: no tail cells, the bounce closes the cycle
+          sampleStart[i] = basePos;
+          sampleLoopCell[i] = basePos + (int)ls;
+          sampleEndCell[i] = basePos + (int)le - 1;
         } else {
           while (used & 15) used++;
           // decay tail at exponent 6: exponential walk to zero,
@@ -1168,95 +1267,192 @@ void DivPlatformXP::renderSamples(int chipID) {
             predCore += d << 6;
           }
           mant[used++] = 0;
-          sampleEndCell[i] = basePos + (int)used - 1;
-          sampleLoopCell[i] = sampleEndCell[i];
+          sampleStart[i] = basePos;
+          sampleLoopCell[i] = basePos + (int)used - 1;
+          sampleEndCell[i] = sampleLoopCell[i];
         }
-        for (unsigned int p = 0; p < used; p++) {
-          pcmRom[(size_t)fceS + p] = mant[p];
+        for (unsigned int fi = 0; fi < used; fi++) {
+          int addr = fetchAddr(fi);
+          pcmRom[(size_t)bankBase + addr] = mant[fi];
         }
-        // exponent slots: the block at bank-relative B reads bytes
-        // B/2, B/2+1 - nibble order is groups 4k..4k+3 of the block
-        for (unsigned int b = 0; b < groups; b += 4) {
-          int slot = fceBankBase + ((basePos + (int)(b << 4)) >> 5);
-          pcmRom[slot] = (unsigned char)(gexp[b] | (gexp[b + 1] << 4));
-          pcmRom[slot + 1] = (unsigned char)(gexp[b + 2] | (gexp[b + 3] << 4));
+        // exponent nibbles: block at bank-relative B reads byte
+        // B>>5, high nibble when bit 4 of B is set (GP law)
+        for (unsigned int g = 0; g < groups; g++) {
+          int blk = basePos + (int)(g << 4);
+          int slot = bankBase + (blk >> 5);
+          if (blk & 0x10) {
+            pcmRom[slot] = (unsigned char)((pcmRom[slot] & 0x0f) | ((gexp[g] & 15) << 4));
+          } else {
+            pcmRom[slot] = (unsigned char)((pcmRom[slot] & 0xf0) | (gexp[g] & 15));
+          }
         }
-        sampleStart[i] = basePos;
-        sampleRomBank[i] = fceBankBase >> 20;
+        sampleRomBank[i] = bankBase >> 20;
         sampleFormat[i] = 1;
+        samplePlayMode[i] = (char)playMode;
         sampleLooped[i] = loop ? 1 : 0;
         sampleLoaded[i] = 1;
         memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE, s->name, i,
-                                                  (size_t)fceS, (size_t)fceS + fceTotal));
-        fceCursor = fceS + (int)fceTotal;
+                                                  (size_t)cursor, (size_t)cursor + fceTotal));
+        cursor += (int)fceTotal;
         continue;
       }
-      // no FCE bank room: fall through and pack as LDPCM
     }
+    // ---- LDPCM -------------------------------------------------------
     // loops reserve room for the anchor wrap bytes (a handful of
-    // cells; see below), one-shots for the decay tail
-    unsigned int total = loop ? le + 12 : le + 4;
-    cursor = (cursor + 15) & ~15;
-    // larger than one 1 MiB bank window can never be placed (voice
-    // addresses are bank-relative): not loaded, voice stays silent
-    if ((int)total > XP_BANK_SIZE) continue;
-    // stay inside one bank window: hop to the next bank when the
-    // remainder of this one is too small
-    int bankRemain = XP_BANK_SIZE - (cursor & (XP_BANK_SIZE - 1));
-    if ((int)total > bankRemain) cursor += bankRemain;
-    if (cursor + (int)total > (fceBankBase < 0 ? XP_ROM_SIZE : fceBankBase)) continue; // does not fit (or hits the FCE banks at the top): not loaded
+    // cells; see below), one-shots for the decay tail. Ping-pong
+    // loops need no tail cells: the bounce itself closes the cycle.
+    unsigned int total = playMode == 2 && loop ? le : (loop ? le + 12 : le + 4);
+    if ((int)total > XP_BANK_SIZE - XP_BANK_DATA_BASE) {
+      logW("XP: sample %d (%u cells) does not fit in one wave ROM bank, skipping!", i, total);
+      continue;
+    }
+    if (!placeStream(total)) {
+      logW("XP: out of wave ROM for sample %d, skipping!", i);
+      continue;
+    }
     int basePos = cursor & (XP_BANK_SIZE - 1); // bank-relative offset
     size_t out = (size_t)cursor;
-    XpEncoder enc;
-    int anchorPred = 0; // predictor value just before the loop cell
-    for (unsigned int p = 0; p < le; p++) {
-      if (p == ls) anchorPred = enc.pred;
-      pcmRom[out++] = enc.emit(target12(p));
-    }
-    unsigned int written = le;
-    if (loop) {
-      // loop anchor: the accumulator integrates across the wrap
-      // and never resets, so the loop deltas must sum to exactly
-      // zero or every repeat shifts the waveform by the residue
-      // (until the 18-bit register sign-flips: loud clicks).
-      // wrap bytes after the loop region walk the predictor back
-      // to its loop-entry value: a greedy closest-delta chain,
-      // exact because the dense small ranges finish the residue
-      // and each step at least halves it
+    if (playMode == 1) {
+      // backward loop, hardware reverse leg (fetch order = descending
+      // addresses): storage is [wrap x12][loop segment forward
+      // ls..le)[intro reversed ls-1..0]. The chip descends from the
+      // top (source 0) through the intro in source order, then the
+      // loop segment backwards, then the wrap cells at the bottom
+      // walk the accumulator back to the anchor exactly.
+      XpEncoder enc;
+      size_t o = (size_t)cursor + total - 1;
+      for (unsigned int p = 0; p < ls; p++) {
+        pcmRom[o--] = enc.emit(target12(p));
+      }
+      int anchorPred = enc.pred;
+      for (int p = (int)le - 1; p >= (int)ls; p--) {
+        pcmRom[o--] = enc.emit(target12((unsigned int)p));
+      }
       int residual = anchorPred - enc.pred;
-      for (int guard = 0; residual != 0 && guard < 12; guard++) {
+      for (int guard = 0; guard < 12; guard++) {
+        if (residual == 0) {
+          pcmRom[o--] = 0;
+          continue;
+        }
         int before = enc.pred;
-        pcmRom[out++] = enc.emitDelta(residual);
-        written++;
+        pcmRom[o--] = enc.emitDelta(residual);
         residual -= enc.pred - before;
         if (enc.pred == before) break; // predictor at the rail: accept the residue
       }
-      sampleEndCell[i] = basePos + (int)written - 1;
+      sampleStart[i] = basePos + (int)total - 1;
+      sampleLoopCell[i] = basePos + 12 + (int)loopLen - 1;
+      sampleEndCell[i] = basePos;
+    } else if (playMode == 2) {
+      // ping-pong loop, hardware alternate leg: forward layout, the
+      // chip bounces between the loop cells (boundary cells fetch
+      // twice per round trip), so the loop delta sum must be
+      // exactly zero: the anchor cell targets the loop-end value,
+      // the final loop cell targets the anchor predictor, and the
+      // penultimate emitted value is nudged by the smallest amount
+      // that makes both its delta and the closing delta exactly
+      // representable (the LP exactness lesson - otherwise the
+      // residue doubles every round trip until the rail flips).
+      XpEncoder enc;
+      for (unsigned int p = 0; p < ls; p++) {
+        pcmRom[out++] = enc.emit(target12(p));
+      }
+      int anchorPred = enc.pred;
+      if (loopLen == 1) {
+        pcmRom[out++] = enc.emit(anchorPred); // delta 0: stable park
+      } else {
+        int predBeforePenult = 0;
+        size_t outPenult = 0;
+        for (unsigned int p = ls; p < le; p++) {
+          if (p == le - 2) {
+            predBeforePenult = enc.pred;
+            outPenult = out;
+          }
+          if (p == le - 1) {
+            int curPred = enc.pred;
+            for (int ad = 0; ad <= 512; ad++) {
+              bool found = false;
+              for (int sgn = -1; sgn <= 1 && !found; sgn += 2) {
+                if (ad == 0 && sgn > 0) continue;
+                int cand = curPred + sgn * ad;
+                if (cand < -2047 || cand > 2047) continue;
+                int d1 = cand - predBeforePenult;
+                int d2 = anchorPred - cand;
+                if (xpDecDelta(xpEncDelta(d1)) == d1 && xpDecDelta(xpEncDelta(d2)) == d2) {
+                  pcmRom[outPenult] = (uint8_t)xpEncDelta(d1);
+                  enc.pred = cand;
+                  found = true;
+                }
+              }
+              if (found) break;
+            }
+            pcmRom[out++] = enc.emit(anchorPred);
+          } else {
+            int goal = (p == ls) ? target12(le - 1) : target12(p);
+            pcmRom[out++] = enc.emit(goal);
+          }
+        }
+      }
+      sampleStart[i] = basePos;
       sampleLoopCell[i] = basePos + (int)ls;
+      sampleEndCell[i] = basePos + (int)le - 1;
     } else {
-      // decay tail: walk the predictor to zero (plain zero padding
-      // would hold the last DC level); the end cell then stalls
-      // on a zero-delta byte: silence
-      pcmRom[out++] = enc.emit(enc.pred * 3 / 4);
-      written++;
-      pcmRom[out++] = enc.emit(enc.pred / 2);
-      written++;
-      pcmRom[out++] = enc.emit(0);
-      written++;
-      pcmRom[out++] = 0; // stall byte: delta exactly zero
-      written++;
-      sampleEndCell[i] = basePos + (int)written - 1;
-      sampleLoopCell[i] = sampleEndCell[i];
+      XpEncoder enc;
+      int anchorPred = 0; // predictor value just before the loop cell
+      for (unsigned int p = 0; p < le; p++) {
+        if (p == ls) anchorPred = enc.pred;
+        pcmRom[out++] = enc.emit(target12(p));
+      }
+      unsigned int written = le;
+      if (loop) {
+        // loop anchor: the accumulator integrates across the wrap
+        // and never resets, so the loop deltas must sum to exactly
+        // zero or every repeat shifts the waveform by the residue
+        // (until the 18-bit register sign-flips: loud clicks).
+        // wrap bytes after the loop region walk the predictor back
+        // to its loop-entry value: a greedy closest-delta chain,
+        // exact because the dense small ranges finish the residue
+        // and each step at least halves it
+        int residual = anchorPred - enc.pred;
+        for (int guard = 0; residual != 0 && guard < 12; guard++) {
+          int before = enc.pred;
+          pcmRom[out++] = enc.emitDelta(residual);
+          written++;
+          residual -= enc.pred - before;
+          if (enc.pred == before) break; // predictor at the rail: accept the residue
+        }
+        sampleEndCell[i] = basePos + (int)written - 1;
+        sampleLoopCell[i] = basePos + (int)ls;
+      } else {
+        // decay tail: walk the predictor to zero (plain zero padding
+        // would hold the last DC level); the end cell then stalls
+        // on a zero-delta byte: silence
+        pcmRom[out++] = enc.emit(enc.pred * 3 / 4);
+        written++;
+        pcmRom[out++] = enc.emit(enc.pred / 2);
+        written++;
+        pcmRom[out++] = enc.emit(0);
+        written++;
+        pcmRom[out++] = 0; // stall byte: delta exactly zero
+        written++;
+        sampleEndCell[i] = basePos + (int)written - 1;
+        sampleLoopCell[i] = sampleEndCell[i];
+      }
+      sampleStart[i] = basePos;
     }
-    sampleStart[i] = basePos;
     sampleRomBank[i] = cursor >> 20;
+    samplePlayMode[i] = (char)playMode;
     sampleLooped[i] = loop ? 1 : 0;
     sampleLoaded[i] = 1;
     memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE, s->name, i,
                                               (size_t)cursor, (size_t)cursor + total));
     cursor += (int)total;
   }
-  romUsed = (size_t)(cursor > fceCursor ? cursor : fceCursor);
+  romUsed = (size_t)cursor;
+  // the reserved delta-scalar table at the head of every bank
+  for (int b = 0; b < XP_ROM_SIZE / XP_BANK_SIZE; b++) {
+    memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED, "Delta scalars", -1,
+                                              (size_t)b * XP_BANK_SIZE, (size_t)b * XP_BANK_SIZE + XP_BANK_DATA_BASE));
+  }
   memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_RESERVED, "Silent region", -1,
                                             XP_SILENT_POS, XP_SILENT_POS + 256));
   memCompo.used = romUsed;

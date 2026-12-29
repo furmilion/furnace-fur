@@ -108,6 +108,7 @@ class DivPlatformXP: public DivDispatch {
     std::vector<char> sampleLoaded;
     std::vector<char> sampleLooped;
     std::vector<char> sampleFormat;  // 0 = LDPCM, 1 = native FCE-DPCM
+    std::vector<char> samplePlayMode; // 0 = forward, 1 = reverse bit, 2 = alternate-loop bit
     size_t romUsed;
 
     // release-mask shadow (4 words of 16 voices at 0x3900)
