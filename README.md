@@ -41,6 +41,9 @@ JD-990 was a huge upgrade from JD-800, doubling its default wave ROM size
 and separating the effects unit into a separate chip, freeing those 4
 channels that were stolen for iDSP effects outputs on GP.
 
+## How
+
+Emulation was provided via cores from The Usual Suspects, and NukeYKT.
 
 # Le footero
 
