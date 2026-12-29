@@ -478,6 +478,26 @@ void FurnaceGUI::drawSampleWarning(DivSample* sample, int index, String &warnLoo
         SAMPLE_WARN(warnLength,_("GP: maximum sample length is 1015792 (one 1MiB bank)"));
       }
       break;
+    case DIV_SYSTEM_XP: {
+      // mirror the XP packer's per-bank fit test (1 MiB bank minus
+      // the 32 KiB delta-scalar table): depth-17 samples pack as
+      // FCE unless oversize, in which case they fall back to LDPCM
+      bool xpLoop = sample->loop && sample->loopStart>=0 && sample->loopEnd>sample->loopStart && (unsigned int)sample->loopEnd<=sample->samples;
+      unsigned int xpLe = xpLoop ? (unsigned int)sample->loopEnd : sample->samples;
+      unsigned int xpLdpcmTotal = !xpLoop ? xpLe+4 : (sample->loopMode==DIV_SAMPLE_LOOP_PINGPONG ? xpLe : xpLe+12);
+      const unsigned int xpBankData = 0x100000-0x8000;
+      if (sample->depth==DIV_SAMPLE_DEPTH_FCE_DPCM) {
+        unsigned int xpFceTotal = !xpLoop ? xpLe+80 : (sample->loopMode==DIV_SAMPLE_LOOP_BACKWARD ? xpLe+48 : (sample->loopMode==DIV_SAMPLE_LOOP_PINGPONG ? xpLe : xpLe+56));
+        if (xpFceTotal>xpBankData && xpLdpcmTotal<=xpBankData) {
+          SAMPLE_WARN(warnLength,_("XP: FCE sample too long for one bank (will be packed as LDPCM)"));
+        } else if (xpLdpcmTotal>xpBankData) {
+          SAMPLE_WARN(warnLength,_("XP: sample too long for one wave ROM bank (will not be loaded)"));
+        }
+      } else if (xpLdpcmTotal>xpBankData) {
+        SAMPLE_WARN(warnLength,_("XP: sample too long for one wave ROM bank (will not be loaded)"));
+      }
+      break;
+    }
     case DIV_SYSTEM_LA32:
       if (sample->loop && sample->loopStart!=0) {
         SAMPLE_WARN(warnLoopPos,_("LA32: loop start ignored (may only loop from the start of the sample)"));
