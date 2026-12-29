@@ -27,7 +27,7 @@
  * naive interpreter (the JIT back ends are stubbed out in
  * sound/xp/xp_dsp_jit.h); audio leaves the chip on serial bus A.
  *
- * Samples are packed into a 1 MiB wave ROM in the chip's LDPCM byte
+ * Samples are packed into a 64 MiB wave ROM in the chip's LDPCM byte
  * format (sign-magnitude exponent/mantissa, the LP law scaled by
  * 64 - see the LP platform for the measured law and the greedy
  * exact-predictor encoder, reused here):
@@ -91,7 +91,15 @@
 
 #define XP_RATE 44100
 #define XP_CHANS 64
-#define XP_ROM_SIZE 0x100000
+// Wave ROM: 64 MiB across 4 chip-selects of 16 MiB each (the core
+// addresses 8 CS x 16 banks x 1 MiB = 128 MiB in theory; 64 MiB is
+// already twice the SC-8850's 32 MiB). One bank window is 1 MiB; a
+// sample never crosses a bank boundary. Slices of the single
+// pcmRom buffer are mapped per chip-select.
+#define XP_ROM_SIZE 0x4000000
+#define XP_BANK_SIZE 0x100000
+#define XP_CS_SIZE 0x1000000
+#define XP_CS_COUNT 4
 // zeroed region used as the shared silent sample (delta 0 bytes)
 static const int XP_SILENT_POS = 0x800;
 static const int XP_PACK_START = 0x1000;
@@ -394,19 +402,25 @@ void DivPlatformXP::refreshSample(int ch) {
 
 void DivPlatformXP::writeSampleRegs(int ch, bool keepVolume) {
   uint32_t start = XP_SILENT_POS, loop = XP_SILENT_POS, end = XP_SILENT_POS;
+  uint32_t romBank = 0;
   if (sampleUsable(chan[ch].sample)) {
     start = (uint32_t)sampleStart[chan[ch].sample];
     loop = (uint32_t)sampleLoopCell[chan[ch].sample];
     end = (uint32_t)sampleEndCell[chan[ch].sample];
+    // global 1 MiB bank -> waveControl fields (bits0-3 = bank within
+    // the chip-select, bits4-6 = chip-select); the identity holds
+    // because a chip-select slice is 16 banks (16 MiB)
+    romBank = (uint32_t)sampleRomBank[chan[ch].sample] & 0x7f;
   }
   auto& v = xp->state().voices[ch];
   v.sampleCurrent_0100 = start;
   v.sampleLoop_0200 = loop;
   v.sampleEnd_0300 = end;
-  // LDPCM launch format, bank 0 / CS 0; keep the live-marker and
-  // loop-stage bits of a running voice across an instrument change
+  // LDPCM launch format in the sample's bank/chip-select; keep the
+  // live-marker and loop-stage bits of a running voice across an
+  // instrument change
   uint32_t keep = keepVolume ? (v.waveControl_0000 & 0x00020080u) : 0;
-  v.waveControl_0000 = keep | xpLib::XP::WaveControl::ldpcmFormat;
+  v.waveControl_0000 = keep | xpLib::XP::WaveControl::ldpcmFormat | romBank;
   chan[ch].oneShot = !(sampleUsable(chan[ch].sample) && sampleLooped[chan[ch].sample]);
   chan[ch].endCell = (int)end;
   if (!keepVolume) {
@@ -972,7 +986,7 @@ struct XpEncoder {
   }
 };
 
-// Build the 1 MiB wave ROM from the song's samples, LDPCM-encoded
+// Build the 64 MiB wave ROM from the song's samples, LDPCM-encoded
 // as described in the file header. Samples are packed sequentially
 // (16-byte aligned); a sample that does not fit simply is not
 // loaded (its voice then points at the silent zero region: no
@@ -990,6 +1004,7 @@ void DivPlatformXP::renderSamples(int chipID) {
   sampleStart.assign(n, XP_SILENT_POS);
   sampleLoopCell.assign(n, XP_SILENT_POS);
   sampleEndCell.assign(n, XP_SILENT_POS);
+  sampleRomBank.assign(n, 0);
   sampleLoaded.assign(n, 0);
   sampleLooped.assign(n, 0);
   int cursor = XP_PACK_START;
@@ -1038,8 +1053,15 @@ void DivPlatformXP::renderSamples(int chipID) {
     // cells; see below), one-shots for the decay tail
     unsigned int total = loop ? le + 12 : le + 4;
     cursor = (cursor + 15) & ~15;
+    // larger than one 1 MiB bank window can never be placed (voice
+    // addresses are bank-relative): not loaded, voice stays silent
+    if ((int)total > XP_BANK_SIZE) continue;
+    // stay inside one bank window: hop to the next bank when the
+    // remainder of this one is too small
+    int bankRemain = XP_BANK_SIZE - (cursor & (XP_BANK_SIZE - 1));
+    if ((int)total > bankRemain) cursor += bankRemain;
     if (cursor + (int)total > XP_ROM_SIZE) continue; // does not fit: not loaded
-    int basePos = cursor;
+    int basePos = cursor & (XP_BANK_SIZE - 1); // bank-relative offset
     size_t out = (size_t)cursor;
     XpEncoder enc;
     int anchorPred = 0; // predictor value just before the loop cell
@@ -1083,10 +1105,11 @@ void DivPlatformXP::renderSamples(int chipID) {
       sampleLoopCell[i] = sampleEndCell[i];
     }
     sampleStart[i] = basePos;
+    sampleRomBank[i] = cursor >> 20;
     sampleLooped[i] = loop ? 1 : 0;
     sampleLoaded[i] = 1;
     memCompo.entries.push_back(DivMemoryEntry(DIV_MEMORY_SAMPLE, s->name, i,
-                                              (size_t)basePos, (size_t)basePos + total));
+                                              (size_t)cursor, (size_t)cursor + total));
     cursor += (int)total;
   }
   romUsed = (size_t)cursor;
@@ -1096,7 +1119,9 @@ void DivPlatformXP::renderSamples(int chipID) {
   memCompo.memory = pcmRom.data();
   // the core holds a raw pointer into pcmRom: re-map after a rebuild
   // and park every voice (their address registers are stale now)
-  xp->mapWaveRom(0, pcmRom.data(), pcmRom.size(), xpLib::XP::PhysicalWaveRomWidth::bits8);
+  for (int cs = 0; cs < XP_CS_COUNT; cs++) {
+    xp->mapWaveRom(cs, pcmRom.data() + (size_t)cs * XP_CS_SIZE, XP_CS_SIZE, xpLib::XP::PhysicalWaveRomWidth::bits8);
+  }
   memset(relMask, 0, sizeof(relMask));
   for (int i = 0; i < XP_CHANS; i++) {
     xp->hostWrite((uint16_t)(0x3900 + (i >> 4) * 2), 0);
@@ -1155,7 +1180,9 @@ DivPlatformXP::DivPlatformXP():
   memset(isMuted, 0, sizeof(isMuted));
   pcmRom.assign(XP_ROM_SIZE, 0);
   xp = new xpLib::XP;
-  xp->mapWaveRom(0, pcmRom.data(), pcmRom.size(), xpLib::XP::PhysicalWaveRomWidth::bits8);
+  for (int cs = 0; cs < XP_CS_COUNT; cs++) {
+    xp->mapWaveRom(cs, pcmRom.data() + (size_t)cs * XP_CS_SIZE, XP_CS_SIZE, xpLib::XP::PhysicalWaveRomWidth::bits8);
+  }
   initChipStatics();
   regPool.assign(0x4000, 0);
   memCompo.name = "Wave ROM";

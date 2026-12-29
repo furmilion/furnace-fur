@@ -356,6 +356,20 @@ full = rms(x, 0.5, 1.5)
 check('pattern volume 0x40 ~ 64/255 of full', abs(q / full - 64.0 / 255.0) < 0.04,
       'ratio %.3f expected %.3f' % (q / full, 64.0 / 255.0))
 
+# --- banking: sample past the old 1 MiB limit plays -------------------------------
+# three 600000-sample loops land in banks 0, 1, 2 (each fits one 1 MiB
+# window, none fits the remainder of the previous bank): the third sample
+# only sounds with the 64 MiB ROM (4 chip-selects x 16 MiB).
+bigSine = sine(600000, 4800)
+bigList = [{'data': bigSine, 'rate': 44100, 'loop': (0, 600000, 0)} for _ in range(3)]
+bankMap = [0] * 180
+bankMap[108] = (108, 2)
+x = render_case('bank2', note_rows(108), sampleList=bigList, noteMap=bankMap, volCmd=0xff)
+f = peak_freq(x, 0.5, 1.5)
+r = rms(x, 0.5, 1.5)
+check('sample in bank 2 plays (64 MiB ROM)', r > 2500.0 and abs(f / 352.8 - 1) < 0.02,
+      'measured %.2f Hz rms %.1f' % (f, r))
+
 print()
 if fails:
     print('FAILURES:', ', '.join(fails))

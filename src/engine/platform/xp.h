@@ -31,7 +31,7 @@
 // effects DSP. One rendered chip frame is one output sample at
 // 44100 Hz; each Furnace channel is one XP voice.
 //
-// Samples are packed into a 1 MiB wave ROM in the chip's LDPCM byte
+// Samples are packed into a 64 MiB wave ROM in the chip's LDPCM byte
 // format (the LP DPCM law - the XP wave engine accepts it as a
 // launch mode; XP's native FCE-DPCM needs the packed exponent cache
 // region and is not used here). A sample that does not fit simply is
@@ -96,13 +96,14 @@ class DivPlatformXP: public DivDispatch {
 
     xpLib::XP* xp;
 
-    // PCM wave ROM (1 MiB) built from the song's samples in the
+    // PCM wave ROM (64 MiB) built from the song's samples in the
     // chip's LDPCM byte format; the core holds a pointer to it.
     std::vector<uint8_t> pcmRom;
     DivMemoryComposition memCompo;
     std::vector<int> sampleStart;    // byte position in the ROM
     std::vector<int> sampleLoopCell; // loop start cell (byte)
     std::vector<int> sampleEndCell;  // last played cell (byte)
+    std::vector<int> sampleRomBank;  // global 1 MiB bank: CS = bank>>4, in-CS bank = bank&15
     std::vector<char> sampleLoaded;
     std::vector<char> sampleLooped;
     size_t romUsed;
