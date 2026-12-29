@@ -116,7 +116,8 @@ wrapper never sets pairRole (structure 0 = single voice).
 ### Wave playback
 
 Formats latched at launch from `waveControl`:
-`ldpcmFormat` (0x200, the wrapper's choice — LP byte law <<6),
+`ldpcmFormat` (0x200, the wrapper's default — LP byte law <<6;
+depth-17 samples instead launch native FCE with both bits clear),
 `fceDpcmExponent0OrProducerLive` (0x80), default FCE-DPCM:
 16-bit words (signed mantissa byte + exponent nibble) with a
 64-byte-block exponent cache read from the ROM

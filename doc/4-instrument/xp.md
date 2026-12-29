@@ -22,7 +22,7 @@ the volume envelope stages. each stage is a target level (`0` to `255`) and a ra
 
 ## Sample
 
-the voice always plays the assigned LDPCM-encoded sample here (the XP is a pure sample player like the GP and LP, so there is no "use sample" toggle on this tab): pitch comes from the sample's center rate (the sample plays at its center rate at note `C-4`), scaled by the note ratio (the sample map's note column applies, as on the other sample platforms). the ROM is a `128 MiB` wave ROM (8 chip-selects of 16 MiB) shared by all voices; a sample must fit in one 1 MiB bank window or it is reported as not loaded and the voice stays silent. forward loops can start and end anywhere (wrap bytes keep repeats seamless); backward/ping-pong loop modes play as forward loops (the sample editor warns). one-shot samples decay to silence at the end.
+the voice always plays the assigned sample here (LDPCM-encoded by default, or native FCE-DPCM for samples stored at depth 17) (the XP is a pure sample player like the GP and LP, so there is no "use sample" toggle on this tab): pitch comes from the sample's center rate (the sample plays at its center rate at note `C-4`), scaled by the note ratio (the sample map's note column applies, as on the other sample platforms). the ROM is a `128 MiB` wave ROM (8 chip-selects of 16 MiB) shared by all voices; a sample must fit in one 1 MiB bank window or it is reported as not loaded and the voice stays silent. forward loops can start and end anywhere (wrap bytes keep repeats seamless); backward/ping-pong loop modes play as forward loops (the sample editor warns). one-shot samples decay to silence at the end.
 
 for the shared sample settings, see [the Sample instrument editor](sample.md).
 

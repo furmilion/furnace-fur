@@ -31,10 +31,11 @@
 // effects DSP. One rendered chip frame is one output sample at
 // 44100 Hz; each Furnace channel is one XP voice.
 //
-// Samples are packed into a 128 MiB wave ROM in the chip's LDPCM byte
-// format (the LP DPCM law - the XP wave engine accepts it as a
-// launch mode; XP's native FCE-DPCM needs the packed exponent cache
-// region and is not used here). A sample that does not fit simply is
+// Samples are packed into a 128 MiB wave ROM: in the chip's LDPCM
+// byte format (the LP DPCM law) by default, or in the native
+// FCE-DPCM format (signed mantissa bytes plus per-16-cell exponent
+// nibbles in ROM-strided slots) for samples stored as FCE-DPCM
+// (depth 17). A sample that does not fit simply is
 // not loaded and its voice points at a silent zero region (silence,
 // never a fallback sound).
 //
@@ -97,7 +98,7 @@ class DivPlatformXP: public DivDispatch {
     xpLib::XP* xp;
 
     // PCM wave ROM (128 MiB) built from the song's samples in the
-    // chip's LDPCM byte format; the core holds a pointer to it.
+    // chip's LDPCM/FCE byte formats; the core holds a pointer to it.
     std::vector<uint8_t> pcmRom;
     DivMemoryComposition memCompo;
     std::vector<int> sampleStart;    // byte position in the ROM
@@ -106,6 +107,7 @@ class DivPlatformXP: public DivDispatch {
     std::vector<int> sampleRomBank;  // global 1 MiB bank: CS = bank>>4, in-CS bank = bank&15
     std::vector<char> sampleLoaded;
     std::vector<char> sampleLooped;
+    std::vector<char> sampleFormat;  // 0 = LDPCM, 1 = native FCE-DPCM
     size_t romUsed;
 
     // release-mask shadow (4 words of 16 voices at 0x3900)

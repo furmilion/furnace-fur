@@ -117,10 +117,10 @@ def build_fur(path, rows,
         mode = lp[2] if lp else 0
         ls, le = (lp[0], lp[1]) if lp else (-1, -1)
         depth = sm.get('depth', 16)
-        c = cstr(sm.get('name', 's')) + struct.pack('<III', n, sm.get('rate', SR), sm.get('rate', SR))
+        c = cstr(sm.get('name', 's')) + struct.pack('<III', sm.get('count', n), sm.get('rate', SR), sm.get('rate', SR))
         c += bytes([depth, mode & 255, 0, 0]) + struct.pack('<ii', ls, le)
         c += struct.pack('<I', 0xffffffff) * 4
-        if depth == 19:
+        if depth == 17 or depth == 19:
             c += bytes(data)
         else:
             c += struct.pack('<%dh' % n, *data)
@@ -246,6 +246,32 @@ def ldpcm_encode(pcm):
         out.append(best & 0xff)
     return bytes(out)
 
+def fce_encode_stream(pcm):
+    # Furnace depth-17 storage: u32 count, s8 deltas, one exponent
+    # byte per 16 deltas (low nibble; scale = 2^(nib+1)). The decode
+    # accumulator targets pcm*4 (display value = accum>>2).
+    n = len(pcm)
+    targets = [v * 4 for v in pcm]
+    deltas = bytearray(n)
+    nibbles = bytearray((n + 15) // 16)
+    accum = 0
+    for b in range((n + 15) // 16):
+        lo = b * 16
+        hi = min(n, lo + 16)
+        scale = 2
+        nib = 0
+        while nib < 10 and max(abs(targets[i] - (targets[i - 1] if i else 0)) for i in range(lo, hi)) > 127 * scale:
+            scale <<= 1
+            nib += 1
+        nibbles[b] = nib
+        for i in range(lo, hi):
+            d = targets[i] - accum
+            m = int(round(d / scale))
+            m = max(-127, min(127, m))
+            deltas[i] = m & 0xff
+            accum += m * scale
+    return struct.pack('<I', n) + bytes(deltas) + bytes(nibbles)
+
 def sine(n, cycles, amp=28000):
     return [int(round(amp * math.sin(2.0 * math.pi * cycles * i / n))) for i in range(n)]
 
@@ -288,6 +314,20 @@ f = peak_freq(x, 0.5, 1.5)
 pk = peak(x, 0.5, 1.5)
 check('LDPCM depth sample pitch', abs(f / 172.27 - 1) < 0.03 and 1000.0 < pk < 20000.0,
       'measured %.2f Hz expected 172.27 peak %.0f' % (f, pk))
+
+# --- FCE-DPCM-stored sample (depth 17) plays through the native XP FCE packer --
+fceSine = [{'data': fce_encode_stream(sine(2048, 8)), 'rate': 44100, 'loop': (0, 2048, 0), 'depth': 17, 'count': 2048}]
+x = render_case('fcexp', note_rows(108), sampleList=fceSine, volCmd=0xff)
+f = peak_freq(x, 0.5, 1.5)
+pk = peak(x, 0.5, 1.5)
+check('FCE depth sample pitch+level', abs(f / 172.27 - 1) < 0.03 and 1000.0 < pk < 20000.0,
+      'measured %.2f Hz expected 172.27 peak %.0f' % (f, pk))
+if len(x) > 3 * SR:
+    # loop exactness: level must not drift across repeats (the FCE
+    # wrap chain closes the delta sum to exactly zero)
+    r1 = rms(x, 0.5, 1.5)
+    r2 = rms(x, 2.0, 3.0)
+    check('FCE loop level stable', abs(r2 / r1 - 1) < 0.06, 'early %.1f late %.1f' % (r1, r2))
 
 # --- the useSample flag is not consulted (pure sample player, like GP/LP) -----
 x = render_case('noflag', note_rows(108), sampleList=loopSine, useSampleFlag=False)
