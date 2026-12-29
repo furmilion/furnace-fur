@@ -696,13 +696,28 @@ bool DivInstrumentXP::operator==(const DivInstrumentXP& other) {
   if (!(_C(relEnable))) return false;
   if (vol.point.size()!=other.vol.point.size()) return false;
   if (rel.point.size()!=other.rel.point.size()) return false;
+  if (pitch.point.size()!=other.pitch.point.size()) return false;
+  if (tvfF.point.size()!=other.tvfF.point.size()) return false;
+  if (tvfQ.point.size()!=other.tvfQ.point.size()) return false;
   if (vol.loopStart!=other.vol.loopStart || vol.loopEnd!=other.vol.loopEnd) return false;
   if (rel.loopStart!=other.rel.loopStart || rel.loopEnd!=other.rel.loopEnd) return false;
+  if (pitch.loopStart!=other.pitch.loopStart || pitch.loopEnd!=other.pitch.loopEnd) return false;
+  if (tvfF.loopStart!=other.tvfF.loopStart || tvfF.loopEnd!=other.tvfF.loopEnd) return false;
+  if (tvfQ.loopStart!=other.tvfQ.loopStart || tvfQ.loopEnd!=other.tvfQ.loopEnd) return false;
   for (size_t i=0; i<vol.point.size(); i++) {
     if (vol.point[i].level!=other.vol.point[i].level || vol.point[i].rate!=other.vol.point[i].rate) return false;
   }
   for (size_t i=0; i<rel.point.size(); i++) {
     if (rel.point[i].level!=other.rel.point[i].level || rel.point[i].rate!=other.rel.point[i].rate) return false;
+  }
+  for (size_t i=0; i<pitch.point.size(); i++) {
+    if (pitch.point[i].level!=other.pitch.point[i].level || pitch.point[i].rate!=other.pitch.point[i].rate) return false;
+  }
+  for (size_t i=0; i<tvfF.point.size(); i++) {
+    if (tvfF.point[i].level!=other.tvfF.point[i].level || tvfF.point[i].rate!=other.tvfF.point[i].rate) return false;
+  }
+  for (size_t i=0; i<tvfQ.point.size(); i++) {
+    if (tvfQ.point[i].level!=other.tvfQ.point[i].level || tvfQ.point[i].rate!=other.tvfQ.point[i].rate) return false;
   }
   return true;
 }
@@ -1473,7 +1488,8 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
   auto writeChain=[w](DivInstrumentXPEnvelope& env) {
     int count=(int)env.point.size();
     if (count>255) count=255;
-    if (count<1) count=1;
+    // count 0 = empty chain (disabled); the XP pitch/TVF chains use
+    // this, vol/rel are force-filled on read either way
     w->writeC(env.loopStart);
     w->writeC(env.loopEnd);
     w->writeC((unsigned char)count);
@@ -1483,10 +1499,13 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
     }
   };
 
-  w->writeC(1); // version
+  w->writeC(2); // version
   w->writeC(xp.relEnable?1:0);
   writeChain(xp.vol);
   writeChain(xp.rel);
+  writeChain(xp.pitch);
+  writeChain(xp.tvfF);
+  writeChain(xp.tvfQ);
 
   FEATURE_END;
 }
@@ -3076,6 +3095,12 @@ void DivInstrument::readFeatureXP(SafeReader& reader, short version) {
     };
     if (reader.tell()<endOfFeat) readChain(xp.vol);
     if (reader.tell()<endOfFeat) readChain(xp.rel);
+    // v2 chains (pitch/TVF): empty means disabled, unlike vol/rel
+    if (featVersion>=2) {
+      if (reader.tell()<endOfFeat) readChain(xp.pitch);
+      if (reader.tell()<endOfFeat) readChain(xp.tvfF);
+      if (reader.tell()<endOfFeat) readChain(xp.tvfQ);
+    }
     // never allow empty chains
     if (xp.vol.point.empty()) xp.vol.point.push_back(DivInstrumentXPPoint(255,0x7f));
     if (xp.rel.point.empty()) xp.rel.point.push_back(DivInstrumentXPPoint(0,0x40));

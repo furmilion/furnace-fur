@@ -178,26 +178,27 @@ leaves it at 63.
 
 ### Wrapper state (what is parked today)
 
-- pitch: static per note (held ramp); slides/vibrato/porta are
-  software (`writePitch`), sample-map via `sampleNoteDelta`.
-- TVF: held open (F 0x3b113, Q 0x48000, both ramp-hold), mode 0.
+- pitch: optional pitch-offset chain (feature v2) ramps the pitch
+  destination on the log curve from the `writePitch` base; with no
+  chain, pitch is static per note (held ramp) and
+  slides/vibrato/porta stay software, sample-map via
+  `sampleNoteDelta`.
+- TVF: optional cutoff/Q chains (feature v2) ramp from the parked
+  open position (F 0x3b113, Q 0x48000); mode 0 (low-pass) only.
 - ampMod: held at XP_AMP_MOD (0x1fff0) — product law at unity.
-- amp: the one hardware ramp in use (stage chains sequenced by
-  polling ampCurrent; rate byte table inverts the log law).
-- mixer: A->0/B->1 unity; C/D zero. waveControl: LDPCM format,
-  CS0 bank0, gain field 0. DSP: passthrough. Loops forward only.
+- amp: hardware ramp in use (stage chains sequenced by polling
+  ampCurrent; rate byte table inverts the log law). The pitch/TVF
+  chains poll their currents the same way, on the slow rate table
+  (services every 8/64/256/1024 frames).
+- mixer: A->0/B->1 unity; C/D zero. waveControl: LDPCM or native
+  FCE-DPCM format, bank/CS from the packer, gain field 0. DSP:
+  passthrough. Loops: hardware reverse/alternate bits.
 
 ### Glaze roadmap (priority order, for later steps)
 
-1. TVF filter + cutoff/Q envelopes in the instrument
-   (stage chains next to amp; `2Exx/2Fxx` + Ex1/Ex2 macros by
-   the LP recipe). Verify with filtered probes in `chkxp.py`.
-2. Amp-mod as a second modulator chain (same ramp machinery).
-3. Wave gain steps in the instrument (near-free).
-4. Hardware pitch ramp (linear curve) for portamento.
-5. DSP effect programs of our own (echo first, then a small
+1. Amp-mod as a second modulator chain (same ramp machinery).
+2. Wave gain steps in the instrument (near-free).
+3. Hardware pitch ramp (linear curve) for portamento.
+4. DSP effect programs of our own (echo first, then a small
    ERAM reverb) + sends C/D + IRAM3 parameters.
-6. Native FCE-DPCM sample depth (reuse the GP encoder) and
-   hardware reverse/ping-pong loops with the editor warning
-   flipped to "sounds like the hardware".
-7. Paired-voice structures, only if stereo patches need them.
+5. Paired-voice structures, only if stereo patches need them.

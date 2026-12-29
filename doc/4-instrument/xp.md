@@ -2,11 +2,11 @@
 
 the Roland XP instrument editor has three tabs: Sample, Roland XP and Macros.
 
-each XP channel is a single voice of the chip (64 channels, 64 voices). the chip is a pure sample player here: every voice plays a sample from the wave ROM through its own volume envelope (the chip's TVF filter and effects controls are not exposed yet).
+each XP channel is a single voice of the chip (64 channels, 64 voices). the chip is a pure sample player here: every voice plays a sample from the wave ROM through its own volume envelope and TVF filter, both driven by hardware ramp chains (the effects DSP controls are not exposed yet).
 
 ## Roland XP
 
-this tab holds the per-voice volume envelope settings.
+this tab holds the per-voice envelope settings: the volume chain (plus its release chain) and the optional pitch, filter cutoff and filter damping chains. all chains are stage lists of (level, rate) pairs played in sequence from key-on, with an optional loop region; the rate byte works the same everywhere (`00` holds, `FF` snaps, anything else ramps on the chip's exponential curve - the caption next to the rate shows the approximate stage time). the level meaning differs per chain (see below).
 
 ### Volume
 
@@ -19,6 +19,18 @@ the volume envelope stages. each stage is a target level (`0` to `255`) and a ra
 ### Release
 
 - **Fade out on note release (`===`)**: runs the release chain when the note is released with `===`. a plain `OFF` cuts the voice dead immediately, whether this is on or not (the same rule as the GP/LA32/LP chips).
+
+### Pitch
+
+- **Pitch envelope**: enables the pitch offset chain (off by default - pitch is then static per note and pattern pitch effects write the register directly). the level is a pitch offset from the played note: `128` is the note itself, each step is 1/64 octave (`255` = +2 octaves, `0` = -2 octaves). while the chain runs, pattern pitch effects (slides, vibrato) still move the base note and the offset rides on top. loop the chain for vibrato-like motion.
+
+### Filter cutoff
+
+- **Filter cutoff envelope**: enables the TVF low-pass cutoff chain (off by default - the filter stays parked fully open). the level is an exponential cutoff byte: `255` is fully open (the position sweeps start from), `0` is closed.
+
+### Filter Q
+
+- **Filter damping envelope**: enables the TVF damping (resonance) chain (off by default - the damping stays at its parked position). the level is linear: `72` is the parked default, `0` is ringing resonance at the cutoff, `255` is heavily damped.
 
 ## Sample
 

@@ -752,6 +752,17 @@ struct DivInstrumentXP {
   // release chain, run only on === (note release); OFF cuts the voice
   bool relEnable;
   DivInstrumentXPEnvelope rel;
+  // pitch offset chain, run from key-on (empty = static pitch per
+  // note). level 128 = no offset; each level step is 1/64 octave
+  // (255 = +2 octaves, 0 = -2 octaves). rate byte as for vol.
+  DivInstrumentXPEnvelope pitch;
+  // TVF filter cutoff chain, run from key-on (empty = parked open).
+  // level is an exponential 0..255 cutoff byte, 255 = fully open.
+  DivInstrumentXPEnvelope tvfF;
+  // TVF filter damping chain, run from key-on (empty = parked
+  // default). level is a linear damping byte (72 = the parked
+  // default position, 0 = ringing resonance).
+  DivInstrumentXPEnvelope tvfQ;
 
   bool operator==(const DivInstrumentXP& other);
   bool operator!=(const DivInstrumentXP& other) {

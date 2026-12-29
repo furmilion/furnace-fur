@@ -25,15 +25,17 @@
 #include <cstring>
 
 // ---------------------------------------------------------------------------
-// Roland XP volume envelope editor.
+// Roland XP envelope editor.
 //
-// Each voice has the chip's amp envelope: a stage chain of
-// (level, rate) pairs played in sequence, with an optional loop
-// region and a separate release chain. Level is a linear 0..255
-// level byte (0 = silence, 255 = full volume); rate is the XP
-// amp-ramp rate byte (0 = hold, 0xff = snap). The caption next to
-// the rate slider shows the stage's approximate duration (the chip
-// log ramp's measured time law, see platform/xp.cpp).
+// Each voice has chip ramp envelopes: stage chains of (level, rate)
+// pairs played in sequence from key-on, with optional loop regions.
+// The volume chain has a separate release chain (=== only). The
+// pitch, TVF cutoff and TVF Q chains are optional (an empty chain is
+// disabled: static pitch / parked-open filter) and have no release
+// variant. Rate is the XP ramp rate byte (0 = hold, 0xff = snap).
+// The caption next to the rate slider shows the stage's approximate
+// duration (the chip log ramp's measured time law, see
+// platform/xp.cpp). Level meanings per chain are in the tooltips.
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -75,7 +77,7 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
   static const unsigned char xpMax255=255;
   static const int xpRateMax=255;
 
-  static int selVol=0, selRel=0;
+  static int selVol=0, selRel=0, selPitch=0, selTvfF=0, selTvfQ=0;
 
   DivInstrumentXP& xp=ins->xp;
 
@@ -84,7 +86,7 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
   // chain: key-on starts the amp at silence; for the release
   // chain, the last volume level, which is where the envelope sits
   // when === hits).
-  auto stageList=[&](DivInstrumentXPEnvelope& env, int& sel, const char* id, bool allowLoop, int startLevel) {
+  auto stageList=[&](DivInstrumentXPEnvelope& env, int& sel, const char* id, bool allowLoop, int startLevel, const char* lvlTip) {
     if (env.point.empty()) env.point.push_back(DivInstrumentXPPoint(0,0x60));
     if (sel<0 || sel>=(int)env.point.size()) sel=0;
 
@@ -157,7 +159,7 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     P(CWSliderScalar(idLvl,ImGuiDataType_U8,&p.level,&_ZERO,&xpMax255)) rightClickable
-    ImGui::SetItemTooltip("%s",_("envelope target level (0-255, linear): 0 is silence, 255 is full volume"));
+    ImGui::SetItemTooltip("%s",lvlTip);
 
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%s",_("Speed"));
@@ -169,7 +171,7 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
       PARAMETER;
     }
     rightClickable
-    ImGui::SetItemTooltip("%s",_("envelope rate (0-255): 0 = hold the volume, 255 = snap to the level\nthe number at right is the approximate stage time at the 44.1 kHz chip rate\n(full 0-255 range time when this stage does not change the level)"));
+    ImGui::SetItemTooltip("%s",_("envelope rate (0-255): 0 = hold the current value, 255 = snap to the level\nthe number at right is the approximate stage time at the 44.1 kHz chip rate\n(full 0-255 range time when this stage does not change the level)"));
     ImGui::SameLine();
     char cap[32];
     unsigned char from=(sel>0)?env.point[sel-1].level:(unsigned char)startLevel;
@@ -219,14 +221,77 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
   if (ImGui::BeginTabItem("Roland XP")) {
     if (ImGui::BeginTabBar("XPEnvTabs")) {
       if (ImGui::BeginTabItem(_("Volume"))) {
-        stageList(xp.vol,selVol,"XPVolStages",true,0);
+        stageList(xp.vol,selVol,"XPVolStages",true,0,_("envelope target level (0-255, linear): 0 is silence, 255 is full volume"));
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(_("Release"))) {
         P(ImGui::Checkbox(_("Fade out on note release (===)"),&xp.relEnable))
         ImGui::SetItemTooltip("%s",_("the release chain runs only on === (note release), never on plain OFF;\nplain OFF cuts the voice dead immediately"));
         ImGui::BeginDisabled(!xp.relEnable);
-        stageList(xp.rel,selRel,"XPRelStages",false,xp.vol.point.empty()?255:xp.vol.point.back().level);
+        stageList(xp.rel,selRel,"XPRelStages",false,xp.vol.point.empty()?255:xp.vol.point.back().level,_("release target level (0-255, linear): 0 is silence, 255 is full volume"));
+        ImGui::EndDisabled();
+        ImGui::EndTabItem();
+      }
+      if (ImGui::BeginTabItem(_("Pitch"))) {
+        bool pitchOn=!xp.pitch.point.empty();
+        if (ImGui::Checkbox(_("Pitch envelope##xpPitchOn"),&pitchOn)) {
+          if (pitchOn) {
+            if (xp.pitch.point.empty()) xp.pitch.point.push_back(DivInstrumentXPPoint(128,0x60));
+          } else {
+            xp.pitch.point.clear();
+            xp.pitch.loopStart=255;
+            xp.pitch.loopEnd=255;
+            selPitch=0;
+          }
+          PARAMETER;
+        }
+        ImGui::SetItemTooltip("%s",_("pitch offset envelope, run from key-on. while it runs, pattern pitch effects (slides, vibrato) still move the base note and the chain offset rides on top.\nwith the envelope off, pitch is static per note (effects write the pitch register directly)"));
+        ImGui::BeginDisabled(!pitchOn);
+        if (pitchOn) {
+          stageList(xp.pitch,selPitch,"XPPitchStages",true,128,_("pitch offset (0-255): 128 is the note itself, each step is 1/64 octave (255 = +2 octaves, 0 = -2 octaves)"));
+        }
+        ImGui::EndDisabled();
+        ImGui::EndTabItem();
+      }
+      if (ImGui::BeginTabItem(_("Filter cutoff"))) {
+        bool tvfFOn=!xp.tvfF.point.empty();
+        if (ImGui::Checkbox(_("Filter cutoff envelope##xpTvfFOn"),&tvfFOn)) {
+          if (tvfFOn) {
+            if (xp.tvfF.point.empty()) xp.tvfF.point.push_back(DivInstrumentXPPoint(255,0x60));
+          } else {
+            xp.tvfF.point.clear();
+            xp.tvfF.loopStart=255;
+            xp.tvfF.loopEnd=255;
+            selTvfF=0;
+          }
+          PARAMETER;
+        }
+        ImGui::SetItemTooltip("%s",_("TVF filter (low-pass) cutoff envelope, run from key-on.\nwith the envelope off, the filter stays parked fully open; when on, sweeps start from the fully open position"));
+        ImGui::BeginDisabled(!tvfFOn);
+        if (tvfFOn) {
+          stageList(xp.tvfF,selTvfF,"XPTvfFStages",true,255,_("filter cutoff (0-255, exponential): 255 is fully open, 0 is closed"));
+        }
+        ImGui::EndDisabled();
+        ImGui::EndTabItem();
+      }
+      if (ImGui::BeginTabItem(_("Filter Q"))) {
+        bool tvfQOn=!xp.tvfQ.point.empty();
+        if (ImGui::Checkbox(_("Filter damping envelope##xpTvfQOn"),&tvfQOn)) {
+          if (tvfQOn) {
+            if (xp.tvfQ.point.empty()) xp.tvfQ.point.push_back(DivInstrumentXPPoint(72,0x60));
+          } else {
+            xp.tvfQ.point.clear();
+            xp.tvfQ.loopStart=255;
+            xp.tvfQ.loopEnd=255;
+            selTvfQ=0;
+          }
+          PARAMETER;
+        }
+        ImGui::SetItemTooltip("%s",_("TVF filter damping envelope, run from key-on.\nwith the envelope off, the damping stays at the default parked position; when on, sweeps start from there (level 72)"));
+        ImGui::BeginDisabled(!tvfQOn);
+        if (tvfQOn) {
+          stageList(xp.tvfQ,selTvfQ,"XPTvfQStages",true,72,_("filter damping (0-255, linear): 72 is the default parked position, 0 is ringing resonance, 255 is heavily damped"));
+        }
         ImGui::EndDisabled();
         ImGui::EndTabItem();
       }

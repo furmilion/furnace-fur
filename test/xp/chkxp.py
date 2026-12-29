@@ -12,9 +12,12 @@
 #   * one-shot samples end in silence (decay tail, no DC hang)
 #   * sample-map freq column drives the sounding pitch
 #   * pattern volume scales the envelope target linearly
+#   * pitch envelope chain (XP feature v2) glides in log pitch space
+#   * TVF cutoff chain closes/opens the low-pass (feature v2)
+#   * TVF Q chain rings at the cutoff with zero damping (feature v2)
 #
 #   python3 test/xp/chkxp.py            (needs build/furnace)
-import struct, math, wave, subprocess, sys, os
+import struct, math, wave, subprocess, sys, os, random
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,7 +47,10 @@ def build_fur(path, rows,
               vol=((255, 0xff),), volLoop=(255, 255),
               relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
               volCmd=0x80, sampleList=None, initSample=0,
-              noteMap=None, useSampleFlag=True, macros=()):
+              noteMap=None, useSampleFlag=True, macros=(),
+              featVer=1, pitch=(), pitchLoop=(255, 255),
+              tvfF=(), tvfFLoop=(255, 255),
+              tvfQ=(), tvfQLoop=(255, 255)):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
         samples = sampleList
@@ -81,9 +87,13 @@ def build_fur(path, rows,
     def feat(tag, payload):
         return tag + struct.pack('<H', len(payload)) + payload
 
-    xpfeat = (bytes([1, 1 if relEnable else 0]) +
+    xpfeat = (bytes([featVer, 1 if relEnable else 0]) +
               chain_bytes(vol, volLoop[0], volLoop[1]) +
               chain_bytes(rel, relLoop[0], relLoop[1]))
+    if featVer >= 2:
+        xpfeat += (chain_bytes(pitch, pitchLoop[0], pitchLoop[1]) +
+                   chain_bytes(tvfF, tvfFLoop[0], tvfFLoop[1]) +
+                   chain_bytes(tvfQ, tvfQLoop[0], tvfQLoop[1]))
     ins2 = struct.pack('<HBB', 260, 71, 0) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
@@ -206,6 +216,16 @@ def peak_freq(x, t0, t1):
     spec = np.abs(np.fft.rfft(seg))
     k = int(np.argmax(spec[1:])) + 1
     return k * SR / len(seg)
+
+def band_ratio(x, t0, t1, lo, hi):
+    # fraction of spectral power inside [lo,hi] Hz (TVF checks)
+    a = int(t0 * SR); b = int(t1 * SR)
+    seg = x[a:b] * np.hanning(b - a)
+    pw = np.abs(np.fft.rfft(seg)) ** 2
+    fr = np.fft.rfftfreq(len(seg), 1.0 / SR)
+    tot = pw.sum()
+    if tot <= 0: return 0.0
+    return float(pw[(fr >= lo) & (fr <= hi)].sum() / tot)
 
 def render_case(tag, rows, **kw):
     fur = os.path.join('/tmp', 'xp_%s.fur' % tag)
@@ -470,6 +490,52 @@ f = peak_freq(x, 0.5, 1.5)
 r = rms(x, 0.5, 1.5)
 check('sample in CS4 (bank 64) plays (128 MiB ROM)', r > 2500.0 and abs(f / 352.8 - 1) < 0.02,
       'measured %.2f Hz rms %.1f' % (f, r))
+
+# --- pitch envelope chain (feature v2) ----------------------------------------
+# level 160 = +32 steps * 1/64 octave = +0.5 octave over the note:
+# 172.27 Hz must glide to ~243.6 Hz (log ramp, T99 ~0.71 s at 0x28)
+x = render_case('pitchenv', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                featVer=2, pitch=((160, 0x28),))
+fEarly = peak_freq(x, 0.01, 0.11)
+fLate = peak_freq(x, 3.0, 4.0)
+check('pitch envelope glides +0.5 octave', abs(fLate / 243.6 - 1) < 0.03 and fEarly < 0.95 * fLate,
+      'early %.2f late %.2f expected 243.60' % (fEarly, fLate))
+
+# --- TVF filter chains (feature v2) --------------------------------------------
+_rnd = random.Random(1234)
+noiseLoop = [{'data': [_rnd.randint(-20000, 20000) for _ in range(8192)],
+              'rate': 44100, 'loop': (0, 8192, 0)}]
+
+# parked open (v1 file, no chains): noise passes wide open
+xOpen = render_case('tvfopen', note_rows(108), sampleList=noiseLoop, volCmd=0xff)
+hfOpen = band_ratio(xOpen, 0.5, 1.5, 6000, 20000)
+rOpen = rms(xOpen, 0.5, 1.5)
+# cutoff snapped shut at key-on: the low-pass must swallow the noise
+xShut = render_case('tvfshut', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                    featVer=2, tvfF=((24, 0xff),))
+hfShut = band_ratio(xShut, 0.5, 1.5, 6000, 20000)
+rShut = rms(xShut, 0.5, 1.5)
+check('TVF-F snapped shut mutes HF', hfShut < 0.35 * hfOpen and rShut < 0.35 * rOpen,
+      'hf %.3f vs %.3f rms %.1f vs %.1f' % (hfShut, hfOpen, rShut, rOpen))
+
+# cutoff sweep: snap shut, then open over ~0.5 s (rate 0x30)
+xSwp = render_case('tvfsweep', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                   featVer=2, tvfF=((24, 0xff), (255, 0x30)))
+hfEarly = band_ratio(xSwp, 0.1, 0.3, 6000, 20000)
+hfLate = band_ratio(xSwp, 2.0, 3.0, 6000, 20000)
+check('TVF-F sweep opens', hfLate > 3.0 * hfEarly and hfLate > 0.5 * hfOpen,
+      'hf early %.3f late %.3f open %.3f' % (hfEarly, hfLate, hfOpen))
+
+# Q = 0 at a ~1.5 kHz cutoff (level 215) rings: band power around the
+# cutoff must stand out against the parked damping (level 72)
+xQDef = render_case('tvfqdef', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                    featVer=2, tvfF=((215, 0xff),))
+xQ0 = render_case('tvfq0', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                  featVer=2, tvfF=((215, 0xff),), tvfQ=((0, 0xff),))
+bDef = band_ratio(xQDef, 0.5, 1.5, 1200, 1800)
+bQ0 = band_ratio(xQ0, 0.5, 1.5, 1200, 1800)
+check('TVF-Q 0 rings at cutoff', bQ0 > 1.6 * bDef,
+      'band %.3f vs default %.3f' % (bQ0, bDef))
 
 print()
 if fails:

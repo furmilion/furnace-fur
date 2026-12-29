@@ -116,11 +116,12 @@ static const int XP_SILENT_POS = 0x200; // inside the reserved head of bank 0 (n
 static const int XP_PACK_START = XP_BANK_DATA_BASE;
 
 // parked-open TVF filter: frequency coefficient ~0.85 (Chamberlin
-// f in Q19), damping ~0.56 - stable, mild presence (measured in
-// test/xp/probe_xp.cpp; the instrument filter controls are a later
-// glaze step)
+// f in Q19; XP_OPEN_TVF_F decodes to 446096), damping ~0.56 -
+// stable, mild presence (measured in test/xp/probe_xp.cpp). The
+// level-255 TVF-F chain target is this same coefficient.
 static const uint32_t XP_OPEN_TVF_F = 0x3b113;
 static const uint32_t XP_OPEN_TVF_Q = 0x48000;
+#define XP_OPEN_TVF_COEF 446096
 // fixed amp modulator for the product combine law; see ampForLevel
 static const uint32_t XP_AMP_MOD = 0x1fff0;
 // output staging: the 24-bit bus words are shifted down by this
@@ -140,11 +141,15 @@ struct XPRateEntry {
   uint16_t rate;
 };
 static XPRateEntry xpRateTable[256];
+// the slow families (pitch, TVF-F, TVF-Q, amp-mod) are serviced on
+// the slow counter: at interval 0 a service lands every 8 frames
+// (one slot in eight), then every 64/256/1024 frames - four times
+// the amp family's service periods, hence a second table with the
+// same T99 law.
+static XPRateEntry xpRateTableSlow[256];
 static bool xpRateTableInit = false;
 
-static void xpInitRateTable() {
-  if (xpRateTableInit) return;
-  static const int framesPerService[4] = {2, 16, 64, 256};
+static void xpFillRateTable(XPRateEntry* table, const int* framesPerService) {
   for (int b = 0; b < 256; b++) {
     double tFrames = 44100.0 * pow(2.0, (32.0 - (double)b) / 16.0);
     if (tFrames < 120.0) tFrames = 120.0;
@@ -160,9 +165,17 @@ static void xpInitRateTable() {
       if (r <= 4095) break;
       rate12 = 4095;
     }
-    xpRateTable[b].interval = (uint8_t)interval;
-    xpRateTable[b].rate = (uint16_t)rate12;
+    table[b].interval = (uint8_t)interval;
+    table[b].rate = (uint16_t)rate12;
   }
+}
+
+static void xpInitRateTable() {
+  if (xpRateTableInit) return;
+  static const int ampFramesPerService[4] = {2, 16, 64, 256};
+  static const int slowFramesPerService[4] = {8, 64, 256, 1024};
+  xpFillRateTable(xpRateTable, ampFramesPerService);
+  xpFillRateTable(xpRateTableSlow, slowFramesPerService);
   xpRateTableInit = true;
 }
 
@@ -337,15 +350,51 @@ void DivPlatformXP::stepEnvelopes() {
       chan[i].stageActive = false;
       chan[i].curLevel = -1;
       chan[i].curRate = -1;
+      chan[i].pitchActive = false;
+      chan[i].curPitchLevel = -1;
+      chan[i].curPitchRate = -1;
+      chan[i].tvfFActive = false;
+      chan[i].tvfQActive = false;
       continue;
     }
-    if (!chan[i].stageActive) continue;
-    int cur = (int)(v.ampCurrent_1e00 & ~1u);
-    int tgt = chan[i].curTargetAmp;
-    bool arrived = chan[i].rampDir > 0 ? (cur >= tgt) :
-      (chan[i].rampDir < 0 ? (cur <= tgt) : (cur == tgt));
-    if (arrived) {
-      advanceStage(i);
+    if (chan[i].stageActive) {
+      int cur = (int)(v.ampCurrent_1e00 & ~1u);
+      int tgt = chan[i].curTargetAmp;
+      bool arrived = chan[i].rampDir > 0 ? (cur >= tgt) :
+        (chan[i].rampDir < 0 ? (cur <= tgt) : (cur == tgt));
+      if (arrived) {
+        advanceStage(i);
+      }
+    }
+    if (chan[i].pitchActive) {
+      int cur = (int)(v.pitchCurrent_1b00 & ~1u);
+      int tgt = chan[i].curPitchTarget;
+      bool arrived = chan[i].pitchDir > 0 ? (cur >= tgt) :
+        (chan[i].pitchDir < 0 ? (cur <= tgt) : (cur == tgt));
+      if (arrived) {
+        advancePitchStage(i);
+      }
+    }
+    if (chan[i].tvfFActive) {
+      int cur = (int)(v.tvfFCurrent_1c00 & ~1u);
+      int tgt = chan[i].curTvfFTarget;
+      bool arrived = chan[i].tvfFDir > 0 ? (cur >= tgt) :
+        (chan[i].tvfFDir < 0 ? (cur <= tgt) : (cur == tgt));
+      if (arrived) {
+        advanceTvfFStage(i);
+      }
+    }
+    if (chan[i].tvfQActive) {
+      // TVF-Q currents can sit 2 units off the (multiple-of-4)
+      // target in the log ramp's quantum-4 correction; the
+      // direction-crossing test handles that (equality would hang)
+      int cur = (int)(v.tvfQCurrent_2100 & ~3u);
+      int tgt = chan[i].curTvfQTarget;
+      bool arrived = chan[i].tvfQDir > 0 ? (cur >= tgt) :
+        (chan[i].tvfQDir < 0 ? (cur <= tgt) : (cur == tgt));
+      if (arrived) {
+        advanceTvfQStage(i);
+      }
     }
   }
 }
@@ -358,6 +407,255 @@ void DivPlatformXP::rescaleStage(int ch) {
   if (chan[ch].curLevel < 0) return;
   int rate = chan[ch].curRate == 255 ? 255 : 0x7f;
   programEnv(ch, chan[ch].curLevel, rate);
+}
+
+// --- pitch/TVF slow ramp chains -------------------------------------------
+// Same stage-chain shape as the amp envelope, but on the slow ramp
+// families (pitch, TVF-F, TVF-Q), driven from key-on only (no
+// release variant). All ramp on the chip log curve through the slow
+// rate table (the same T99 law as the amp chain). Arrival is polled
+// on the ramp currents in stepEnvelopes(), like the amp chain.
+
+// pitch chain target: the packed pitch field is linear in log2
+// frequency (bits 14-17 = inverted octave shift, bits 0-13 = the
+// in-octave log2 mantissa), so adding units adds log2 units:
+// 256 units = 1/64 octave, level 128 = the note itself.
+static int pitchTargetForLevel(int base, int level) {
+  if (level < 0) level = 0;
+  if (level > 255) level = 255;
+  int tgt = base + (level - 128) * 256;
+  if (tgt < 0) tgt = 0;
+  if (tgt > 0x3fffe) tgt = 0x3fffe;
+  return tgt & ~1;
+}
+
+// TVF-F chain level -> encoded destination. The level is an
+// exponential coefficient law (64 = deep closed .. the parked-open
+// coefficient at 255); the encoding inverts the core's pitch-style
+// coefficient decode (inverted octave shift / mantissa index /
+// fraction), so the decoded coefficient lands within a few LSB of
+// the law's value.
+uint32_t DivPlatformXP::tvfFForLevel(int level) {
+  if (level < 0) level = 0;
+  if (level > 255) level = 255;
+  double coefD = 64.0 * pow((double)XP_OPEN_TVF_COEF / 64.0, (double)level / 255.0);
+  long coef = lround(coefD);
+  if (coef < 2) coef = 2;
+  coef &= ~1L;
+  // decoded = (((a+b) << 1) >> s) & ~1 with (a+b) in [262144, 524288):
+  // pick the octave shift s so coef << s lands in [524288, 1048576)
+  long shifted = coef;
+  int s = 0;
+  while (s < 15 && shifted < 524288) {
+    shifted <<= 1;
+    s++;
+  }
+  double sum = (double)shifted / 2.0; // the (a+b) interpolation target
+  double x = log2(sum / 262144.0) * 256.0;
+  if (x < 0.0) x = 0.0;
+  if (x > 255.99) x = 255.99;
+  int idx = (int)x;
+  int frac = (int)lround((x - (double)idx) * 64.0);
+  if (frac >= 64) { frac = 0; idx++; }
+  if (idx > 255) { idx = 255; frac = 63; }
+  uint32_t enc = ((uint32_t)(15 - s) << 14) | ((uint32_t)idx << 6) | (uint32_t)frac;
+  return enc & ~1u;
+}
+
+void DivPlatformXP::programPitchEnv(int ch, int level, int rate) {
+  if (level < 0) level = 0;
+  if (level > 255) level = 255;
+  if (rate < 0) rate = 0;
+  if (rate > 255) rate = 255;
+  int tgt = pitchTargetForLevel(chan[ch].pitchBase, level);
+  auto& v = xp->state().voices[ch];
+  int cur = (int)(v.pitchCurrent_1b00 & ~1u);
+  chan[ch].curPitchLevel = level;
+  chan[ch].curPitchRate = rate;
+  chan[ch].curPitchTarget = tgt;
+  chan[ch].pitchDir = tgt > cur ? 1 : (tgt < cur ? -1 : 0);
+  if (rate == 0) {
+    v.pitchDestination_1200 = (uint32_t)tgt;
+    v.pitchRamp_1700 = 0x20000;
+  } else if (rate == 255) {
+    v.pitchCurrent_1b00 = (uint32_t)tgt;
+    v.pitchDestination_1200 = (uint32_t)tgt;
+    v.pitchRamp_1700 = 0x20000;
+  } else {
+    xpInitRateTable();
+    v.pitchDestination_1200 = (uint32_t)tgt;
+    v.pitchRamp_1700 = (uint32_t)xpRateTableSlow[rate].rate |
+      ((uint32_t)xpRateTableSlow[rate].interval << 12);
+  }
+}
+
+void DivPlatformXP::programPitchStage(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  DivInstrumentXPEnvelope& env = ins->xp.pitch;
+  if (env.point.empty()) {
+    chan[ch].pitchActive = false;
+    return;
+  }
+  if (chan[ch].pitchPos < 0 || chan[ch].pitchPos >= (int)env.point.size()) chan[ch].pitchPos = (int)env.point.size() - 1;
+  const DivInstrumentXPPoint& p = env.point[chan[ch].pitchPos];
+  programPitchEnv(ch, p.level, p.rate);
+  chan[ch].pitchActive = chan[ch].curPitchRate != 0;
+}
+
+void DivPlatformXP::advancePitchStage(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  DivInstrumentXPEnvelope& env = ins->xp.pitch;
+  int& pos = chan[ch].pitchPos;
+  bool done = true;
+  if (!env.point.empty()) {
+    if (pos + 1 < (int)env.point.size()) {
+      pos++;
+      done = false;
+    } else if (env.loopEnd != 255 && env.loopEnd < (int)env.point.size() &&
+               env.loopStart <= env.loopEnd && env.loopStart < (int)env.point.size()) {
+      pos = env.loopStart;
+      done = false;
+    }
+  }
+  if (done) {
+    // chain finished: freeze the pitch where it is (held ramp)
+    chan[ch].pitchActive = false;
+    chan[ch].curPitchRate = 0;
+    auto& v = xp->state().voices[ch];
+    v.pitchDestination_1200 = (uint32_t)chan[ch].curPitchTarget;
+    v.pitchRamp_1700 = 0x20000;
+    return;
+  }
+  programPitchStage(ch);
+}
+
+void DivPlatformXP::programTvfFEnv(int ch, int level, int rate) {
+  if (level < 0) level = 0;
+  if (level > 255) level = 255;
+  if (rate < 0) rate = 0;
+  if (rate > 255) rate = 255;
+  uint32_t tgt = tvfFForLevel(level);
+  auto& v = xp->state().voices[ch];
+  int cur = (int)(v.tvfFCurrent_1c00 & ~1u);
+  chan[ch].curTvfFTarget = (int)tgt;
+  chan[ch].tvfFDir = (int)tgt > cur ? 1 : ((int)tgt < cur ? -1 : 0);
+  if (rate == 0) {
+    v.tvfFDestination_1300 = tgt;
+    v.tvfFRamp_1800 = 0x20000;
+  } else if (rate == 255) {
+    v.tvfFCurrent_1c00 = tgt;
+    v.tvfFDestination_1300 = tgt;
+    v.tvfFRamp_1800 = 0x20000;
+  } else {
+    xpInitRateTable();
+    v.tvfFDestination_1300 = tgt;
+    v.tvfFRamp_1800 = (uint32_t)xpRateTableSlow[rate].rate |
+      ((uint32_t)xpRateTableSlow[rate].interval << 12);
+  }
+}
+
+void DivPlatformXP::programTvfFStage(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  DivInstrumentXPEnvelope& env = ins->xp.tvfF;
+  if (env.point.empty()) {
+    chan[ch].tvfFActive = false;
+    return;
+  }
+  if (chan[ch].tvfFPos < 0 || chan[ch].tvfFPos >= (int)env.point.size()) chan[ch].tvfFPos = (int)env.point.size() - 1;
+  const DivInstrumentXPPoint& p = env.point[chan[ch].tvfFPos];
+  programTvfFEnv(ch, p.level, p.rate);
+  chan[ch].tvfFActive = p.rate != 0;
+}
+
+void DivPlatformXP::advanceTvfFStage(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  DivInstrumentXPEnvelope& env = ins->xp.tvfF;
+  int& pos = chan[ch].tvfFPos;
+  bool done = true;
+  if (!env.point.empty()) {
+    if (pos + 1 < (int)env.point.size()) {
+      pos++;
+      done = false;
+    } else if (env.loopEnd != 255 && env.loopEnd < (int)env.point.size() &&
+               env.loopStart <= env.loopEnd && env.loopStart < (int)env.point.size()) {
+      pos = env.loopStart;
+      done = false;
+    }
+  }
+  if (done) {
+    chan[ch].tvfFActive = false;
+    auto& v = xp->state().voices[ch];
+    v.tvfFDestination_1300 = (uint32_t)chan[ch].curTvfFTarget;
+    v.tvfFRamp_1800 = 0x20000;
+    return;
+  }
+  programTvfFStage(ch);
+}
+
+void DivPlatformXP::programTvfQEnv(int ch, int level, int rate) {
+  if (level < 0) level = 0;
+  if (level > 255) level = 255;
+  if (rate < 0) rate = 0;
+  if (rate > 255) rate = 255;
+  // the TVF-Q ramp steps in quanta of 4: the destination holds the
+  // internal value >> 2 (bit 0 is the ramp acknowledge flag)
+  int tgt = level << 12;
+  uint32_t dest = ((uint32_t)tgt >> 2) & ~1u;
+  auto& v = xp->state().voices[ch];
+  int cur = (int)(v.tvfQCurrent_2100 & ~3u);
+  chan[ch].curTvfQTarget = tgt;
+  chan[ch].tvfQDir = tgt > cur ? 1 : (tgt < cur ? -1 : 0);
+  if (rate == 0) {
+    v.tvfQDestination_1100 = dest;
+    v.tvfQRamp_1600 = 0x20000;
+  } else if (rate == 255) {
+    v.tvfQCurrent_2100 = (uint32_t)tgt;
+    v.tvfQDestination_1100 = dest;
+    v.tvfQRamp_1600 = 0x20000;
+  } else {
+    xpInitRateTable();
+    v.tvfQDestination_1100 = dest;
+    v.tvfQRamp_1600 = (uint32_t)xpRateTableSlow[rate].rate |
+      ((uint32_t)xpRateTableSlow[rate].interval << 12);
+  }
+}
+
+void DivPlatformXP::programTvfQStage(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  DivInstrumentXPEnvelope& env = ins->xp.tvfQ;
+  if (env.point.empty()) {
+    chan[ch].tvfQActive = false;
+    return;
+  }
+  if (chan[ch].tvfQPos < 0 || chan[ch].tvfQPos >= (int)env.point.size()) chan[ch].tvfQPos = (int)env.point.size() - 1;
+  const DivInstrumentXPPoint& p = env.point[chan[ch].tvfQPos];
+  programTvfQEnv(ch, p.level, p.rate);
+  chan[ch].tvfQActive = p.rate != 0;
+}
+
+void DivPlatformXP::advanceTvfQStage(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  DivInstrumentXPEnvelope& env = ins->xp.tvfQ;
+  int& pos = chan[ch].tvfQPos;
+  bool done = true;
+  if (!env.point.empty()) {
+    if (pos + 1 < (int)env.point.size()) {
+      pos++;
+      done = false;
+    } else if (env.loopEnd != 255 && env.loopEnd < (int)env.point.size() &&
+               env.loopStart <= env.loopEnd && env.loopStart < (int)env.point.size()) {
+      pos = env.loopStart;
+      done = false;
+    }
+  }
+  if (done) {
+    chan[ch].tvfQActive = false;
+    auto& v = xp->state().voices[ch];
+    v.tvfQDestination_1100 = ((uint32_t)chan[ch].curTvfQTarget >> 2) & ~1u;
+    v.tvfQRamp_1600 = 0x20000;
+    return;
+  }
+  programTvfQStage(ch);
 }
 
 // --- pitch ----------------------------------------------------------------
@@ -386,10 +684,32 @@ void DivPlatformXP::writePitch(int ch) {
   if (kk > 16383) kk = 16383;
   uint32_t P = ((uint32_t)(15 - s) << 14) | (uint32_t)kk;
   P &= ~1u; // destination bit 0 is the ramp acknowledge flag
+  chan[ch].pitchBase = (int)P;
   auto& v = xp->state().voices[ch];
-  v.pitchCurrent_1b00 = P;
-  v.pitchDestination_1200 = P;
-  v.pitchRamp_1700 = 0x20000; // hold (static pitch per note)
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  if (ins->xp.pitch.point.empty() || chan[ch].curPitchLevel < 0) {
+    // no pitch chain (or key-on, before stage 0 programs): static
+    // pitch, written straight into the current register
+    v.pitchCurrent_1b00 = P;
+    v.pitchDestination_1200 = P;
+    v.pitchRamp_1700 = 0x20000; // hold
+    return;
+  }
+  // pitch chain running: reprogram the running stage onto the new
+  // base pitch (the envelope keeps running; a hold/snap stage snaps
+  // so the note change is not lost). pitchActive is left untouched,
+  // exactly like the amp chain's rescale.
+  int rate = chan[ch].curPitchRate;
+  if (rate == 0 || rate == 255) {
+    int tgt = pitchTargetForLevel((int)P, chan[ch].curPitchLevel);
+    v.pitchCurrent_1b00 = (uint32_t)tgt;
+    v.pitchDestination_1200 = (uint32_t)tgt;
+    v.pitchRamp_1700 = 0x20000;
+    chan[ch].curPitchTarget = tgt;
+    chan[ch].pitchDir = 0;
+  } else {
+    programPitchEnv(ch, chan[ch].curPitchLevel, rate);
+  }
 }
 
 // --- sample registers / key-on ---------------------------------------------
@@ -475,6 +795,17 @@ void DivPlatformXP::keyOnChip(int ch) {
   chan[ch].curRate = -1;
   chan[ch].lastOutVol = -1;
   chan[ch].noteAge = 0;
+  chan[ch].pitchPos = 0;
+  chan[ch].curPitchLevel = -1;
+  chan[ch].curPitchRate = -1;
+  chan[ch].pitchActive = false;
+  chan[ch].pitchDir = 0;
+  chan[ch].tvfFPos = 0;
+  chan[ch].tvfFActive = false;
+  chan[ch].tvfFDir = 0;
+  chan[ch].tvfQPos = 0;
+  chan[ch].tvfQActive = false;
+  chan[ch].tvfQDir = 0;
   // stop the voice first (parks it if launched), program every
   // register, then launch through the release mask
   parkVoice(ch);
@@ -482,7 +813,8 @@ void DivPlatformXP::keyOnChip(int ch) {
   writeSampleRegs(ch, false);
   writePitch(ch);
   auto& v = xp->state().voices[ch];
-  // parked-open TVF filter (held ramps)
+  // TVF filter start position: parked open (held ramps); the
+  // chains below ramp away from here when programmed
   v.tvfFCurrent_1c00 = XP_OPEN_TVF_F;
   v.tvfFDestination_1300 = XP_OPEN_TVF_F;
   v.tvfFRamp_1800 = 0x20000;
@@ -491,6 +823,12 @@ void DivPlatformXP::keyOnChip(int ch) {
   v.tvfQRamp_1600 = 0x20000;
   v.tvfFCoefficient_2200 = 0; // decoded by the initialize phase
   programStage(ch);
+  {
+    DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+    if (!ins->xp.pitch.point.empty()) programPitchStage(ch);
+    if (!ins->xp.tvfF.point.empty()) programTvfFStage(ch);
+    if (!ins->xp.tvfQ.point.empty()) programTvfQStage(ch);
+  }
   if (chan[ch].curRate == 255 && chan[ch].curLevel >= 0) {
     // snap attack: seed the TVA gain at the target so the attack
     // does not swell through the gain smoothing (firmware seeds
@@ -510,6 +848,11 @@ void DivPlatformXP::cutChip(int ch) {
   chan[ch].stageActive = false;
   chan[ch].curLevel = -1;
   chan[ch].curRate = -1;
+  chan[ch].pitchActive = false;
+  chan[ch].curPitchLevel = -1;
+  chan[ch].curPitchRate = -1;
+  chan[ch].tvfFActive = false;
+  chan[ch].tvfQActive = false;
   parkVoice(ch);
 }
 

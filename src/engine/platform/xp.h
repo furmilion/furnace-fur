@@ -39,14 +39,17 @@
 // not loaded and its voice points at a silent zero region (silence,
 // never a fallback sound).
 //
-// The instrument's stage chain (DivInstrumentXP) drives the chip amp
-// ramp registers (destination + rate): a stage completes when the
-// amp current reaches its target, polled once per rendered sample
-// (the same sequencer shape as the LP platform). Rate 0xff snaps,
-// rate 0 holds. The pitch register is written directly per note
-// (held ramp); the TVF filter is parked open. The effects DSP runs
-// a two-word passthrough program (ioCtrl=1 emits the mixer words on
-// serial bus A), so the audible path is voices -> mixer -> bus.
+// The instrument's stage chains (DivInstrumentXP) drive the chip
+// ramp registers (destination + control word): a stage completes
+// when the ramp current reaches its target, polled once per rendered
+// sample (the same sequencer shape as the LP platform). Rate 0xff
+// snaps, rate 0 holds. The amp chain uses the fast amp ramp; the
+// pitch / TVF-F / TVF-Q chains (empty by default) use the slow-
+// counter ramp families. With no pitch chain the pitch register is
+// written directly per note (held ramp); with no TVF chains the
+// filter stays parked open. The effects DSP runs a two-word
+// passthrough program (ioCtrl=1 emits the mixer words on serial bus
+// A), so the audible path is voices -> mixer -> bus.
 //
 // OFF cuts the voice dead (release mask); === runs the release
 // chain, then parks the voice (same rule as GP/LA32/LP).
@@ -70,6 +73,21 @@ class DivPlatformXP: public DivDispatch {
       int lastOutVol;     // outVol at the last stage programming
       int noteAge;        // rendered samples since key-on
       int endCell;        // end cell of the currently sounding sample
+      int pitchPos;       // pitch chain position
+      int pitchBase;      // packed base pitch (from writePitch)
+      int curPitchLevel;  // level byte of the running pitch stage, -1 = none yet
+      int curPitchRate;   // rate byte of the running pitch stage
+      int curPitchTarget; // programmed pitch target (packed), arrival test
+      int pitchDir;       // +1/-1/0 pitch ramp direction of the running stage
+      bool pitchActive;   // a pitch stage with rate != 0 is in flight
+      int tvfFPos;        // TVF-F chain position
+      int curTvfFTarget;  // programmed TVF-F target (encoded), arrival test
+      int tvfFDir;
+      bool tvfFActive;
+      int tvfQPos;        // TVF-Q chain position
+      int curTvfQTarget;  // programmed TVF-Q target (internal units), arrival test
+      int tvfQDir;
+      bool tvfQActive;
       Channel(bool linear=true):
         SharedChannel(127,linear),
         macroVolMul(255),
@@ -88,7 +106,22 @@ class DivPlatformXP: public DivDispatch {
         stageActive(false),
         lastOutVol(-1),
         noteAge(0),
-        endCell(0) {}
+        endCell(0),
+        pitchPos(0),
+        pitchBase(0),
+        curPitchLevel(-1),
+        curPitchRate(-1),
+        curPitchTarget(0),
+        pitchDir(0),
+        pitchActive(false),
+        tvfFPos(0),
+        curTvfFTarget(0),
+        tvfFDir(0),
+        tvfFActive(false),
+        tvfQPos(0),
+        curTvfQTarget(0),
+        tvfQDir(0),
+        tvfQActive(false) {}
     };
     Channel chan[64];
     DivDispatchOscBuffer* oscBuf[64];
@@ -133,6 +166,21 @@ class DivPlatformXP: public DivDispatch {
     void advanceStage(int ch);
     void stepEnvelopes();
     void rescaleStage(int ch);
+    // pitch/TVF chains (slow ramp families, same stage shape as the
+    // amp chain but without a release variant). level->target laws:
+    // pitch = base + (level-128)*256 packed units (1/64 octave per
+    // step); TVF-F = exponential cutoff byte (255 = parked-open
+    // coefficient); TVF-Q = damping byte << 12 (72 = parked default).
+    void programPitchEnv(int ch, int level, int rate);
+    void programPitchStage(int ch);
+    void advancePitchStage(int ch);
+    void programTvfFEnv(int ch, int level, int rate);
+    void programTvfFStage(int ch);
+    void advanceTvfFStage(int ch);
+    void programTvfQEnv(int ch, int level, int rate);
+    void programTvfQStage(int ch);
+    void advanceTvfQStage(int ch);
+    static uint32_t tvfFForLevel(int level);
     void keyOnChip(int ch);
     void cutChip(int ch);
     void releaseChip(int ch);
