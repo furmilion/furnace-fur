@@ -1094,6 +1094,14 @@ unsigned short DivPlatformLA32::getPan(int chan) {
   return (l << 8) | r;
 }
 
+void DivPlatformLA32::getPaired(int ch, std::vector<DivChannelPair>& ret) {
+  if (chan[ch].effRing) {
+    if (!(ch%2)) {
+      ret.push_back(DivChannelPair(_("ring"),ch-1));
+	}
+  }
+}
+
 DivDispatchOscBuffer* DivPlatformLA32::getOscBuffer(int ch) {
   return oscBuf[ch];
 }
