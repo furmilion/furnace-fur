@@ -370,6 +370,22 @@ r = rms(x, 0.5, 1.5)
 check('sample in bank 2 plays (64 MiB ROM)', r > 2500.0 and abs(f / 352.8 - 1) < 0.02,
       'measured %.2f Hz rms %.1f' % (f, r))
 
+# --- chip-select reach: sample in CS4 (past the 64 MiB mark) plays --------
+# 64 zero-filled 600000-byte LDPCM loops each waste a whole 1 MiB bank
+# (600012 cells > half a bank, so the next sample always hops), putting
+# sample 65 in bank 64 = CS4 bank0 - unreachable with the old 4-CS map.
+fillData = bytes(600000)
+csList = [{'data': fillData, 'rate': 44100, 'loop': (0, 600000, 0), 'depth': 19}
+          for _ in range(64)]
+csList.append({'data': sine(600000, 4800), 'rate': 44100, 'loop': (0, 600000, 0)})
+csMap = [0] * 180
+csMap[108] = (108, 64)
+x = render_case('bank64', note_rows(108), sampleList=csList, noteMap=csMap, volCmd=0xff)
+f = peak_freq(x, 0.5, 1.5)
+r = rms(x, 0.5, 1.5)
+check('sample in CS4 (bank 64) plays (128 MiB ROM)', r > 2500.0 and abs(f / 352.8 - 1) < 0.02,
+      'measured %.2f Hz rms %.1f' % (f, r))
+
 print()
 if fails:
     print('FAILURES:', ', '.join(fails))
