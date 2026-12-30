@@ -352,6 +352,7 @@ const char* cmdName[]={
   "GP_VOLUME_RAMP_TARGET",
   "GP_DSP_REG_SEL",
   "GP_DSP_REG_VAL",
+  "GP_CUTOFF_SLIDE",
   "LA32_MODE",
   "LA32_PULSE_WIDTH",
   "LA32_RAMP_B_RATE",

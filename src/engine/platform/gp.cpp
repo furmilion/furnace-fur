@@ -233,6 +233,7 @@ void DivPlatformGP::keyOnChip(int ch) {
   chan[ch].volRampArmed=false;
   chan[ch].cutRampRate=0;
   chan[ch].volRampRate=0;
+  chan[ch].cutSlide=0;
   writeRam2(ch,GP_R2_VOL1LEVEL,(unsigned short)(ins->gp.volInit<<7));
   writeRam2(ch,GP_R2_CUTOFFLEVEL,(unsigned short)(ins->gp.cutInit<<7));
   // levels to hold while the envelopes are off (see the "Use envelope"
@@ -1120,6 +1121,20 @@ void DivPlatformGP::tick(bool sysTick) {
     // running them earlier (like the volume/pan/send macros above) would
     // make their first step on a note row a no-op.
     applyFilterMacros(i);
+    // 1Bxx/1Cxx cutoff slide: move the cutoff level by the signed
+    // per-tick amount. like repeated 13xx, the first step that actually
+    // moves stops the cutoff chain/sweep for this note. runs after the
+    // key-on handling and the filter macros, so this tick's macro-written
+    // level is the base (a slide armed on the note row itself is dropped
+    // by the key-on reset, like 15xx/16xx).
+    if (sysTick && chan[i].cutSlide!=0 && chan[i].active) {
+      const gpLib::GP::Regs& r=gp.regs();
+      int level=(r.ram2[i][GP_R2_CUTOFFLEVEL]&0x7fff)>>7;
+      int v=level+chan[i].cutSlide;
+      if (v<0) v=0;
+      if (v>255) v=255;
+      if (v!=level) setCutoffLevel(i,(unsigned char)v);
+    }
   }
 }
 
@@ -1325,6 +1340,12 @@ int DivPlatformGP::dispatch(DivCommand c) {
       }
       break;
     }
+    case DIV_CMD_GP_CUTOFF_SLIDE:
+      // 1Bxx/1Cxx: filter cutoff slide, xx units per tick (value2 =
+      // direction); xx=00 stops the slide. applied in tick(), like
+      // repeated 13xx; lasts until the next note (keyOnChip resets)
+      chan[c.chan].cutSlide=c.value*c.value2;
+      break;
     case DIV_CMD_GP_VOLUME_RAMP_SPEED:
       // 17xx: set the volume ramp speed (see setVolRampSpeed, shared with
       // the Volume Ramp Speed macro)

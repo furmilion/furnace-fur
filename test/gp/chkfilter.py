@@ -7,6 +7,7 @@
 #   16xx: Set filter ramp target                  -> TVfCutoff target byte
 #   17xx: Set volume ramp speed (Vol1 envelope)   -> TVfVolume1 rate byte
 #   18xx: Set volume ramp target (Vol1 envelope)  -> TVfVolume1 target byte
+#   1Bxx/1Cxx: Filter cutoff slide up/down        -> level +- xx per tick
 #
 # Semantics under test (chosen by the user):
 #   * 13xx sets the cutoff directly and stops any running sweep.
@@ -394,7 +395,33 @@ def main():
     print('  RMS after up-sweep=%.1f  RMS after down-sweep=%.1f'%(rUp,rDn))
     check(rUp>1000 and rDn<rUp/2,'the volume sweep must rise and then fall again')
 
-    print('PASS: GP filter/volume effects 13xx-18xx verified' if ok else 'FAIL')
+    # ---- S13: 1Bxx cutoff slide up + stop with xx=00 -----------------------
+    print('== S13: 1Bxx cutoff slide up, stopped mid-way by 1B00 ==')
+    # +4/tick = +24/row from the dark 0x20 start; unstopped it saturates
+    mUp=M('s13_up',rows=[{'note':True},{'fx':[(0x1B,0x04)]}]+[{}]*12,**DARK)
+    mStop=M('s13_stop',rows=[{'note':True},{'fx':[(0x1B,0x04)]},{'fx':[(0x1B,0x00)]}]+[{}]*11,**DARK)
+    mCtl=M('s13_ctl',rows=[{'note':True}]+[{}]*13,**DARK)
+    hUpE=hf_power(mUp.L,0.18,0.3); hUpL=hf_power(mUp.L,1.25,1.55)
+    hStM=hf_power(mStop.L,0.42,0.66); hStL=hf_power(mStop.L,1.25,1.55)
+    hCtL=hf_power(mCtl.L,1.25,1.55)
+    print('  slide-up early=%.3g late=%.3g  stopped mid=%.3g late=%.3g  dark ctl=%.3g'%(
+      hUpE,hUpL,hStM,hStL,hCtL))
+    check(hUpL>hUpE*5,'1Bxx must keep opening the filter over time')
+    check(hStL<hUpL/3 and hStL>hCtL*3,'1B00 must stop the slide mid-way (partly open, not saturated)')
+    check(0.4<hStL/max(hStM,1e-30)<2.5,'a stopped slide must hold its level')
+
+    # ---- S14: 1Cxx slide down + next note resets ---------------------------
+    print('== S14: 1Cxx cutoff slide down; next note resets ==')
+    mDn=M('s14_dn',rows=[{'note':True},{'fx':[(0x1C,0x04)]}]+[{}]*12,**OPEN)
+    mRs=M('s14_rst',rows=[{'note':True},{'fx':[(0x1C,0x08)]}]+[{}]*6+[{'note':True}]+[{}]*5,**OPEN)
+    hDnE=hf_power(mDn.L,0.18,0.3); hDnL=hf_power(mDn.L,1.25,1.55)
+    hPre=hf_power(mRs.L,0.72,0.9); hPost=hf_power(mRs.L,1.15,1.4)
+    print('  slide-down early=%.3g late=%.3g  before re-note=%.3g after=%.3g'%(
+      hDnE,hDnL,hPre,hPost))
+    check(hDnL<hDnE/4,'1Cxx must keep closing the filter over time')
+    check(hPost>hPre*3,'the next note must stop the slide and re-apply the instrument filter')
+
+    print('PASS: GP filter/volume effects 13xx-18xx + 1Bxx/1Cxx slides verified' if ok else 'FAIL')
     return 0 if ok else 1
 
 if __name__=='__main__':

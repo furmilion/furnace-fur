@@ -25,6 +25,7 @@ the sample playback clock is `24000000/725` = `33103.448 Hz`, which is also the 
   - `BA` is instant, `FF` is the slowest, `00` freezes the ramp.
 - `16xx`: **set filter ramp target.** `xx` may be a value between `00` and `FF`.
   - while a ramp is running this retargets it; when idle it sets the cutoff directly.
+- `1Bxx`/`1Cxx`: **filter cutoff slide up/down.** moves the cutoff level by `xx` per tick (like the C64 slides); `xx=00` stops the slide. the first step that actually moves stops the instrument's cutoff envelope for the rest of the note, and the slide lasts until the next note.
 - `17xx`: **set volume ramp speed.** `xx` is a raw chip rate byte, same values as `15xx`.
 - `18xx`: **set volume ramp target.** `xx` may be a value between `00` and `FF`. same rules as `16xx`.
 - `19xx`: **select DSP effect register byte.** `xx` is the byte index in the effects program:

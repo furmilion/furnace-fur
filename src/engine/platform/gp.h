@@ -36,10 +36,11 @@ class DivPlatformGP: public DivDispatch {
       // first note-on; once a pattern effect (11xx/12xx) or a macro has set
       // them, note-on no longer resets them.
       bool sendsSet;
-      // TV ramp state driven by the 13xx-18xx pattern effects: the pattern
-      // can take over the cutoff/volume sweep within a note. key-on resets
-      // all of it and re-applies the instrument's filter and envelopes, so
-      // the effects last until the next note.
+      // TV ramp state driven by the 13xx-18xx pattern effects (and the
+      // 1Bxx/1Cxx cutoff slide): the pattern can take over the
+      // cutoff/volume sweep within a note. key-on resets all of it and
+      // re-applies the instrument's filter and envelopes, so the effects
+      // last until the next note.
       bool cutRampManual; // the pattern owns the cutoff ramp (chain stopped)
       bool cutRampArmed; // 15xx armed a ramp from idle: the next 16xx sweeps
       bool volRampManual; // same pair for the volume (Vol1) ramp
@@ -67,6 +68,7 @@ class DivPlatformGP: public DivDispatch {
       // 15xx/17xx armed with, kept here because the chip register is pinned
       // to the instant rate whenever a ramp is at rest (see gp.cpp)
       unsigned char cutRampRate, volRampRate;
+      int cutSlide;         // 1Bxx/1Cxx signed per-tick cutoff delta, 0 = stopped
       // the TV levels to hold while the corresponding envelope is disabled
       // (the "Use envelope" checkbox off): seeded from the instrument's init
       // level at key-on and then driven by the Cutoff / Volume Ramp Target
@@ -110,7 +112,7 @@ class DivPlatformGP: public DivDispatch {
         envSettleBand(1),
         cutSettleBand(1),
         inRelease(false),
-        envInitPending(false), cutRampRate(0), volRampRate(0),
+        envInitPending(false), cutRampRate(0), volRampRate(0), cutSlide(0),
         cutHoldReg(0), cutHold(0), volHold(0), cutIndexHeld(false) {}
     };
     Channel chan[28];
