@@ -1,6 +1,6 @@
 # Roland XP
 
-the Roland XP PCM sound engine of the SC-88 series and the JV-1080/JV-2080. the chip shares the 384x12-bit interpolation ROM of the GP/LP engines; its per-voice TVF filter is driven by envelope chains here (low-pass mode, parked wide open by default), while the effects DSP still runs a fixed passthrough.
+the Roland XP PCM sound engine of the SC-88 series and the JV-1080/JV-2080. the chip shares the 384x12-bit interpolation ROM of the GP/LP engines; its per-voice TVF filter is driven by envelope chains here (parked wide open by default; the filter mode is selectable per instrument), while the effects DSP still runs a fixed passthrough.
 
 this chip features:
 
@@ -17,8 +17,9 @@ each voice has the chip's amplitude envelope, sequenced here by stage chains: st
 besides the amplitude envelope, each voice has three more hardware ramp chains, all run from key-on with the same (level, rate) stage shape (optional loop region; no release variant - a plain `OFF` still cuts the voice, and `===` only runs the amplitude release chain):
 
 - **pitch**: a pitch offset relative to the played note. level `128` is the note itself and each level step is 1/64 octave (`255` = +2 octaves, `0` = -2 octaves), so this is the classic pitch-envelope (attack glide, drop, vibrato-by-loop) control. pattern pitch effects (slides, tone portamento, vibrato) still move the base note while the chain runs, and the offset rides on top. with the chain off (the default), pitch is static per note and effects write the pitch register directly.
-- **filter cutoff (TVF-F)**: the low-pass cutoff, an exponential level law (`255` = fully open - the parked position the sweep starts from - `0` = closed).
+- **filter cutoff (TVF-F)**: the state-variable filter's cutoff, an exponential level law (`255` = fully open - the parked position the sweep starts from - `0` = closed).
 - **filter damping (TVF-Q)**: a linear damping byte (`72` = the default parked position, `0` = ringing resonance at the cutoff, `255` = heavily damped).
+- **filter mode**: which output of the filter feeds the voice - low-pass (the default), band-pass, high-pass, or high-pass minus low-pass (both sides of the cutoff pass, with emphasis at the cutoff itself). selectable per instrument on the Filter tab; it applies from key-on and at once on instrument change, and the cutoff/damping envelopes sweep the same way in every mode.
 
 every stage of every chain picks its ramp curve: **exponential** (the chip log ramp - fast start, slow settle), **linear** (constant speed; the chip captures the step at stage start), and on the amp chains also **trunk** (the chip's velocity-mode decay: accelerating fall to silence with the level ignored - the firmware's release shape). the rate byte's stage-time law is duration-matched across curves (a linear stage crosses its distance in about the time the exponential stage would take to reach 99%), and the editor captions plus the envelope graphs show the per-curve times. rate `FF` snaps, `00` holds (both ignore the curve). the TVF damping ramp has no linear mode in hardware (no step register), so it is exponential-only.
 
@@ -34,7 +35,7 @@ the standard tracker pitch and volume effects apply: pitch slides (`01`/`02`), t
 
 the emulated core is a faithful model of the chip, and much of it is not wired up in this platform yet (the volume/pitch/filter envelope chains above drive all three hardware ramp curves - exponential, linear and the amp trunk velocity mode):
 
-- the per-voice **TVF filter modes and structures**: cutoff and damping each have their own hardware envelope ramp (above), but only the low-pass mode is used here - the band-pass/high-pass modes and the paired-voice structures that cascade two voices' filters (with a booster gain and a ring modulator variant) for stereo patches are not exposed yet
+- the per-voice **TVF filter structures**: the band-pass/high-pass/HP-LP modes are selectable per instrument (above), but the paired-voice structures that cascade two voices' filters (with a booster gain and a ring modulator variant) for stereo patches are not exposed yet
 - the **amp modulator**: a second amplitude envelope per voice, multiplied with the volume envelope (tremolo-style chains). here it is held constant
 - the chip's **effects DSP** with its reverb/chorus/delay programs and the extra mixer sends that feed them. here the DSP runs a fixed passthrough, so there are no built-in effects yet
 - the per-voice coarse **wave gain** steps

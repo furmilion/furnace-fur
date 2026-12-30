@@ -919,6 +919,10 @@ void DivPlatformXP::keyOnChip(int ch) {
   v.tvfQCurrent_2100 = XP_OPEN_TVF_Q;
   v.tvfQDestination_1100 = XP_OPEN_TVF_Q;
   v.tvfQRamp_1600 = 0x20000;
+  // TVF filter mode from the instrument (single-voice structures
+  // only: the paired-structure bits stay clear)
+  v.filterConfig_2000 =
+    ((uint32_t)(parent->getIns(chan[ch].ins, DIV_INS_XP)->xp.filterMode & 3) << 10);
   v.tvfFCoefficient_2200 = 0; // decoded by the initialize phase
   programStage(ch);
   {
@@ -1078,11 +1082,14 @@ void DivPlatformXP::tick(bool sysTick) {
     if (chan[i].insChanged) {
       // instrument change on a sounding voice: re-resolve the sample
       // and reprogram the sample registers + pitch (the envelope
-      // keeps running; the new chains apply from the next note)
+      // keeps running; the new chains apply from the next note). the
+      // filter mode is a static tap selection and applies at once.
       refreshSample(i);
       if (chan[i].voiceOn) {
         writeSampleRegs(i, true);
         writePitch(i);
+        xp->state().voices[i].filterConfig_2000 =
+          ((uint32_t)(parent->getIns(chan[i].ins, DIV_INS_XP)->xp.filterMode & 3) << 10);
       }
       chan[i].insChanged = false;
     }

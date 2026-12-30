@@ -15,6 +15,7 @@
 #   * pitch envelope chain (XP feature v2) glides in log pitch space
 #   * TVF cutoff chain closes/opens the low-pass (feature v2)
 #   * TVF Q chain rings at the cutoff with zero damping (feature v2)
+#   * TVF filter modes LP/BP/HP/HP-LP (feature v4)
 #   * linear pitch glide and linear amp attack (feature v3 curves)
 #   * trunk-curve release decays to silence (feature v3 curves)
 #   * TVF-F linear sweep opens (feature v3 curves)
@@ -57,7 +58,7 @@ def build_fur(path, rows,
               noteMap=None, useSampleFlag=True, macros=(),
               featVer=1, pitch=(), pitchLoop=(255, 255),
               tvfF=(), tvfFLoop=(255, 255),
-              tvfQ=(), tvfQLoop=(255, 255)):
+              tvfQ=(), tvfQLoop=(255, 255), filterMode=0):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
         samples = sampleList
@@ -102,6 +103,9 @@ def build_fur(path, rows,
         xpfeat += (chain_bytes(pitch, pitchLoop[0], pitchLoop[1], wide) +
                    chain_bytes(tvfF, tvfFLoop[0], tvfFLoop[1], wide) +
                    chain_bytes(tvfQ, tvfQLoop[0], tvfQLoop[1], wide))
+    if featVer >= 4:
+        # v4: the TVF filter mode byte (0 LP, 1 BP, 2 HP, 3 HP-LP)
+        xpfeat += bytes([filterMode & 3])
     ins2 = struct.pack('<HBB', 260, 71, 0) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
@@ -234,6 +238,15 @@ def band_ratio(x, t0, t1, lo, hi):
     tot = pw.sum()
     if tot <= 0: return 0.0
     return float(pw[(fr >= lo) & (fr <= hi)].sum() / tot)
+
+def band_power(x, t0, t1, lo, hi):
+    # absolute spectral power inside [lo,hi] Hz (same input across
+    # renders makes cross-mode comparison meaningful)
+    a = int(t0 * SR); b = int(t1 * SR)
+    seg = x[a:b] * np.hanning(b - a)
+    pw = np.abs(np.fft.rfft(seg)) ** 2
+    fr = np.fft.rfftfreq(len(seg), 1.0 / SR)
+    return float(pw[(fr >= lo) & (fr <= hi)].sum())
 
 def render_case(tag, rows, **kw):
     fur = os.path.join('/tmp', 'xp_%s.fur' % tag)
@@ -544,6 +557,52 @@ bDef = band_ratio(xQDef, 0.5, 1.5, 1200, 1800)
 bQ0 = band_ratio(xQ0, 0.5, 1.5, 1200, 1800)
 check('TVF-Q 0 rings at cutoff', bQ0 > 1.6 * bDef,
       'band %.3f vs default %.3f' % (bQ0, bDef))
+
+# --- TVF filter modes (feature v4) -------------------------------------------
+# noise through a ~1.5 kHz cutoff (level 215 snapped), parked damping:
+# LP passes the lows, HP passes the highs, BP passes only the middle,
+# HP-LP passes both skirts with emphasis at the cutoff. the mode byte
+# rides at the end of the v4 feature; v2/v3 renders stay low-pass.
+def _mode_case(tag, mode):
+    return render_case(tag, note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                       featVer=4, tvfF=((215, 0xff),), filterMode=mode)
+xLP = _mode_case('fmode_lp', 0)
+xBP = _mode_case('fmode_bp', 1)
+xHP = _mode_case('fmode_hp', 2)
+xNT = _mode_case('fmode_nt', 3)
+def _bands(x):
+    return (band_ratio(x, 0.5, 1.5, 100, 700),
+            band_ratio(x, 0.5, 1.5, 1200, 1800),
+            band_ratio(x, 0.5, 1.5, 6000, 20000),
+            band_ratio(x, 0.5, 1.5, 1350, 1650))  # narrow band at fc~1.49k
+lpLo, lpMid, lpHi, lpNar = _bands(xLP)
+bpLo, bpMid, bpHi, bpNar = _bands(xBP)
+hpLo, hpMid, hpHi, hpNar = _bands(xHP)
+ntLo, ntMid, ntHi, ntNar = _bands(xNT)
+print('  modes LP lo/mid/hi %.3f/%.3f/%.3f  BP %.3f/%.3f/%.3f  HP %.3f/%.3f/%.3f  NT %.3f/%.3f/%.3f (narrow LP %.3f BP %.3f NT %.3f)' % (
+    lpLo, lpMid, lpHi, bpLo, bpMid, bpHi, hpLo, hpMid, hpHi, ntLo, ntMid, ntHi, lpNar, bpNar, ntNar))
+check('TVF mode HP passes HF, cuts LF', hpHi > 3.0 * lpHi and hpLo < 0.35 * lpLo,
+      'hp hi %.3f vs lp %.3f, hp lo %.3f vs lp %.3f' % (hpHi, lpHi, hpLo, lpLo))
+# BP: the spectrum concentrates in the cutoff band (both skirts cut)
+bpConc = bpMid / max(bpLo + bpMid + bpHi, 1e-30)
+lpConc = lpMid / max(lpLo + lpMid + lpHi, 1e-30)
+check('TVF mode BP passes the cutoff band only',
+      bpConc > 0.85 and bpConc > 1.15 * lpConc and bpLo < 0.2 * lpLo and bpHi < 0.25 * hpHi,
+      'bp conc %.2f vs lp %.2f' % (bpConc, lpConc))
+# HP-LP (high-pass minus low-pass): both skirts pass (like LP below
+# the cutoff, like HP above it) with an emphasis peak at fc itself -
+# measured absolute powers: narrow band ~4x LP, lows ~LP level
+lpPowNar = band_power(xLP, 0.5, 1.5, 1350, 1650)
+ntPowNar = band_power(xNT, 0.5, 1.5, 1350, 1650)
+lpPowLo = band_power(xLP, 0.5, 1.5, 100, 700)
+ntPowLo = band_power(xNT, 0.5, 1.5, 100, 700)
+print('  HP-LP absolute powers vs LP: narrow %.3g/%.3g lo %.3g/%.3g' % (
+    ntPowNar, lpPowNar, ntPowLo, lpPowLo))
+check('TVF mode HP-LP passes both skirts, emphasizes fc',
+      ntPowNar > 2.0 * lpPowNar and ntHi > 3.0 * lpHi
+      and 0.3 * lpPowLo < ntPowLo < 3.0 * lpPowLo,
+      'nt narrow power %.3g vs lp %.3g' % (ntPowNar, lpPowNar))
+check('TVF modes all sound', all(rms(x, 0.5, 1.5) > 100 for x in (xLP, xBP, xHP, xNT)), '')
 
 # --- ramp curves (feature v3) ---------------------------------------------------
 # linear pitch: constant speed in log-pitch space - midway through

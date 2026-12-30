@@ -101,7 +101,11 @@ slot (`decodeTvfCoefficient`, mantissa table
 `round(0x4000 * 2^(i/256))`, Q19; products use the top 16 bits,
 low nibble dropped); Q current is the damping (quantum 4).
 Modes (`filterConfig.modeMask`): 0 = LP, 1 = BP, 2 = HP,
-3 = HP-LP. Beware: coefficients near the maximum self-oscillate
+3 = HP-LP. The wrapper exposes the mode per instrument (feature
+v4 byte, Filter tab combo) and writes it into
+`filterConfig_2000` at key-on (and on instrument change);
+structures stay single-voice. Beware: coefficients near the
+maximum self-oscillate
 (measured in the probe — the parked-open values F=0x3b113,
 Q=0x48000 are stable).
 

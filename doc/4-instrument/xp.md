@@ -30,7 +30,8 @@ the volume envelope stages. each stage is a target level (`0` to `255`) and a ra
 
 both TVF chains live on this one tab, side by side so both stay visible (the cutoff graph's right edge shows the approximate cutoff frequency):
 
-- **Filter cutoff envelope**: enables the TVF low-pass cutoff chain (off by default - the filter stays parked fully open). the level is an exponential cutoff byte: `255` is fully open (the position sweeps start from), `0` is closed.
+- **Filter mode**: picks which output of the TVF filter feeds the voice - Low-pass (the classic behavior, the default), Band-pass (only the band around the cutoff passes), High-pass (everything above the cutoff passes), or HP-LP (high-pass minus low-pass: both sides of the cutoff pass, with emphasis at the cutoff itself). the mode is not part of the envelopes: it applies from key-on and at once on instrument change, and the cutoff/damping chains sweep the same way in every mode.
+- **Filter cutoff envelope**: enables the TVF cutoff chain (off by default - the filter stays parked fully open). the level is an exponential cutoff byte: `255` is fully open (the position sweeps start from), `0` is closed.
 - **Filter damping envelope**: enables the TVF damping (resonance) chain (off by default - the damping stays at its parked position). the level is linear: `72` is the parked default, `0` is ringing resonance at the cutoff, `255` is heavily damped.
 
 ## Sample

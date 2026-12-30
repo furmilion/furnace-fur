@@ -768,6 +768,11 @@ struct DivInstrumentXP {
   // default). level is a linear damping byte (72 = the parked
   // default position, 0 = ringing resonance).
   DivInstrumentXPEnvelope tvfQ;
+  // TVF filter mode (the filterConfig mode bits): 0 = low-pass,
+  // 1 = band-pass, 2 = high-pass, 3 = high-pass minus low-pass
+  // (both skirts pass, emphasized at the cutoff). applied from
+  // key-on; the paired-voice filter structures are not exposed.
+  unsigned char filterMode;
 
   bool operator==(const DivInstrumentXP& other);
   bool operator!=(const DivInstrumentXP& other) {
@@ -775,7 +780,8 @@ struct DivInstrumentXP {
   }
 
   DivInstrumentXP():
-    relEnable(false) {
+    relEnable(false),
+    filterMode(0) {
     // defaults: fast attack to full volume, silence on release
     vol.point.push_back(DivInstrumentXPPoint(255,0x7f));
     rel.point.push_back(DivInstrumentXPPoint(0,0x40));

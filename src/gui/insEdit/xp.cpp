@@ -625,6 +625,17 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(_("Filter"))) {
+        // the filter mode taps a different output of the same SVF
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s",_("Filter mode"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        int fm=xp.filterMode&3;
+        if (ImGui::Combo(_("##xpFilterMode"),&fm,_("Low-pass\0Band-pass\0High-pass\0HP-LP\0"))) {
+          xp.filterMode=(unsigned char)fm;
+          PARAMETER;
+        }
+        ImGui::SetItemTooltip("%s",_("TVF filter mode (which output of the filter feeds the voice):\nLow-pass = the classic cutoff behavior\nBand-pass = only the band around the cutoff passes\nHigh-pass = everything above the cutoff passes\nHP-LP = high-pass minus low-pass (both sides of the cutoff pass, with emphasis at the cutoff)\nthe mode applies from key-on (and at once on instrument change); the cutoff and damping envelopes are unaffected"));
         // cutoff and damping side by side, so both chains (graphs
         // and stage lists) stay visible at once
         if (ImGui::BeginTable("##xpFilterCols",2,ImGuiTableFlags_SizingStretchSame)) {
@@ -655,7 +666,7 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
               }
               PARAMETER;
             }
-            ImGui::SetItemTooltip("%s",_("TVF filter (low-pass) cutoff envelope, run from key-on.\nwith the envelope off, the filter stays parked fully open; when on, sweeps start from the fully open position"));
+            ImGui::SetItemTooltip("%s",_("TVF filter cutoff envelope, run from key-on.\nwith the envelope off, the filter stays parked fully open; when on, sweeps start from the fully open position"));
             ImGui::BeginDisabled(!tvfFOn);
             if (tvfFOn) {
               stageList(xp.tvfF,selTvfF,"XPTvfFStages",true,255,_("filter cutoff (0-255, exponential): 255 is fully open, 0 is closed;\nthe caption shows the approximate cutoff frequency"),1,true);

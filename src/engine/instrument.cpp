@@ -694,6 +694,7 @@ bool DivInstrumentLP::operator==(const DivInstrumentLP& other) {
 
 bool DivInstrumentXP::operator==(const DivInstrumentXP& other) {
   if (!(_C(relEnable))) return false;
+  if (!(_C(filterMode))) return false;
   if (vol.point.size()!=other.vol.point.size()) return false;
   if (rel.point.size()!=other.rel.point.size()) return false;
   if (pitch.point.size()!=other.pitch.point.size()) return false;
@@ -1500,13 +1501,16 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
     }
   };
 
-  w->writeC(3); // version
+  w->writeC(4); // version
   w->writeC(xp.relEnable?1:0);
   writeChain(xp.vol);
   writeChain(xp.rel);
   writeChain(xp.pitch);
   writeChain(xp.tvfF);
   writeChain(xp.tvfQ);
+  // v4: the TVF filter mode (0 low-pass, 1 band-pass, 2 high-pass,
+  // 3 high-pass minus low-pass)
+  w->writeC(xp.filterMode&3);
 
   FEATURE_END;
 }
@@ -3103,6 +3107,10 @@ void DivInstrument::readFeatureXP(SafeReader& reader, short version) {
       if (reader.tell()<endOfFeat) readChain(xp.pitch);
       if (reader.tell()<endOfFeat) readChain(xp.tvfF);
       if (reader.tell()<endOfFeat) readChain(xp.tvfQ);
+    }
+    // v4: the TVF filter mode byte (older files are low-pass)
+    if (featVersion>=4 && reader.tell()<endOfFeat) {
+      xp.filterMode=reader.readC()&3;
     }
     // never allow empty chains
     if (xp.vol.point.empty()) xp.vol.point.push_back(DivInstrumentXPPoint(255,0x7f));
