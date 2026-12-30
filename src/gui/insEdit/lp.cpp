@@ -39,6 +39,8 @@
 // next to the rate slider shows the stage's exact duration in ms at
 // the 32 kHz chip rate, computed with the core's measured curves
 // (lpLib::LP::envelopeLevel/envelopeIncrement, test/lp/probe_lp.cpp).
+// The graph at the top of each envelope page simulates the chain in
+// the 26-bit domain (y axis normalized to full scale).
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -105,7 +107,258 @@ int lpSliderToRate(int slider) {
   return slider - 31; // 32..158 -> 0x01..0x7f
 }
 
+// --- chain simulation for the graph ----------------------------------------
+// The ramps are linear in the 26-bit volume domain (constant
+// increment per sample), so each stage is a straight segment there;
+// the graph's y axis is that domain normalized to full scale (which
+// is what the level byte's exponential curve means audibly).
+
+struct LpEnvSim {
+  static const int MAXP=1024;
+  static const int MAXST=512;
+  float x[MAXP];    // seconds
+  float lvl[MAXP];  // 0..255 display (26-bit value / full scale)
+  int n=0;
+  float stageX[MAXST];
+  float stageLvl[MAXST];
+  int nStages=0;
+  bool looped=false;
+  bool held=false;
+  float total=0.0f; // seconds (last x)
+  int32_t final26=0; // envelope value at the end of the sim (26-bit domain)
+};
+
+void lpSimPush(LpEnvSim& s, float t, float l) {
+  if (s.n>=LpEnvSim::MAXP) return;
+  if (s.n>0 && s.x[s.n-1]==t && s.lvl[s.n-1]==l) return;
+  s.x[s.n]=t;
+  s.lvl[s.n]=l;
+  s.n++;
+}
+
+void lpSimMark(LpEnvSim& s, float t, float l) {
+  if (s.nStages>=LpEnvSim::MAXST) return;
+  s.stageX[s.nStages]=t;
+  s.stageLvl[s.nStages]=l;
+  s.nStages++;
+}
+
+LpEnvSim lpChainSim26(int32_t init26, const DivInstrumentLPEnvelope& env) {
+  LpEnvSim s;
+  const int32_t full=lpLib::LP::envelopeLevel(255);
+  auto disp=[&](int32_t v26) -> float {
+    return (full>0)?(float)v26*255.0f/(float)full:0.0f;
+  };
+  float t=0.0f;
+  int32_t cur=init26;
+  float lvl=disp(cur);
+  lpSimPush(s,t,lvl);
+  lpSimMark(s,t,lvl);
+  s.final26=cur;
+  if (env.point.empty()) return s;
+
+  const bool looped=(env.loopEnd!=255 && env.loopEnd<(int)env.point.size() &&
+                     env.loopStart<=env.loopEnd && env.loopStart<(int)env.point.size());
+  s.looped=looped;
+  const float HORIZON=8.0f;
+
+  int pos=0;
+  int wraps=0;
+  bool done=false;
+  while (!done && s.n<LpEnvSim::MAXP) {
+    const DivInstrumentLPPoint& pt=env.point[pos];
+    int32_t tgt=lpLib::LP::envelopeLevel(pt.level);
+    if (pt.rate>=0xff) {
+      cur=tgt;
+      lvl=disp(cur);
+      lpSimPush(s,t,lvl);
+    } else if (pt.rate<=0) {
+      s.held=true;
+      lpSimPush(s,t+0.5f,lvl);
+      t+=0.5f;
+      break;
+    } else {
+      int32_t inc=lpLib::LP::envelopeIncrement(pt.rate);
+      if (inc<=0) {
+        s.held=true;
+        lpSimPush(s,t+0.5f,lvl);
+        t+=0.5f;
+        break;
+      }
+      int32_t delta=tgt>cur?tgt-cur:cur-tgt;
+      float dur=(float)delta/(float)inc/32000.0f;
+      float frac=1.0f;
+      if (t+dur>HORIZON) {
+        frac=(dur>0.0f)?(HORIZON-t)/dur:0.0f;
+        if (frac<0.0f) frac=0.0f;
+      }
+      if (dur>0.0f && frac>0.0f) {
+        const int NP=16;
+        float realDur=dur*frac;
+        int32_t realTgt=cur+(int32_t)lround((double)(tgt-cur)*frac);
+        for (int k=1; k<=NP; k++) {
+          float tt=realDur*(float)k/(float)NP;
+          int32_t v=cur+(int32_t)lround((double)(realTgt-cur)*(double)k/(double)NP);
+          lpSimPush(s,t+tt,disp(v));
+        }
+        t+=realDur;
+        cur=realTgt;
+        lvl=disp(cur);
+      }
+      lpSimPush(s,t,lvl);
+    }
+    lpSimMark(s,t,lvl);
+    if (t>=HORIZON) break;
+    if (pos+1<(int)env.point.size()) {
+      pos++;
+    } else if (looped) {
+      wraps++;
+      if (wraps>=2) break;
+      pos=env.loopStart;
+    } else {
+      break;
+    }
+  }
+
+  if (!s.held && s.n>0 && s.n<LpEnvSim::MAXP) {
+    float ext=t+0.02f+0.1f*t;
+    if (ext>HORIZON+1.0f) ext=HORIZON+1.0f;
+    if (ext>t) lpSimPush(s,ext,lvl);
+  }
+  s.total=(s.n>0)?s.x[s.n-1]:0.0f;
+  s.final26=cur;
+  return s;
+}
+
+LpEnvSim lpChainSim(unsigned char init, const DivInstrumentLPEnvelope& env) {
+  return lpChainSim26(lpLib::LP::envelopeLevel(init),env);
+}
+
+void addDashedLine(ImDrawList* dl, const ImVec2& p1, const ImVec2& p2, const ImU32 color, float seg=4.0f, float gap=3.0f) {
+  ImVec2 d=ImVec2(p2.x-p1.x,p2.y-p1.y);
+  float len=sqrtf(d.x*d.x+d.y*d.y);
+  if (len<1.0f) return;
+  ImVec2 step=ImVec2(d.x/len*(seg+gap),d.y/len*(seg+gap));
+  int count=(int)(len/(seg+gap));
+  for (int i=0; i<=count; i++) {
+    ImVec2 a=ImVec2(p1.x+step.x*i,p1.y+step.y*i);
+    ImVec2 b=ImVec2(a.x+d.x/len*seg,a.y+d.y/len*seg);
+    if ((b.x-p1.x)*d.x+(b.y-p1.y)*d.y>len*len) {
+      b=p2;
+      dl->AddLine(a,b,color);
+      break;
+    }
+    dl->AddLine(a,b,color);
+  }
+}
+
 } // anonymous namespace
+
+void FurnaceGUI::drawLPEnv(unsigned char init, const DivInstrumentLPEnvelope& env, const DivInstrumentLPEnvelope* rel, const ImVec2& size) {
+  ImDrawList* dl=ImGui::GetWindowDrawList();
+  ImGuiWindow* window=ImGui::GetCurrentWindow();
+
+  ImVec2 minArea=window->DC.CursorPos;
+  ImVec2 maxArea=ImVec2(minArea.x+size.x,minArea.y+size.y);
+  ImRect rect=ImRect(minArea,maxArea);
+  ImGuiStyle& style=ImGui::GetStyle();
+  ImU32 color=ImGui::GetColorU32(uiColors[GUI_COLOR_FM_ENVELOPE]);
+  ImU32 colorDim=ImGui::GetColorU32(ImVec4(uiColors[GUI_COLOR_FM_ENVELOPE].x,uiColors[GUI_COLOR_FM_ENVELOPE].y,uiColors[GUI_COLOR_FM_ENVELOPE].z,0.45f));
+  ImU32 guide=ImGui::GetColorU32(ImGuiCol_TextDisabled);
+  ImU32 frameColor=ImGui::GetColorU32(ImGuiCol_FrameBg);
+
+  ImGui::ItemSize(size,style.FramePadding.y);
+  if (!ImGui::ItemAdd(rect,ImGui::GetID((const void*)&env))) return;
+
+  ImGui::RenderFrame(rect.Min,rect.Max,frameColor,true,style.FrameRounding);
+
+  const bool withRel=(rel!=NULL && !rel->point.empty());
+  const float offX=withRel?0.55f:1.0f;
+
+  LpEnvSim atk=lpChainSim(init,env);
+  LpEnvSim rls;
+  bool haveRls=false;
+  if (withRel) {
+    // the release starts from the attack chain's final 26-bit value
+    rls=lpChainSim26(atk.final26,*rel);
+    haveRls=rls.n>1;
+  }
+
+  auto yOf=[&](float level) -> float {
+    return ImLerp(rect.Min.y,rect.Max.y,1.0f-(level/255.0f));
+  };
+  auto xOfAtk=[&](float t, float total) -> float {
+    float f=(total>0.0001f)?(t/total):1.0f;
+    if (f>1.0f) f=1.0f;
+    return ImLerp(rect.Min.x,rect.Max.x,offX*f);
+  };
+  auto xOfRel=[&](float t, float total) -> float {
+    float f=(total>0.0001f)?(t/total):1.0f;
+    if (f>1.0f) f=1.0f;
+    return ImLerp(rect.Min.x,rect.Max.x,offX+(1.0f-offX)*f);
+  };
+
+  const float atkTotal=atk.total;
+  const float relTotal=haveRls?rls.total:0.0f;
+
+  // guides: initial level (in display units)
+  {
+    const int32_t full=lpLib::LP::envelopeLevel(255);
+    float initDisp=(full>0)?(float)lpLib::LP::envelopeLevel(init)*255.0f/(float)full:0.0f;
+    addDashedLine(dl,ImVec2(rect.Min.x+2,yOf(initDisp)),ImVec2(rect.Max.x-2,yOf(initDisp)),guide,3.0f,3.0f);
+  }
+
+  // attack/hold curve
+  if (atk.n>1) {
+    ImVec2 prev=ImVec2(xOfAtk(atk.x[0],atkTotal),yOf(atk.lvl[0]));
+    for (int i=1; i<atk.n; i++) {
+      ImVec2 cur=ImVec2(xOfAtk(atk.x[i],atkTotal),yOf(atk.lvl[i]));
+      addAALine(dl,prev,cur,color);
+      prev=cur;
+    }
+  }
+  // stage boundary markers
+  for (int si=0; si<atk.nStages; si++) {
+    ImVec2 p=ImVec2(xOfAtk(atk.stageX[si],atkTotal),yOf(atk.stageLvl[si]));
+    dl->AddCircleFilled(p,2.5f*dpiScale,color);
+  }
+
+  // note-off marker + release curve
+  if (withRel && haveRls) {
+    float xOff=ImLerp(rect.Min.x,rect.Max.x,offX);
+    addDashedLine(dl,ImVec2(xOff,rect.Min.y+2),ImVec2(xOff,rect.Max.y-2),guide,3.0f,3.0f);
+    ImVec2 prev=ImVec2(xOfRel(rls.x[0],relTotal),yOf(rls.lvl[0]));
+    for (int i=1; i<rls.n; i++) {
+      ImVec2 cur=ImVec2(xOfRel(rls.x[i],relTotal),yOf(rls.lvl[i]));
+      addAALine(dl,prev,cur,colorDim);
+      prev=cur;
+    }
+  }
+
+  // captions
+  if (!env.point.empty()) {
+    char cap[64];
+    if (atk.looped) {
+      snprintf(cap,sizeof(cap),"loop");
+    } else if (atk.held) {
+      snprintf(cap,sizeof(cap),"hold");
+    } else {
+      snprintf(cap,sizeof(cap),"%.2f s",atkTotal);
+    }
+    dl->AddText(ImVec2(rect.Min.x+6*dpiScale,rect.Min.y+4*dpiScale),guide,cap);
+    if (withRel && haveRls) {
+      if (rls.looped) {
+        snprintf(cap,sizeof(cap),"rel: loop");
+      } else if (rls.held) {
+        snprintf(cap,sizeof(cap),"rel: hold");
+      } else {
+        snprintf(cap,sizeof(cap),"rel: %.2f s",relTotal);
+      }
+      ImVec2 ts=ImGui::CalcTextSize(cap);
+      dl->AddText(ImVec2(rect.Max.x-ts.x-6*dpiScale,rect.Min.y+4*dpiScale),guide,cap);
+    }
+  }
+}
 
 void FurnaceGUI::insEditLP(DivInstrument* ins) {
   static const unsigned char lpMax255=255;
@@ -247,6 +500,12 @@ void FurnaceGUI::insEditLP(DivInstrument* ins) {
     }
   };
 
+  // one envelope graph (GP-style), sized to the page width
+  auto envGraph=[&](unsigned char init, const DivInstrumentLPEnvelope& env, const DivInstrumentLPEnvelope* rel) {
+    drawLPEnv(init,env,rel,ImVec2(ImGui::GetContentRegionAvail().x,140.0f*dpiScale));
+    ImGui::Spacing();
+  };
+
   // tab order: Sample, Roland LP, Macros (sample tab only -
   // insEditGenericSample would also draw its own generic Macros tab,
   // duplicating the LP one below)
@@ -255,14 +514,17 @@ void FurnaceGUI::insEditLP(DivInstrument* ins) {
   if (ImGui::BeginTabItem("Roland LP")) {
     if (ImGui::BeginTabBar("LPEnvTabs")) {
       if (ImGui::BeginTabItem(_("Volume"))) {
+        envGraph(0,lp.vol,lp.relEnable?&lp.rel:NULL);
         stageList(lp.vol,selVol,"LPVolStages",true,0);
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(_("Release"))) {
+        unsigned char relFrom=lp.vol.point.empty()?255:lp.vol.point.back().level;
+        envGraph(relFrom,lp.rel,NULL);
         P(ImGui::Checkbox(_("Fade out on note release (===)"),&lp.relEnable))
         ImGui::SetItemTooltip("%s",_("the release chain runs only on === (note release), never on plain OFF;\nplain OFF cuts the voice dead immediately"));
         ImGui::BeginDisabled(!lp.relEnable);
-        stageList(lp.rel,selRel,"LPRelStages",false,lp.vol.point.empty()?255:lp.vol.point.back().level);
+        stageList(lp.rel,selRel,"LPRelStages",false,relFrom);
         ImGui::EndDisabled();
         ImGui::EndTabItem();
       }

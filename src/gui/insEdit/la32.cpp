@@ -32,7 +32,9 @@
 // cutoff, ramp B is the amplitude. Stages are (level, rate) pairs whose
 // step doubles every +8 of rate (measured in test/la32/probe_la32.cpp);
 // the caption next to the rate slider shows the stage's approximate
-// duration in milliseconds at 32 kHz.
+// duration in milliseconds at 32 kHz, and the graph at the top of each
+// envelope page simulates the chain (both ramps are linear in the
+// level, so the drawn curve is the exact chip trajectory).
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -65,7 +67,227 @@ void la32FmtMs(char* buf, size_t sz, float ms) {
   }
 }
 
+// --- chain simulation for the graph ----------------------------------------
+// The ramps are linear in the level (constant counter velocity), so
+// each stage is a straight segment over its exact duration.
+
+struct LaEnvSim {
+  static const int MAXP=1024;
+  static const int MAXST=512;
+  float x[MAXP];    // seconds
+  float lvl[MAXP];  // 0..255
+  int n=0;
+  float stageX[MAXST];
+  float stageLvl[MAXST];
+  int nStages=0;
+  bool looped=false;
+  bool held=false;
+  float total=0.0f; // seconds (last x)
+};
+
+void laSimPush(LaEnvSim& s, float t, float l) {
+  if (s.n>=LaEnvSim::MAXP) return;
+  if (s.n>0 && s.x[s.n-1]==t && s.lvl[s.n-1]==l) return;
+  s.x[s.n]=t;
+  s.lvl[s.n]=l;
+  s.n++;
+}
+
+void laSimMark(LaEnvSim& s, float t, float l) {
+  if (s.nStages>=LaEnvSim::MAXST) return;
+  s.stageX[s.nStages]=t;
+  s.stageLvl[s.nStages]=l;
+  s.nStages++;
+}
+
+LaEnvSim laChainSim(unsigned char init, const DivInstrumentLA32Envelope& env) {
+  LaEnvSim s;
+  float t=0.0f;
+  float lvl=(float)init;
+  laSimPush(s,t,lvl);
+  laSimMark(s,t,lvl);
+  if (env.point.empty()) return s;
+
+  const bool looped=(env.loopEnd!=255 && env.loopEnd<(int)env.point.size() &&
+                     env.loopStart<=env.loopEnd && env.loopStart<(int)env.point.size());
+  s.looped=looped;
+  const float HORIZON=8.0f;
+
+  int pos=0;
+  int wraps=0;
+  bool done=false;
+  while (!done && s.n<LaEnvSim::MAXP) {
+    const DivInstrumentLA32Point& pt=env.point[pos];
+    float from=lvl;
+    float to=(float)pt.level;
+    if (pt.rate<=0) {
+      s.held=true;
+      laSimPush(s,t+0.5f,lvl);
+      t+=0.5f;
+      break;
+    }
+    float step=8.0f*powf(2.0f,(float)pt.rate/8.0f);
+    float dur=fabsf(to-from)*262144.0f/step/32000.0f;
+    float frac=1.0f;
+    if (t+dur>HORIZON) {
+      frac=(dur>0.0f)?(HORIZON-t)/dur:0.0f;
+      if (frac<0.0f) frac=0.0f;
+    }
+    if (dur>0.0f && frac>0.0f) {
+      const int NP=16;
+      float realDur=dur*frac;
+      float realTo=from+(to-from)*frac;
+      for (int k=1; k<=NP; k++) {
+        float tt=realDur*(float)k/(float)NP;
+        laSimPush(s,t+tt,from+(realTo-from)*tt/realDur);
+      }
+      t+=realDur;
+      lvl=realTo;
+    }
+    laSimPush(s,t,lvl);
+    laSimMark(s,t,lvl);
+    if (frac<1.0f || t>=HORIZON) break;
+    if (pos+1<(int)env.point.size()) {
+      pos++;
+    } else if (looped) {
+      wraps++;
+      if (wraps>=2) break;
+      pos=env.loopStart;
+    } else {
+      break;
+    }
+  }
+
+  if (!s.held && s.n>0 && s.n<LaEnvSim::MAXP) {
+    float ext=t+0.02f+0.1f*t;
+    if (ext>HORIZON+1.0f) ext=HORIZON+1.0f;
+    if (ext>t) laSimPush(s,ext,lvl);
+  }
+  s.total=(s.n>0)?s.x[s.n-1]:0.0f;
+  return s;
+}
+
+void addDashedLine(ImDrawList* dl, const ImVec2& p1, const ImVec2& p2, const ImU32 color, float seg=4.0f, float gap=3.0f) {
+  ImVec2 d=ImVec2(p2.x-p1.x,p2.y-p1.y);
+  float len=sqrtf(d.x*d.x+d.y*d.y);
+  if (len<1.0f) return;
+  ImVec2 step=ImVec2(d.x/len*(seg+gap),d.y/len*(seg+gap));
+  int count=(int)(len/(seg+gap));
+  for (int i=0; i<=count; i++) {
+    ImVec2 a=ImVec2(p1.x+step.x*i,p1.y+step.y*i);
+    ImVec2 b=ImVec2(a.x+d.x/len*seg,a.y+d.y/len*seg);
+    if ((b.x-p1.x)*d.x+(b.y-p1.y)*d.y>len*len) {
+      b=p2;
+      dl->AddLine(a,b,color);
+      break;
+    }
+    dl->AddLine(a,b,color);
+  }
+}
+
 } // anonymous namespace
+
+void FurnaceGUI::drawLA32Env(unsigned char init, const DivInstrumentLA32Envelope& env, const DivInstrumentLA32Envelope* rel, const ImVec2& size) {
+  ImDrawList* dl=ImGui::GetWindowDrawList();
+  ImGuiWindow* window=ImGui::GetCurrentWindow();
+
+  ImVec2 minArea=window->DC.CursorPos;
+  ImVec2 maxArea=ImVec2(minArea.x+size.x,minArea.y+size.y);
+  ImRect rect=ImRect(minArea,maxArea);
+  ImGuiStyle& style=ImGui::GetStyle();
+  ImU32 color=ImGui::GetColorU32(uiColors[GUI_COLOR_FM_ENVELOPE]);
+  ImU32 colorDim=ImGui::GetColorU32(ImVec4(uiColors[GUI_COLOR_FM_ENVELOPE].x,uiColors[GUI_COLOR_FM_ENVELOPE].y,uiColors[GUI_COLOR_FM_ENVELOPE].z,0.45f));
+  ImU32 guide=ImGui::GetColorU32(ImGuiCol_TextDisabled);
+  ImU32 frameColor=ImGui::GetColorU32(ImGuiCol_FrameBg);
+
+  ImGui::ItemSize(size,style.FramePadding.y);
+  if (!ImGui::ItemAdd(rect,ImGui::GetID((const void*)&env))) return;
+
+  ImGui::RenderFrame(rect.Min,rect.Max,frameColor,true,style.FrameRounding);
+
+  const bool withRel=(rel!=NULL && !rel->point.empty());
+  const float offX=withRel?0.55f:1.0f;
+
+  LaEnvSim atk=laChainSim(init,env);
+  LaEnvSim rls;
+  bool haveRls=false;
+  if (withRel) {
+    unsigned char from=atk.n>0?(unsigned char)(atk.lvl[atk.n-1]+0.5f):init;
+    rls=laChainSim(from,*rel);
+    haveRls=rls.n>1;
+  }
+
+  auto yOf=[&](float level) -> float {
+    return ImLerp(rect.Min.y,rect.Max.y,1.0f-(level/255.0f));
+  };
+  auto xOfAtk=[&](float t, float total) -> float {
+    float f=(total>0.0001f)?(t/total):1.0f;
+    if (f>1.0f) f=1.0f;
+    return ImLerp(rect.Min.x,rect.Max.x,offX*f);
+  };
+  auto xOfRel=[&](float t, float total) -> float {
+    float f=(total>0.0001f)?(t/total):1.0f;
+    if (f>1.0f) f=1.0f;
+    return ImLerp(rect.Min.x,rect.Max.x,offX+(1.0f-offX)*f);
+  };
+
+  const float atkTotal=atk.total;
+  const float relTotal=haveRls?rls.total:0.0f;
+
+  // guides: initial level
+  addDashedLine(dl,ImVec2(rect.Min.x+2,yOf((float)init)),ImVec2(rect.Max.x-2,yOf((float)init)),guide,3.0f,3.0f);
+
+  // attack/hold curve
+  if (atk.n>1) {
+    ImVec2 prev=ImVec2(xOfAtk(atk.x[0],atkTotal),yOf(atk.lvl[0]));
+    for (int i=1; i<atk.n; i++) {
+      ImVec2 cur=ImVec2(xOfAtk(atk.x[i],atkTotal),yOf(atk.lvl[i]));
+      addAALine(dl,prev,cur,color);
+      prev=cur;
+    }
+  }
+  // stage boundary markers
+  for (int si=0; si<atk.nStages; si++) {
+    ImVec2 p=ImVec2(xOfAtk(atk.stageX[si],atkTotal),yOf(atk.stageLvl[si]));
+    dl->AddCircleFilled(p,2.5f*dpiScale,color);
+  }
+
+  // note-off marker + release curve
+  if (withRel && haveRls) {
+    float xOff=ImLerp(rect.Min.x,rect.Max.x,offX);
+    addDashedLine(dl,ImVec2(xOff,rect.Min.y+2),ImVec2(xOff,rect.Max.y-2),guide,3.0f,3.0f);
+    ImVec2 prev=ImVec2(xOfRel(rls.x[0],relTotal),yOf(rls.lvl[0]));
+    for (int i=1; i<rls.n; i++) {
+      ImVec2 cur=ImVec2(xOfRel(rls.x[i],relTotal),yOf(rls.lvl[i]));
+      addAALine(dl,prev,cur,colorDim);
+      prev=cur;
+    }
+  }
+
+  // captions
+  if (!env.point.empty()) {
+    char cap[64];
+    if (atk.looped) {
+      snprintf(cap,sizeof(cap),"loop");
+    } else if (atk.held) {
+      snprintf(cap,sizeof(cap),"hold");
+    } else {
+      snprintf(cap,sizeof(cap),"%.2f s",atkTotal);
+    }
+    dl->AddText(ImVec2(rect.Min.x+6*dpiScale,rect.Min.y+4*dpiScale),guide,cap);
+    if (withRel && haveRls) {
+      if (rls.looped) {
+        snprintf(cap,sizeof(cap),"rel: loop");
+      } else if (rls.held) {
+        snprintf(cap,sizeof(cap),"rel: hold");
+      } else {
+        snprintf(cap,sizeof(cap),"rel: %.2f s",relTotal);
+      }
+      ImVec2 ts=ImGui::CalcTextSize(cap);
+      dl->AddText(ImVec2(rect.Max.x-ts.x-6*dpiScale,rect.Min.y+4*dpiScale),guide,cap);
+    }
+  }
+}
 
 void FurnaceGUI::insEditLA32(DivInstrument* ins) {
   static const unsigned char laMax255=255;
@@ -206,6 +428,12 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
     }
   };
 
+  // one envelope graph (GP-style), sized to the page width
+  auto envGraph=[&](unsigned char init, const DivInstrumentLA32Envelope& env, const DivInstrumentLA32Envelope* rel) {
+    drawLA32Env(init,env,rel,ImVec2(ImGui::GetContentRegionAvail().x,140.0f*dpiScale));
+    ImGui::Spacing();
+  };
+
   // tab order: Sample, Roland LA32, Macros (sample tab only -
   // insEditGenericSample would also draw its own generic Macros tab,
   // duplicating the LA32 one below)
@@ -281,18 +509,22 @@ void FurnaceGUI::insEditLA32(DivInstrument* ins) {
 
     if (ImGui::BeginTabBar("LAEnvTabs")) {
       if (ImGui::BeginTabItem(_("Amplitude (ramp B)"))) {
+        envGraph(0,la.rampB,la.relEnable?&la.rel:NULL);
         stageList(la.rampB,selB,"LABStages",true,0);
         ImGui::EndTabItem();
       }
       if (!ins->amiga.useSample && !la.useWavetable && ImGui::BeginTabItem(_("Cutoff (ramp A)"))) {
+        envGraph(0,la.rampA,NULL);
         stageList(la.rampA,selA,"LAStages",true,0);
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(_("Release"))) {
+        unsigned char relFrom=la.rampB.point.empty()?255:la.rampB.point.back().level;
+        envGraph(relFrom,la.rel,NULL);
         P(ImGui::Checkbox(_("Fade out on note release (===)"),&la.relEnable))
         ImGui::SetItemTooltip("%s",_("the release chain runs only on === (note release), never on plain OFF;\nplain OFF cuts the partial dead immediately"));
         ImGui::BeginDisabled(!la.relEnable);
-        stageList(la.rel,selRel,"LARelStages",false,la.rampB.point.empty()?255:la.rampB.point.back().level);
+        stageList(la.rel,selRel,"LARelStages",false,relFrom);
         ImGui::EndDisabled();
         ImGui::EndTabItem();
       }

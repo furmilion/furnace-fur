@@ -10,7 +10,7 @@ this tab holds the per-voice volume envelope settings.
 
 ### Volume
 
-the volume envelope stages. each stage is a target level (`0` to `255`) and a chip rate (stored as the raw rate byte, edited with the speed slider below), played in sequence from key-on, with an optional loop region.
+the volume envelope stages. each stage is a target level (`0` to `255`) and a chip rate (stored as the raw rate byte, edited with the speed slider below), played in sequence from key-on, with an optional loop region. the graph at the top of the page simulates the chain in the chip's 26-bit volume domain, normalized to full scale.
 
 - the level is the raw envelope target byte on the chip's exponential curve: below `48` is silence, `255` is full volume.
 - the speed slider (`0` to `159`) covers the chip's distinct rate behaviors in speed order, because the raw rate byte is not monotonic: `0` holds the current volume forever, `1` to `31` are the unique ultra-slow rates (`0xFE`..`0xE0`), `32` to `158` are the normal range (`0x01`..`0x7F`), and `159` snaps to the level on the next sample. (Raw rates `0x80`..`0xDF` duplicate lower-half speeds exactly, so the slider skips them; the caption next to the slider shows the exact stage time at the `32 kHz` chip rate.)
