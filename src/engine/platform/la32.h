@@ -55,7 +55,7 @@ class DivPlatformLA32: public DivDispatch {
       // pattern-effect (20xx-29xx) persistent per-channel overrides;
       // -1/0-off = unset, re-applied over the instrument+macro values
       // at key-on (refreshInsParams) and cleared on instrument change
-      int fxType;         // 20xx mode: 0 square, 1 sawtooth, 2 sample, 3 wavetable
+      int fxType;         // 20xx mode: 0 square, 1 sawtooth, 3 wavetable (never 2)
       int fxPulseWidth;   // 21xx
       int fxCutoff;       // 26xx
       int fxPwSlide;      // 2Axx/2Bxx pulse width slide per tick, signed

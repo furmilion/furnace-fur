@@ -852,15 +852,15 @@ check('20xx switches synth to wavetable mode',
       'H3 early %.3f late %.3f f %.1f rms %.0f' % (harmk(L, 0.15, 0.4, 3), harmk(L, 1.2, 1.7, 3), peak_freq(L, 1.2, 1.7), rms(L, 1.2, 1.7)))
 
 sine_smp = [round(12000 * math.sin(2 * math.pi * 261.63 * i / 32000)) for i in range(32000)]
+# 20xx=02 must NOT switch into sample mode: the sample is cut off, the
+# partial stays square (H3 stays high; a sine sample would crush it)
 rows = note_rows(108)
 rows[8] = {'fx': (0x20, 0x02)}
-rows[16] = {'fx': (0x20, 0x00)}
-L, R = render_case('fx20smp', rows, sampleData=sine_smp, sampleRate=32000, sampleLoop=True)
-check('20xx switches synth to sample mode and back',
-      harmk(L, 0.15, 0.4, 3) > 0.2 and harmk(L, 1.3, 1.7, 3) < 0.1
-      and abs(peak_freq(L, 1.3, 1.7) / 261.63 - 1) < 0.03
-      and harmk(L, 2.2, 2.6, 3) > 0.2,
-      'H3 early %.3f sample %.3f f %.1f back %.3f' % (harmk(L, 0.15, 0.4, 3), harmk(L, 1.3, 1.7, 3), peak_freq(L, 1.3, 1.7), harmk(L, 2.2, 2.6, 3)))
+L, R = render_case('fx20nosmp', rows, sampleData=sine_smp, sampleRate=32000, sampleLoop=True)
+check('20xx=02 does not switch to sample mode',
+      harmk(L, 0.15, 0.4, 3) > 0.2 and harmk(L, 1.3, 1.7, 3) > 0.2
+      and abs(peak_freq(L, 1.3, 1.7) / 261.63 - 1) < 0.02,
+      'H3 early %.3f late %.3f f %.1f' % (harmk(L, 0.15, 0.4, 3), harmk(L, 1.3, 1.7, 3), peak_freq(L, 1.3, 1.7)))
 
 print()
 if fails:

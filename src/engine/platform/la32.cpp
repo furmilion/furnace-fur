@@ -363,15 +363,16 @@ bool DivPlatformLA32::sampleUsable(int s) {
 void DivPlatformLA32::refreshInsParams(int ch) {
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
   chan[ch].sample = -1;
-  if (ins->amiga.useSample || chan[ch].fxType == 2) {
+  if (ins->amiga.useSample) {
     short s = ins->amiga.getSample(chan[ch].note);
     if (s >= 0) chan[ch].sample = s;
   }
   int t;
   if (chan[ch].fxType >= 0) {
     // 20xx mode effect wins over the instrument wave / type setup
-    // (useSample, useWavetable and the Type macro alike)
-    t = chan[ch].fxType & 3;
+    // (useSample, useWavetable and the Type macro alike); sample
+    // mode is not reachable through 20xx (fxType is never 2)
+    t = chan[ch].fxType == 3 ? 3 : (chan[ch].fxType & 1);
   } else if (ins->la32.useWavetable) {
     // wavetable stretched over the channel's reserved ROM page,
     // played as a looped PCM partial (see writeWavePage)
@@ -959,10 +960,12 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       }
       break;
     case DIV_CMD_LA32_MODE: {
-      // 20xx: partial mode (0 square, 1 sawtooth, 2 sample,
-      // 3 wavetable) - wins over the instrument setup and is stored
-      // for the next key-on too, like the other 2xxx overrides.
+      // 20xx: partial mode (0 square, 1 sawtooth, 3 wavetable) -
+      // wins over the instrument setup and is stored for the next
+      // key-on too, like the other 2xxx overrides. value 2 (sample)
+      // is cut off: 20xx never switches a channel into sample mode.
       int nt = c.value & 3;
+      if (nt == 2) return 1;
       chan[c.chan].fxType = nt;
       if (nt != chan[c.chan].type) {
         if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) {
