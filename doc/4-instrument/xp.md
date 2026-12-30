@@ -28,7 +28,7 @@ the volume envelope stages. each stage is a target level (`0` to `255`) and a ra
 
 ### Filter
 
-both TVF chains live on this one tab (the graph's right edge shows the approximate cutoff frequency for the cutoff chain):
+both TVF chains live on this one tab, side by side so both stay visible (the cutoff graph's right edge shows the approximate cutoff frequency):
 
 - **Filter cutoff envelope**: enables the TVF low-pass cutoff chain (off by default - the filter stays parked fully open). the level is an exponential cutoff byte: `255` is fully open (the position sweeps start from), `0` is closed.
 - **Filter damping envelope**: enables the TVF damping (resonance) chain (off by default - the damping stays at its parked position). the level is linear: `72` is the parked default, `0` is ringing resonance at the cutoff, `255` is heavily damped.

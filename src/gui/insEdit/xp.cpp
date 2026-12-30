@@ -625,47 +625,66 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(_("Filter"))) {
-        envGraph(255,xp.tvfF,NULL,true);
-        bool tvfFOn=!xp.tvfF.point.empty();
-        if (ImGui::Checkbox(_("Filter cutoff envelope##xpTvfFOn"),&tvfFOn)) {
-          if (tvfFOn) {
-            if (xp.tvfF.point.empty()) xp.tvfF.point.push_back(DivInstrumentXPPoint(255,0x60));
-          } else {
-            xp.tvfF.point.clear();
-            xp.tvfF.loopStart=255;
-            xp.tvfF.loopEnd=255;
-            selTvfF=0;
-          }
-          PARAMETER;
-        }
-        ImGui::SetItemTooltip("%s",_("TVF filter (low-pass) cutoff envelope, run from key-on.\nwith the envelope off, the filter stays parked fully open; when on, sweeps start from the fully open position"));
-        ImGui::BeginDisabled(!tvfFOn);
-        if (tvfFOn) {
-          stageList(xp.tvfF,selTvfF,"XPTvfFStages",true,255,_("filter cutoff (0-255, exponential): 255 is fully open, 0 is closed;\nthe caption shows the approximate cutoff frequency"),1,true);
-        }
-        ImGui::EndDisabled();
+        // cutoff and damping side by side, so both chains (graphs
+        // and stage lists) stay visible at once
+        if (ImGui::BeginTable("##xpFilterCols",2,ImGuiTableFlags_SizingStretchSame)) {
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          ImGui::TextDisabled("%s",_("Cutoff"));
+          ImGui::TableNextColumn();
+          ImGui::TextDisabled("%s",_("Damping"));
 
-        ImGui::Spacing();
-        ImGui::TextDisabled("%s",_("Damping"));
-        envGraph(72,xp.tvfQ,NULL,false);
-        bool tvfQOn=!xp.tvfQ.point.empty();
-        if (ImGui::Checkbox(_("Filter damping envelope##xpTvfQOn"),&tvfQOn)) {
-          if (tvfQOn) {
-            if (xp.tvfQ.point.empty()) xp.tvfQ.point.push_back(DivInstrumentXPPoint(72,0x60));
-          } else {
-            xp.tvfQ.point.clear();
-            xp.tvfQ.loopStart=255;
-            xp.tvfQ.loopEnd=255;
-            selTvfQ=0;
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          envGraph(255,xp.tvfF,NULL,true);
+          ImGui::TableNextColumn();
+          envGraph(72,xp.tvfQ,NULL,false);
+
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          {
+            bool tvfFOn=!xp.tvfF.point.empty();
+            if (ImGui::Checkbox(_("Filter cutoff envelope##xpTvfFOn"),&tvfFOn)) {
+              if (tvfFOn) {
+                if (xp.tvfF.point.empty()) xp.tvfF.point.push_back(DivInstrumentXPPoint(255,0x60));
+              } else {
+                xp.tvfF.point.clear();
+                xp.tvfF.loopStart=255;
+                xp.tvfF.loopEnd=255;
+                selTvfF=0;
+              }
+              PARAMETER;
+            }
+            ImGui::SetItemTooltip("%s",_("TVF filter (low-pass) cutoff envelope, run from key-on.\nwith the envelope off, the filter stays parked fully open; when on, sweeps start from the fully open position"));
+            ImGui::BeginDisabled(!tvfFOn);
+            if (tvfFOn) {
+              stageList(xp.tvfF,selTvfF,"XPTvfFStages",true,255,_("filter cutoff (0-255, exponential): 255 is fully open, 0 is closed;\nthe caption shows the approximate cutoff frequency"),1,true);
+            }
+            ImGui::EndDisabled();
           }
-          PARAMETER;
+          ImGui::TableNextColumn();
+          {
+            bool tvfQOn=!xp.tvfQ.point.empty();
+            if (ImGui::Checkbox(_("Filter damping envelope##xpTvfQOn"),&tvfQOn)) {
+              if (tvfQOn) {
+                if (xp.tvfQ.point.empty()) xp.tvfQ.point.push_back(DivInstrumentXPPoint(72,0x60));
+              } else {
+                xp.tvfQ.point.clear();
+                xp.tvfQ.loopStart=255;
+                xp.tvfQ.loopEnd=255;
+                selTvfQ=0;
+              }
+              PARAMETER;
+            }
+            ImGui::SetItemTooltip("%s",_("TVF filter damping envelope, run from key-on.\nwith the envelope off, the damping stays at the default parked position; when on, sweeps start from there (level 72).\nthe damping ramp is exponential-only in hardware"));
+            ImGui::BeginDisabled(!tvfQOn);
+            if (tvfQOn) {
+              stageList(xp.tvfQ,selTvfQ,"XPTvfQStages",true,72,_("filter damping (0-255, linear): 72 is the default parked position, 0 is ringing resonance, 255 is heavily damped"),0);
+            }
+            ImGui::EndDisabled();
+          }
+          ImGui::EndTable();
         }
-        ImGui::SetItemTooltip("%s",_("TVF filter damping envelope, run from key-on.\nwith the envelope off, the damping stays at the default parked position; when on, sweeps start from there (level 72).\nthe damping ramp is exponential-only in hardware"));
-        ImGui::BeginDisabled(!tvfQOn);
-        if (tvfQOn) {
-          stageList(xp.tvfQ,selTvfQ,"XPTvfQStages",true,72,_("filter damping (0-255, linear): 72 is the default parked position, 0 is ringing resonance, 255 is heavily damped"),0);
-        }
-        ImGui::EndDisabled();
         ImGui::EndTabItem();
       }
       ImGui::EndTabBar();
