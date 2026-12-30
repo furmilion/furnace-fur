@@ -141,29 +141,57 @@ struct XPRateEntry {
   uint16_t rate;
 };
 static XPRateEntry xpRateTable[256];
+static XPRateEntry xpRateTableAmpLin[256];
 // the slow families (pitch, TVF-F, TVF-Q, amp-mod) are serviced on
 // the slow counter: at interval 0 a service lands every 8 frames
 // (one slot in eight), then every 64/256/1024 frames - four times
 // the amp family's service periods, hence a second table with the
 // same T99 law.
 static XPRateEntry xpRateTableSlow[256];
+static XPRateEntry xpRateTableSlowLin[256];
 static bool xpRateTableInit = false;
 
-static void xpFillRateTable(XPRateEntry* table, const int* framesPerService) {
+// fill one rate table. servicesNumerator is the number of services
+// a ramp needs to cross the full range at rate field r (times r):
+// the log curve needs 4.605*8192/r services to reach 99% (the
+// exponential law), the linear curve 8192/r to cover the distance
+// at constant velocity (the captured step moves diff*r/8192 per
+// service after its final halving) - so both tables hit the same
+// nominal T99 per rate byte (full-range). The linear tables use a
+// best-fit interval search: first-fit undershoots badly once the
+// rate field floors at 1 (the linear numerator is ~4.6x smaller).
+static void xpFillRateTable(XPRateEntry* table, const int* framesPerService, double servicesNumerator, bool bestFit) {
   for (int b = 0; b < 256; b++) {
     double tFrames = 44100.0 * pow(2.0, (32.0 - (double)b) / 16.0);
     if (tFrames < 120.0) tFrames = 120.0;
     if (tFrames > 44100.0 * 64.0) tFrames = 44100.0 * 64.0;
     int interval = 3;
     long rate12 = 1;
-    for (int iv = 0; iv < 4; iv++) {
-      double services = tFrames / (double)framesPerService[iv];
-      long r = lround(4.605 * 8192.0 / services);
-      if (r < 1) r = 1;
-      interval = iv;
-      rate12 = r;
-      if (r <= 4095) break;
-      rate12 = 4095;
+    if (bestFit) {
+      double bestErr = 1e100;
+      for (int iv = 0; iv < 4; iv++) {
+        double services = tFrames / (double)framesPerService[iv];
+        long r = lround(servicesNumerator / services);
+        if (r < 1) r = 1;
+        if (r > 4095) r = 4095;
+        double achieved = servicesNumerator / (double)r * (double)framesPerService[iv];
+        double err = fabs(achieved - tFrames);
+        if (err < bestErr) {
+          bestErr = err;
+          interval = iv;
+          rate12 = r;
+        }
+      }
+    } else {
+      for (int iv = 0; iv < 4; iv++) {
+        double services = tFrames / (double)framesPerService[iv];
+        long r = lround(servicesNumerator / services);
+        if (r < 1) r = 1;
+        interval = iv;
+        rate12 = r;
+        if (r <= 4095) break;
+        rate12 = 4095;
+      }
     }
     table[b].interval = (uint8_t)interval;
     table[b].rate = (uint16_t)rate12;
@@ -174,10 +202,29 @@ static void xpInitRateTable() {
   if (xpRateTableInit) return;
   static const int ampFramesPerService[4] = {2, 16, 64, 256};
   static const int slowFramesPerService[4] = {8, 64, 256, 1024};
-  xpFillRateTable(xpRateTable, ampFramesPerService);
-  xpFillRateTable(xpRateTableSlow, slowFramesPerService);
+  xpFillRateTable(xpRateTable, ampFramesPerService, 4.605 * 8192.0, false);
+  xpFillRateTable(xpRateTableAmpLin, ampFramesPerService, 8192.0, true);
+  xpFillRateTable(xpRateTableSlow, slowFramesPerService, 4.605 * 8192.0, false);
+  xpFillRateTable(xpRateTableSlowLin, slowFramesPerService, 8192.0, true);
   xpRateTableInit = true;
 }
+
+void DivPlatformXP::rateForByte(int byte, bool slow, bool linear, unsigned char& interval, unsigned short& rate) {
+  if (byte < 0) byte = 0;
+  if (byte > 255) byte = 255;
+  xpInitRateTable();
+  const XPRateEntry& e = slow ? (linear ? xpRateTableSlowLin[byte] : xpRateTableSlow[byte])
+                              : (linear ? xpRateTableAmpLin[byte] : xpRateTable[byte]);
+  interval = e.interval;
+  rate = e.rate;
+}
+
+// ramp control-word curve bits (bits 14-15): 0 = exponential,
+// 0x04000 = linear. The amp trunk (curve 2 on write) reads back as
+// curve 3 (0x0c000) plus the entry-pending flag - armed below
+// exactly like the core's host-write path.
+static const uint32_t XP_CURVE_LINEAR = 0x04000;
+static const uint32_t XP_CURVE_TRUNK = 0x0c000;
 
 // --- chip statics ---------------------------------------------------------
 
@@ -244,34 +291,61 @@ int DivPlatformXP::ampForLevel(int level, int outVol) {
 // program one amp ramp stage. does not touch stageActive (callers
 // own it, LA32-style: a volume rescale must not resurrect a held
 // stage into the sequencer)
-void DivPlatformXP::programEnv(int ch, int rawLevel, int rate) {
+void DivPlatformXP::programEnv(int ch, int rawLevel, int rate, int curve) {
   if (rawLevel < 0) rawLevel = 0;
   if (rawLevel > 255) rawLevel = 255;
   if (rate < 0) rate = 0;
   if (rate > 255) rate = 255;
+  if (curve < 0) curve = 0;
+  if (curve > 2) curve = 2;
   int level = chan[ch].gated ? 0 : rawLevel;
   int tgt = ampForLevel(level, chan[ch].outVol);
   auto& v = xp->state().voices[ch];
   int cur = (int)(v.ampCurrent_1e00 & ~1u);
+  // the trunk curve decays to zero whatever the level byte says
+  // (the hardware entry rewrites the destination to half the
+  // current value); arrival is tested on (current >> 1) == 0 in
+  // stepEnvelopes, so the stored target is zeroed with it
+  bool trunk = (curve >= 2 && rate != 0 && rate != 255);
   chan[ch].curLevel = rawLevel;
   chan[ch].curRate = rate;
-  chan[ch].curTargetAmp = tgt;
+  chan[ch].curCurve = curve;
+  chan[ch].curTargetAmp = trunk ? 0 : tgt;
   chan[ch].rampDir = tgt > cur ? 1 : (tgt < cur ? -1 : 0);
   chan[ch].lastOutVol = chan[ch].outVol;
   if (rate == 0) {
     // hold: destination is ignored while the ramp is held
     v.ampDestination_1500 = (uint32_t)tgt;
     v.ampRamp_1a00 = 0x20000;
+    v.runtimeCache.ampCurve2EntryPending = false;
   } else if (rate == 255) {
     // snap
     v.ampCurrent_1e00 = (uint32_t)tgt;
     v.ampDestination_1500 = (uint32_t)tgt;
     v.ampRamp_1a00 = 0x20000;
+    v.runtimeCache.ampCurve2EntryPending = false;
+  } else if (trunk) {
+    xpInitRateTable();
+    v.ampDestination_1500 = (uint32_t)tgt;
+    v.ampRamp_1a00 = (uint32_t)xpRateTable[rate].rate |
+      ((uint32_t)xpRateTable[rate].interval << 12) | XP_CURVE_TRUNK;
+    // arm the trunk entry exactly like the host-write path: the
+    // next amp slot rewrites the destination to half the current
+    // value (and zeroes the velocity accumulator on a service
+    // slot), then the integrator decays to zero
+    v.runtimeCache.ampCurve2EntryPending = true;
+  } else if (curve == 1) {
+    xpInitRateTable();
+    v.ampDestination_1500 = (uint32_t)tgt;
+    v.ampRamp_1a00 = (uint32_t)xpRateTableAmpLin[rate].rate |
+      ((uint32_t)xpRateTableAmpLin[rate].interval << 12) | XP_CURVE_LINEAR;
+    v.runtimeCache.ampCurve2EntryPending = false;
   } else {
     xpInitRateTable();
     v.ampDestination_1500 = (uint32_t)tgt;
     v.ampRamp_1a00 = (uint32_t)xpRateTable[rate].rate |
       ((uint32_t)xpRateTable[rate].interval << 12);
+    v.runtimeCache.ampCurve2EntryPending = false;
   }
 }
 
@@ -285,7 +359,7 @@ void DivPlatformXP::programStage(int ch) {
   }
   if (pos < 0 || pos >= (int)env.point.size()) pos = (int)env.point.size() - 1;
   const DivInstrumentXPPoint& p = env.point[pos];
-  programEnv(ch, p.level, p.rate);
+  programEnv(ch, p.level, p.rate, p.curve);
   chan[ch].stageActive = chan[ch].curRate != 0;
 }
 
@@ -297,6 +371,7 @@ void DivPlatformXP::holdStage(int ch) {
   auto& v = xp->state().voices[ch];
   v.ampDestination_1500 = (uint32_t)chan[ch].curTargetAmp;
   v.ampRamp_1a00 = 0x20000;
+  v.runtimeCache.ampCurve2EntryPending = false;
 }
 
 void DivPlatformXP::advanceStage(int ch) {
@@ -358,10 +433,17 @@ void DivPlatformXP::stepEnvelopes() {
       continue;
     }
     if (chan[i].stageActive) {
-      int cur = (int)(v.ampCurrent_1e00 & ~1u);
-      int tgt = chan[i].curTargetAmp;
-      bool arrived = chan[i].rampDir > 0 ? (cur >= tgt) :
-        (chan[i].rampDir < 0 ? (cur <= tgt) : (cur == tgt));
+      bool arrived;
+      if (chan[i].curCurve >= 2) {
+        // trunk stage: complete when the half-value reaches zero -
+        // the hardware's own terminal test for the trunk curve
+        arrived = ((v.ampCurrent_1e00 >> 1) == 0);
+      } else {
+        int cur = (int)(v.ampCurrent_1e00 & ~1u);
+        int tgt = chan[i].curTargetAmp;
+        arrived = chan[i].rampDir > 0 ? (cur >= tgt) :
+          (chan[i].rampDir < 0 ? (cur <= tgt) : (cur == tgt));
+      }
       if (arrived) {
         advanceStage(i);
       }
@@ -406,7 +488,7 @@ void DivPlatformXP::stepEnvelopes() {
 void DivPlatformXP::rescaleStage(int ch) {
   if (chan[ch].curLevel < 0) return;
   int rate = chan[ch].curRate == 255 ? 255 : 0x7f;
-  programEnv(ch, chan[ch].curLevel, rate);
+  programEnv(ch, chan[ch].curLevel, rate, chan[ch].curCurve);
 }
 
 // --- pitch/TVF slow ramp chains -------------------------------------------
@@ -462,16 +544,20 @@ uint32_t DivPlatformXP::tvfFForLevel(int level) {
   return enc & ~1u;
 }
 
-void DivPlatformXP::programPitchEnv(int ch, int level, int rate) {
+void DivPlatformXP::programPitchEnv(int ch, int level, int rate, int curve) {
   if (level < 0) level = 0;
   if (level > 255) level = 255;
   if (rate < 0) rate = 0;
   if (rate > 255) rate = 255;
+  // only the linear curve is meaningful besides exponential here
+  // (curve 2 on the pitch ramp steps logarithmically in hardware)
+  int curveN = (curve == 1) ? 1 : 0;
   int tgt = pitchTargetForLevel(chan[ch].pitchBase, level);
   auto& v = xp->state().voices[ch];
   int cur = (int)(v.pitchCurrent_1b00 & ~1u);
   chan[ch].curPitchLevel = level;
   chan[ch].curPitchRate = rate;
+  chan[ch].curPitchCurve = curveN;
   chan[ch].curPitchTarget = tgt;
   chan[ch].pitchDir = tgt > cur ? 1 : (tgt < cur ? -1 : 0);
   if (rate == 0) {
@@ -481,6 +567,11 @@ void DivPlatformXP::programPitchEnv(int ch, int level, int rate) {
     v.pitchCurrent_1b00 = (uint32_t)tgt;
     v.pitchDestination_1200 = (uint32_t)tgt;
     v.pitchRamp_1700 = 0x20000;
+  } else if (curveN == 1) {
+    xpInitRateTable();
+    v.pitchDestination_1200 = (uint32_t)tgt;
+    v.pitchRamp_1700 = (uint32_t)xpRateTableSlowLin[rate].rate |
+      ((uint32_t)xpRateTableSlowLin[rate].interval << 12) | XP_CURVE_LINEAR;
   } else {
     xpInitRateTable();
     v.pitchDestination_1200 = (uint32_t)tgt;
@@ -498,7 +589,7 @@ void DivPlatformXP::programPitchStage(int ch) {
   }
   if (chan[ch].pitchPos < 0 || chan[ch].pitchPos >= (int)env.point.size()) chan[ch].pitchPos = (int)env.point.size() - 1;
   const DivInstrumentXPPoint& p = env.point[chan[ch].pitchPos];
-  programPitchEnv(ch, p.level, p.rate);
+  programPitchEnv(ch, p.level, p.rate, p.curve);
   chan[ch].pitchActive = chan[ch].curPitchRate != 0;
 }
 
@@ -529,7 +620,7 @@ void DivPlatformXP::advancePitchStage(int ch) {
   programPitchStage(ch);
 }
 
-void DivPlatformXP::programTvfFEnv(int ch, int level, int rate) {
+void DivPlatformXP::programTvfFEnv(int ch, int level, int rate, int curve) {
   if (level < 0) level = 0;
   if (level > 255) level = 255;
   if (rate < 0) rate = 0;
@@ -546,6 +637,11 @@ void DivPlatformXP::programTvfFEnv(int ch, int level, int rate) {
     v.tvfFCurrent_1c00 = tgt;
     v.tvfFDestination_1300 = tgt;
     v.tvfFRamp_1800 = 0x20000;
+  } else if (curve == 1) {
+    xpInitRateTable();
+    v.tvfFDestination_1300 = tgt;
+    v.tvfFRamp_1800 = (uint32_t)xpRateTableSlowLin[rate].rate |
+      ((uint32_t)xpRateTableSlowLin[rate].interval << 12) | XP_CURVE_LINEAR;
   } else {
     xpInitRateTable();
     v.tvfFDestination_1300 = tgt;
@@ -563,7 +659,7 @@ void DivPlatformXP::programTvfFStage(int ch) {
   }
   if (chan[ch].tvfFPos < 0 || chan[ch].tvfFPos >= (int)env.point.size()) chan[ch].tvfFPos = (int)env.point.size() - 1;
   const DivInstrumentXPPoint& p = env.point[chan[ch].tvfFPos];
-  programTvfFEnv(ch, p.level, p.rate);
+  programTvfFEnv(ch, p.level, p.rate, p.curve);
   chan[ch].tvfFActive = p.rate != 0;
 }
 
@@ -708,7 +804,7 @@ void DivPlatformXP::writePitch(int ch) {
     chan[ch].curPitchTarget = tgt;
     chan[ch].pitchDir = 0;
   } else {
-    programPitchEnv(ch, chan[ch].curPitchLevel, rate);
+    programPitchEnv(ch, chan[ch].curPitchLevel, rate, chan[ch].curPitchCurve);
   }
 }
 
@@ -793,11 +889,13 @@ void DivPlatformXP::keyOnChip(int ch) {
   chan[ch].stageActive = false;
   chan[ch].curLevel = -1;
   chan[ch].curRate = -1;
+  chan[ch].curCurve = 0;
   chan[ch].lastOutVol = -1;
   chan[ch].noteAge = 0;
   chan[ch].pitchPos = 0;
   chan[ch].curPitchLevel = -1;
   chan[ch].curPitchRate = -1;
+  chan[ch].curPitchCurve = 0;
   chan[ch].pitchActive = false;
   chan[ch].pitchDir = 0;
   chan[ch].tvfFPos = 0;
@@ -853,6 +951,9 @@ void DivPlatformXP::cutChip(int ch) {
   chan[ch].curPitchRate = -1;
   chan[ch].tvfFActive = false;
   chan[ch].tvfQActive = false;
+  // a trunk entry armed but never serviced must not leak into the
+  // next note's first amp stage
+  xp->state().voices[ch].runtimeCache.ampCurve2EntryPending = false;
   parkVoice(ch);
 }
 

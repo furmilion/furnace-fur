@@ -43,7 +43,8 @@
 // ramp registers (destination + control word): a stage completes
 // when the ramp current reaches its target, polled once per rendered
 // sample (the same sequencer shape as the LP platform). Rate 0xff
-// snaps, rate 0 holds. The amp chain uses the fast amp ramp; the
+// snaps, rate 0 holds; stages pick the ramp curve (exponential /
+// linear / amp trunk). The amp chain uses the fast amp ramp; the
 // pitch / TVF-F / TVF-Q chains (empty by default) use the slow-
 // counter ramp families. With no pitch chain the pitch register is
 // written directly per note (held ramp); with no TVF chains the
@@ -67,6 +68,7 @@ class DivPlatformXP: public DivDispatch {
       int volPos, relPos; // envelope chain positions
       int curLevel;       // unscaled level byte of the running stage, -1
       int curRate;        // rate byte of the running stage, -1 = none yet
+      int curCurve;       // curve of the running amp stage (0 log, 1 linear, 2 trunk)
       int curTargetAmp;   // programmed amp target (18-bit), arrival test
       int rampDir;        // +1/-1/0 ramp direction of the running stage
       bool stageActive;   // a stage with rate != 0 is in flight
@@ -77,6 +79,7 @@ class DivPlatformXP: public DivDispatch {
       int pitchBase;      // packed base pitch (from writePitch)
       int curPitchLevel;  // level byte of the running pitch stage, -1 = none yet
       int curPitchRate;   // rate byte of the running pitch stage
+      int curPitchCurve;  // curve of the running pitch stage (0 log, 1 linear)
       int curPitchTarget; // programmed pitch target (packed), arrival test
       int pitchDir;       // +1/-1/0 pitch ramp direction of the running stage
       bool pitchActive;   // a pitch stage with rate != 0 is in flight
@@ -101,6 +104,7 @@ class DivPlatformXP: public DivDispatch {
         relPos(0),
         curLevel(-1),
         curRate(-1),
+        curCurve(0),
         curTargetAmp(0),
         rampDir(0),
         stageActive(false),
@@ -111,6 +115,7 @@ class DivPlatformXP: public DivDispatch {
         pitchBase(0),
         curPitchLevel(-1),
         curPitchRate(-1),
+        curPitchCurve(0),
         curPitchTarget(0),
         pitchDir(0),
         pitchActive(false),
@@ -160,7 +165,7 @@ class DivPlatformXP: public DivDispatch {
     void parkVoice(int ch);
     // linear level byte -> chip amp target (volume-scaled)
     static int ampForLevel(int level, int outVol);
-    void programEnv(int ch, int rawLevel, int rate);
+    void programEnv(int ch, int rawLevel, int rate, int curve);
     void programStage(int ch);
     void holdStage(int ch);
     void advanceStage(int ch);
@@ -171,10 +176,12 @@ class DivPlatformXP: public DivDispatch {
     // pitch = base + (level-128)*256 packed units (1/64 octave per
     // step); TVF-F = exponential cutoff byte (255 = parked-open
     // coefficient); TVF-Q = damping byte << 12 (72 = parked default).
-    void programPitchEnv(int ch, int level, int rate);
+    // curve: 0 = exponential, 1 = linear (TVF-Q has no step register
+    // in hardware, so its curve bits are inert - always exponential).
+    void programPitchEnv(int ch, int level, int rate, int curve);
     void programPitchStage(int ch);
     void advancePitchStage(int ch);
-    void programTvfFEnv(int ch, int level, int rate);
+    void programTvfFEnv(int ch, int level, int rate, int curve);
     void programTvfFStage(int ch);
     void advanceTvfFStage(int ch);
     void programTvfQEnv(int ch, int level, int rate);
@@ -195,6 +202,11 @@ class DivPlatformXP: public DivDispatch {
     bool sampleUsable(int s);
 
   public:
+    // envelope rate byte -> chip (interval, rate) fields (the public
+    // lookup behind the rate tables; also used by the GUI captions
+    // and envelope graph). slow = pitch/TVF families (services every
+    // 8/64/256/1024 frames); linear = constant-velocity curve law.
+    static void rateForByte(int byte, bool slow, bool linear, unsigned char& interval, unsigned short& rate);
     void acquire(short** buf, size_t len);
     int dispatch(DivCommand c);
     SharedChannel* getChanState(int chan);

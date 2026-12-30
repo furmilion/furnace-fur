@@ -705,19 +705,19 @@ bool DivInstrumentXP::operator==(const DivInstrumentXP& other) {
   if (tvfF.loopStart!=other.tvfF.loopStart || tvfF.loopEnd!=other.tvfF.loopEnd) return false;
   if (tvfQ.loopStart!=other.tvfQ.loopStart || tvfQ.loopEnd!=other.tvfQ.loopEnd) return false;
   for (size_t i=0; i<vol.point.size(); i++) {
-    if (vol.point[i].level!=other.vol.point[i].level || vol.point[i].rate!=other.vol.point[i].rate) return false;
+    if (vol.point[i].level!=other.vol.point[i].level || vol.point[i].rate!=other.vol.point[i].rate || vol.point[i].curve!=other.vol.point[i].curve) return false;
   }
   for (size_t i=0; i<rel.point.size(); i++) {
-    if (rel.point[i].level!=other.rel.point[i].level || rel.point[i].rate!=other.rel.point[i].rate) return false;
+    if (rel.point[i].level!=other.rel.point[i].level || rel.point[i].rate!=other.rel.point[i].rate || rel.point[i].curve!=other.rel.point[i].curve) return false;
   }
   for (size_t i=0; i<pitch.point.size(); i++) {
-    if (pitch.point[i].level!=other.pitch.point[i].level || pitch.point[i].rate!=other.pitch.point[i].rate) return false;
+    if (pitch.point[i].level!=other.pitch.point[i].level || pitch.point[i].rate!=other.pitch.point[i].rate || pitch.point[i].curve!=other.pitch.point[i].curve) return false;
   }
   for (size_t i=0; i<tvfF.point.size(); i++) {
-    if (tvfF.point[i].level!=other.tvfF.point[i].level || tvfF.point[i].rate!=other.tvfF.point[i].rate) return false;
+    if (tvfF.point[i].level!=other.tvfF.point[i].level || tvfF.point[i].rate!=other.tvfF.point[i].rate || tvfF.point[i].curve!=other.tvfF.point[i].curve) return false;
   }
   for (size_t i=0; i<tvfQ.point.size(); i++) {
-    if (tvfQ.point[i].level!=other.tvfQ.point[i].level || tvfQ.point[i].rate!=other.tvfQ.point[i].rate) return false;
+    if (tvfQ.point[i].level!=other.tvfQ.point[i].level || tvfQ.point[i].rate!=other.tvfQ.point[i].rate || tvfQ.point[i].curve!=other.tvfQ.point[i].curve) return false;
   }
   return true;
 }
@@ -1496,10 +1496,11 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
     for (int i=0; i<count; i++) {
       w->writeC(env.point[i].level);
       w->writeC(env.point[i].rate);
+      w->writeC(env.point[i].curve);
     }
   };
 
-  w->writeC(2); // version
+  w->writeC(3); // version
   w->writeC(xp.relEnable?1:0);
   writeChain(xp.vol);
   writeChain(xp.rel);
@@ -3082,7 +3083,7 @@ void DivInstrument::readFeatureXP(SafeReader& reader, short version) {
   if (featVersion>=1) {
     xp.relEnable=(reader.readC()&1)!=0;
 
-    auto readChain=[&reader,this](DivInstrumentXPEnvelope& env) {
+    auto readChain=[&reader,this,featVersion](DivInstrumentXPEnvelope& env) {
       env.loopStart=reader.readC();
       env.loopEnd=reader.readC();
       int count=reader.readC()&0xff;
@@ -3090,7 +3091,9 @@ void DivInstrument::readFeatureXP(SafeReader& reader, short version) {
       for (int i=0; i<count; i++) {
         unsigned char l=reader.readC();
         unsigned char r=reader.readC();
-        env.point.push_back(DivInstrumentXPPoint(l,r));
+        // v3 points carry a curve byte; older files are exponential
+        unsigned char c=(featVersion>=3)?reader.readC():0;
+        env.point.push_back(DivInstrumentXPPoint(l,r,c));
       }
     };
     if (reader.tell()<endOfFeat) readChain(xp.vol);

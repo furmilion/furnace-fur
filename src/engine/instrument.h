@@ -716,19 +716,24 @@ struct DivInstrumentLP {
 };
 
 struct DivInstrumentXPPoint {
-  // one envelope stage: the chip amp ramp moves to (level) at (rate).
-  // level is a linear 0..255 level byte (0 = silence, 255 = full
-  // volume); rate is the XP amp-ramp rate byte (0 = hold the current
-  // volume, 0xff = snap to the target, anything else ramps
-  // exponentially - see DivPlatformXP in platform/xp.cpp).
-  unsigned char level, rate;
+  // one envelope stage: the chip ramp moves to (level) at (rate)
+  // along (curve). level is a linear 0..255 level byte (0 = silence,
+  // 255 = full volume on the amp chain; per-chain meanings for the
+  // others); rate is the XP ramp rate byte (0 = hold the current
+  // value, 0xff = snap to the target, anything else ramps - see
+  // DivPlatformXP in platform/xp.cpp). curve: 0 = exponential (the
+  // chip log ramp), 1 = linear (constant speed), 2 = trunk
+  // (amp chains only: accelerating decay to silence, level ignored).
+  unsigned char level, rate, curve;
 
   DivInstrumentXPPoint():
     level(0),
-    rate(0x60) {}
-  DivInstrumentXPPoint(unsigned char l, unsigned char r):
+    rate(0x60),
+    curve(0) {}
+  DivInstrumentXPPoint(unsigned char l, unsigned char r, unsigned char c=0):
     level(l),
-    rate(r) {}
+    rate(r),
+    curve(c) {}
 };
 
 struct DivInstrumentXPEnvelope {

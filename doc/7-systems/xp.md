@@ -20,7 +20,7 @@ besides the amplitude envelope, each voice has three more hardware ramp chains, 
 - **filter cutoff (TVF-F)**: the low-pass cutoff, an exponential level law (`255` = fully open - the parked position the sweep starts from - `0` = closed).
 - **filter damping (TVF-Q)**: a linear damping byte (`72` = the default parked position, `0` = ringing resonance at the cutoff, `255` = heavily damped).
 
-all three ramp on the chip's exponential curve with the same stage-time law as the volume envelope (the editor captions show the times). rate `FF` snaps, `00` holds.
+every stage of every chain picks its ramp curve: **exponential** (the chip log ramp - fast start, slow settle), **linear** (constant speed; the chip captures the step at stage start), and on the amp chains also **trunk** (the chip's velocity-mode decay: accelerating fall to silence with the level ignored - the firmware's release shape). the rate byte's stage-time law is duration-matched across curves (a linear stage crosses its distance in about the time the exponential stage would take to reach 99%), and the editor captions plus the envelope graphs show the per-curve times. rate `FF` snaps, `00` holds (both ignore the curve). the TVF damping ramp has no linear mode in hardware (no step register), so it is exponential-only.
 
 ## note-off
 
@@ -32,7 +32,7 @@ the standard tracker pitch and volume effects apply: pitch slides (`01`/`02`), t
 
 ## in the hardware, not yet exposed
 
-the emulated core is a faithful model of the chip, and much of it is not wired up in this platform yet (the volume/pitch/filter envelope chains above are the hardware ramps in use; all run on the chip's exponential curve - the linear curve the core also models, including the amp "trunk" velocity mode, is not driven from here):
+the emulated core is a faithful model of the chip, and much of it is not wired up in this platform yet (the volume/pitch/filter envelope chains above drive all three hardware ramp curves - exponential, linear and the amp trunk velocity mode):
 
 - the per-voice **TVF filter modes and structures**: cutoff and damping each have their own hardware envelope ramp (above), but only the low-pass mode is used here - the band-pass/high-pass modes and the paired-voice structures that cascade two voices' filters (with a booster gain and a ring modulator variant) for stereo patches are not exposed yet
 - the **amp modulator**: a second amplitude envelope per voice, multiplied with the volume envelope (tremolo-style chains). here it is held constant

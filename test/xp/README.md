@@ -189,7 +189,13 @@ leaves it at 63.
 - amp: hardware ramp in use (stage chains sequenced by polling
   ampCurrent; rate byte table inverts the log law). The pitch/TVF
   chains poll their currents the same way, on the slow rate table
-  (services every 8/64/256/1024 frames).
+  (services every 8/64/256/1024 frames). Stages pick a curve
+  (feature v3 per-point curve byte): exponential, linear (step
+  captured at the first service after the write), and on amp the
+  trunk velocity mode (armed by poking the curve-3 readback form
+  plus the entry-pending flag, exactly like the host write path;
+  arrival tested on current>>1). TVF-Q steps logarithmically
+  whatever the curve bits say (no step register).
 - mixer: A->0/B->1 unity; C/D zero. waveControl: LDPCM or native
   FCE-DPCM format, bank/CS from the packer, gain field 0. DSP:
   passthrough. Loops: hardware reverse/alternate bits.
@@ -198,7 +204,6 @@ leaves it at 63.
 
 1. Amp-mod as a second modulator chain (same ramp machinery).
 2. Wave gain steps in the instrument (near-free).
-3. Hardware pitch ramp (linear curve) for portamento.
-4. DSP effect programs of our own (echo first, then a small
+3. DSP effect programs of our own (echo first, then a small
    ERAM reverb) + sends C/D + IRAM3 parameters.
-5. Paired-voice structures, only if stereo patches need them.
+4. Paired-voice structures, only if stereo patches need them.

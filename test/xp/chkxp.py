@@ -15,6 +15,9 @@
 #   * pitch envelope chain (XP feature v2) glides in log pitch space
 #   * TVF cutoff chain closes/opens the low-pass (feature v2)
 #   * TVF Q chain rings at the cutoff with zero damping (feature v2)
+#   * linear pitch glide and linear amp attack (feature v3 curves)
+#   * trunk-curve release decays to silence (feature v3 curves)
+#   * TVF-F linear sweep opens (feature v3 curves)
 #
 #   python3 test/xp/chkxp.py            (needs build/furnace)
 import struct, math, wave, subprocess, sys, os, random
@@ -35,12 +38,16 @@ def cstr(s):
 def chunk(cid, body):
     return cid + struct.pack('<I', len(body)) + body
 
-def chain_bytes(points, loopStart=255, loopEnd=255):
+def chain_bytes(points, loopStart=255, loopEnd=255, wide=False):
+    # feature v3 points are (level, rate, curve) triples (2-tuples
+    # get curve 0); v1/v2 points are (level, rate) pairs
     if not points:
         return bytes([255, 255, 0])
     b = bytes([loopStart & 255, loopEnd & 255, len(points) & 0xff])
-    for l, r in points:
-        b += bytes([l & 255, r & 255])
+    for p in points:
+        b += bytes([p[0] & 255, p[1] & 255])
+        if wide:
+            b += bytes([(p[2] if len(p) > 2 else 0) & 255])
     return b
 
 def build_fur(path, rows,
@@ -87,13 +94,14 @@ def build_fur(path, rows,
     def feat(tag, payload):
         return tag + struct.pack('<H', len(payload)) + payload
 
+    wide = featVer >= 3
     xpfeat = (bytes([featVer, 1 if relEnable else 0]) +
-              chain_bytes(vol, volLoop[0], volLoop[1]) +
-              chain_bytes(rel, relLoop[0], relLoop[1]))
+              chain_bytes(vol, volLoop[0], volLoop[1], wide) +
+              chain_bytes(rel, relLoop[0], relLoop[1], wide))
     if featVer >= 2:
-        xpfeat += (chain_bytes(pitch, pitchLoop[0], pitchLoop[1]) +
-                   chain_bytes(tvfF, tvfFLoop[0], tvfFLoop[1]) +
-                   chain_bytes(tvfQ, tvfQLoop[0], tvfQLoop[1]))
+        xpfeat += (chain_bytes(pitch, pitchLoop[0], pitchLoop[1], wide) +
+                   chain_bytes(tvfF, tvfFLoop[0], tvfFLoop[1], wide) +
+                   chain_bytes(tvfQ, tvfQLoop[0], tvfQLoop[1], wide))
     ins2 = struct.pack('<HBB', 260, 71, 0) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
@@ -536,6 +544,45 @@ bDef = band_ratio(xQDef, 0.5, 1.5, 1200, 1800)
 bQ0 = band_ratio(xQ0, 0.5, 1.5, 1200, 1800)
 check('TVF-Q 0 rings at cutoff', bQ0 > 1.6 * bDef,
       'band %.3f vs default %.3f' % (bQ0, bDef))
+
+# --- ramp curves (feature v3) ---------------------------------------------------
+# linear pitch: constant speed in log-pitch space - midway through
+# the ~0.74 s glide (byte 0x28) the pitch sits halfway (+0.25
+# octave = ~205 Hz); the log case above reads ~236 Hz there
+x = render_case('pitchlin', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                featVer=3, pitch=((160, 0x28, 1),))
+fMid = peak_freq(x, 0.30, 0.45)
+fLate = peak_freq(x, 3.0, 4.0)
+check('pitch envelope linear glide', abs(fLate / 243.6 - 1) < 0.03 and 195.0 < fMid < 225.0,
+      'mid %.2f late %.2f expected 243.60 (log mid ~236)' % (fMid, fLate))
+
+# linear amp attack: constant velocity, full range in ~0.99 s at
+# byte 0x20 (best-fit interval 2, rate 6) - mid-window RMS sits at
+# ~0.45 of settled (the log attack would already be ~0.9)
+x = render_case('attlin', note_rows(108), sampleList=loopSine,
+                vol=((255, 0x20, 1),), featVer=3)
+mid = rms(x, 0.40, 0.50)
+late = rms(x, 1.6, 2.0)
+check('amp linear attack ~mid at 0.45s', late > 800.0 and 0.36 < mid / late < 0.62,
+      'mid %.1f late %.1f ratio %.3f (log would be ~0.9)' % (mid, late, mid / late))
+
+# trunk release: the velocity-mode decay - starts slow (velocity
+# builds up), dies to silence in tens of ms at byte 0x20
+x = render_case('trunkrel', note_rows(108, off_at=rel_row, off_byte=NOTE_REL),
+                sampleList=loopSine, relEnable=True, rel=((0, 0x20, 2),), featVer=3)
+before = rms(x, rel_t - 0.3, rel_t - 0.05)
+just = rms(x, rel_t + 0.002, rel_t + 0.012)
+gone = rms(x, rel_t + 0.15, rel_t + 0.3)
+check('=== trunk release decays fast', just > 0.3 * before and gone < 0.02 * before,
+      'before %.1f just %.1f gone %.1f' % (before, just, gone))
+
+# TVF-F linear sweep (same shape as the log sweep case)
+xSwpL = render_case('tvfsweeplin', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                    featVer=3, tvfF=((24, 0xff, 0), (255, 0x30, 1)))
+hfEarlyL = band_ratio(xSwpL, 0.1, 0.3, 6000, 20000)
+hfLateL = band_ratio(xSwpL, 2.0, 3.0, 6000, 20000)
+check('TVF-F linear sweep opens', hfLateL > 3.0 * hfEarlyL and hfLateL > 0.5 * hfOpen,
+      'hf early %.3f late %.3f open %.3f' % (hfEarlyL, hfLateL, hfOpen))
 
 print()
 if fails:
