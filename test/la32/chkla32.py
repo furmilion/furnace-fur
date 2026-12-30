@@ -45,7 +45,8 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
               relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
               vol=0x80, sampleData=None, sampleRate=32000, sampleLoop=False,
               useSample=False, macros=(), sampleList=None, initSample=0,
-              noteMap=None, patchbay=None, wavetables=None, useWavetable=False):
+              noteMap=None, patchbay=None, wavetables=None, useWavetable=False,
+              ins2b=None):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     # sample list: dicts {data|data8, rate, loop=(start,end,mode)|None}
     if sampleList is not None:
@@ -70,7 +71,8 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
       inf2 += b'\x00'
     inf2 += b'\x01' + struct.pack('<I', 1) + struct.pack('<I', 0)
     inf2 += b'\x02' + struct.pack('<I', 1) + struct.pack('<I', 0)
-    inf2 += b'\x04' + struct.pack('<I', 1) + struct.pack('<I', 0)
+    nins = 2 if ins2b is not None else 1
+    inf2 += b'\x04' + struct.pack('<I', nins) + struct.pack('<I', 0) * nins
     waves = wavetables or []
     waveSlotBase = len(inf2) + 5
     inf2 += b'\x05' + struct.pack('<I', len(waves)) + b'\x00' * (4 * len(waves))
@@ -127,6 +129,19 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
         ma = struct.pack('<H', 8) + b''.join(mac_all(m) for m in macros) + b'\xff'
         ins2 += feat(b'MA', ma)
     ins2 += b'EN'
+    ins2b_bytes = None
+    if ins2b is not None:
+        # second instrument (for instrument-change tests): dict with any of
+        # cutoff/pulseWidth/resonance/resDecay/wave/ring/outputPair/useWavetable/name
+        bfl = (ins2b.get('wave', 0) & 3) | (4 if ins2b.get('ring', False) else 0) \
+            | ((ins2b.get('outputPair', 0) & 3) << 3) | (32 if ins2b.get('useWavetable', False) else 0)
+        bla = (bytes([1, ins2b.get('cutoff', cutoff) & 255, ins2b.get('pulseWidth', pulseWidth) & 255,
+                      ins2b.get('resonance', resonance) & 255, ins2b.get('resDecay', resDecay) & 255,
+                      bfl & 255, 1 if relEnable else 0]) +
+               chain_bytes(rampA, rampALoop[0], rampALoop[1]) +
+               chain_bytes(rampB, rampBLoop[0], rampBLoop[1]) +
+               chain_bytes(rel, relLoop[0], relLoop[1]))
+        ins2b_bytes = struct.pack('<HBB', 260, 69, 0) + feat(b'NA', cstr(ins2b.get('name', 'tone2'))) + feat(b'LA', bla) + b'EN'
     def smp_chunk(sm):
         data8 = sm.get('data8')
         la32 = sm.get('dataLA32')
@@ -152,10 +167,12 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
         n = 0
         for spec in rows:
             note = spec.get('note', None)
+            ins = spec.get('ins', None)
             v = spec.get('vol', None)
             fx = spec.get('fx', None)
             mask = 0
             if note is not None: mask |= 1
+            if ins is not None: mask |= 2
             if n == 0: mask |= 2 | 4
             if v is not None and n > 0: mask |= 4
             if fx is not None and n > 0: mask |= 8 | 16
@@ -164,7 +181,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
             pat += bytes([mask])
             if mask & 1:
                 pat += bytes([int(note) & 255])
-            if mask & 2: pat += bytes([0])
+            if mask & 2: pat += bytes([(ins if ins is not None else 0) & 255])
             if mask & 4: pat += bytes([(vol if n == 0 else v) & 255])
             if mask & 24: pat += bytes([fx[0] & 255, fx[1] & 255])
             n += 1
@@ -176,6 +193,9 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     sng2_pos = len(out); out += chunk(b'SNG2', sng2)
     flag_pos = len(out); out += chunk(b'FLAG', flag)
     ins2_pos = len(out); out += chunk(b'INS2', ins2)
+    ins2b_pos = None
+    if ins2b_bytes is not None:
+        ins2b_pos = len(out); out += chunk(b'INS2', ins2b_bytes)
     wave_positions = []
     for wv in waves:
         wave_positions.append(len(out))
@@ -195,7 +215,10 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     def patch(off, pos): struct.pack_into('<I', out, inf2_pos + 8 + off, pos)
     patch(find_ptr(b'\x01\x01\x00\x00\x00'), sng2_pos)
     patch(find_ptr(b'\x02\x01\x00\x00\x00'), flag_pos)
-    patch(find_ptr(b'\x04\x01\x00\x00\x00'), ins2_pos)
+    inslist_ptr = find_ptr(b'\x04' + struct.pack('<I', nins))
+    patch(inslist_ptr, ins2_pos)
+    if ins2b_pos is not None:
+        patch(inslist_ptr + 4, ins2b_pos)
     for j, p in enumerate(smp2_positions):
         struct.pack_into('<I', out, inf2_pos + 8 + sampleSlotBase + 4 * j, p)
     for j, p in enumerate(wave_positions):
@@ -633,12 +656,14 @@ h3 = harm_ratio(L, 3.0, 3.5, 261.63)
 check('mode effect 20xx square->saw (live + persists)', h1 < 0.05 and h2 > 0.25 and h3 > 0.25,
       'harm early %.2f live %.2f retrigger %.2f' % (h1, h2, h3))
 
-# 20xx on a sample channel: no-op (sample still plays at 500 Hz)
+# 20xx on a sample channel: wins over the instrument setup (switches the
+# partial to sawtooth synth; the sample's 500 Hz sine is gone)
 L, R = render_case('mode20pcm', fxseq([(4, (0x20, 0x01))]), useSample=True,
                    sampleData=SINE32, sampleRate=32000, sampleLoop=True)
 f = peak_freq(L, 1.0, 1.5)
-check('mode effect 20xx ignored on sample channel', abs(f - 500) < 15 and rms(L, 1.0, 1.5) > 100,
-      'f %.1f rms %.0f' % (f, rms(L, 1.0, 1.5)))
+check('mode effect 20xx switches sample channel to saw',
+      abs(f - 261.63) < 8 and harmk(L, 1.0, 1.5, 3) > 0.12 and rms(L, 1.0, 1.5) > 100,
+      'f %.1f H3 %.3f rms %.0f' % (f, harmk(L, 1.0, 1.5, 3), rms(L, 1.0, 1.5)))
 
 # 21xx pulse width 0x80: RMS drops (2212 -> ~1446) and even harmonics appear
 L, R = render_case('pulse21', fxseq([(4, (0x21, 0x80))]))
@@ -797,6 +822,45 @@ check('wavetable wave-macro frame switch',
 # --- cutoff 0 is silent (documented chip behaviour) --------------------------
 L, R = render_case('cut0', note_rows(108), cutoff=0)
 check('cutoff 0 silent', rms(L, 0.5, 1.0) < 1.0, 'rms %.2f' % rms(L, 0.5, 1.0))
+
+# --- pattern-effect overrides must not settle across an instrument change --
+# ins0 (cutoff ff) darkened live by 26xx; a new note on ins1 (cutoff ff)
+# must come back bright (override dropped), while the same re-note on
+# ins0 without a change keeps the dark override (control).
+def stick_rows(second_ins):
+    rows = note_rows(108)
+    rows[4] = {'fx': (0x26, 0x10)}
+    rows[20] = {'note': 108, 'ins': second_ins}
+    return rows
+L, R = render_case('fxstick', stick_rows(1), ins2b={'cutoff': 0xff})
+dark = rms(L, 0.6, 0.9)
+bright = rms(L, 2.7, 3.2)
+L2, R2 = render_case('fxstickctl', stick_rows(0), ins2b={'cutoff': 0xff})
+dark_ctl = rms(L2, 0.6, 0.9)
+dark_re = rms(L2, 2.7, 3.2)
+check('fx override dropped on instrument change',
+      dark < 900 and dark_ctl < 900 and bright > 1800 and dark_re < 900,
+      'dark %.0f/%.0f bright %.0f dark-re %.0f' % (dark, dark_ctl, bright, dark_re))
+
+# --- 20xx can switch a synth partial into wavetable / sample modes --------
+rows = note_rows(108)
+rows[8] = {'fx': (0x20, 0x03)}
+L, R = render_case('fx20wave', rows, wavetables=[{'data': sine256}])
+check('20xx switches synth to wavetable mode',
+      harmk(L, 0.15, 0.4, 3) > 0.2 and harmk(L, 1.2, 1.7, 3) < 0.1
+      and abs(peak_freq(L, 1.2, 1.7) / 261.63 - 1) < 0.02 and rms(L, 1.2, 1.7) > 800,
+      'H3 early %.3f late %.3f f %.1f rms %.0f' % (harmk(L, 0.15, 0.4, 3), harmk(L, 1.2, 1.7, 3), peak_freq(L, 1.2, 1.7), rms(L, 1.2, 1.7)))
+
+sine_smp = [round(12000 * math.sin(2 * math.pi * 261.63 * i / 32000)) for i in range(32000)]
+rows = note_rows(108)
+rows[8] = {'fx': (0x20, 0x02)}
+rows[16] = {'fx': (0x20, 0x00)}
+L, R = render_case('fx20smp', rows, sampleData=sine_smp, sampleRate=32000, sampleLoop=True)
+check('20xx switches synth to sample mode and back',
+      harmk(L, 0.15, 0.4, 3) > 0.2 and harmk(L, 1.3, 1.7, 3) < 0.1
+      and abs(peak_freq(L, 1.3, 1.7) / 261.63 - 1) < 0.03
+      and harmk(L, 2.2, 2.6, 3) > 0.2,
+      'H3 early %.3f sample %.3f f %.1f back %.3f' % (harmk(L, 0.15, 0.4, 3), harmk(L, 1.3, 1.7, 3), peak_freq(L, 1.3, 1.7), harmk(L, 2.2, 2.6, 3)))
 
 print()
 if fails:

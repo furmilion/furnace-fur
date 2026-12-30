@@ -363,12 +363,16 @@ bool DivPlatformLA32::sampleUsable(int s) {
 void DivPlatformLA32::refreshInsParams(int ch) {
   DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_LA32);
   chan[ch].sample = -1;
-  if (ins->amiga.useSample) {
+  if (ins->amiga.useSample || chan[ch].fxType == 2) {
     short s = ins->amiga.getSample(chan[ch].note);
     if (s >= 0) chan[ch].sample = s;
   }
   int t;
-  if (ins->la32.useWavetable) {
+  if (chan[ch].fxType >= 0) {
+    // 20xx mode effect wins over the instrument wave / type setup
+    // (useSample, useWavetable and the Type macro alike)
+    t = chan[ch].fxType & 3;
+  } else if (ins->la32.useWavetable) {
     // wavetable stretched over the channel's reserved ROM page,
     // played as a looped PCM partial (see writeWavePage)
     t = 3;
@@ -384,8 +388,6 @@ void DivPlatformLA32::refreshInsParams(int ch) {
       if (v > 1) v = 1;
       t = v;
     }
-    // 20xx mode effect wins over the instrument wave / Type macro
-    if (chan[ch].fxType >= 0) t = chan[ch].fxType;
   }
   chan[ch].type = t;
   if (t == 3) {
@@ -877,6 +879,20 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       if (chan[c.chan].ins != c.value || c.value2 == 1) {
         chan[c.chan].insChanged = true;
         chan[c.chan].ins = c.value;
+        // pattern-effect overrides (20xx-29xx and the slides) belong
+        // to the old instrument's era: drop them so the new
+        // instrument's parameters and macros resolve cleanly in the
+        // tick (effects must not settle across an instrument
+        // change). later effects on this row re-arm as needed.
+        chan[c.chan].fxType = -1;
+        chan[c.chan].fxPulseWidth = -1;
+        chan[c.chan].fxCutoff = -1;
+        chan[c.chan].fxResonance = -1;
+        chan[c.chan].fxResDecay = -1;
+        chan[c.chan].fxOutputPair = -1;
+        chan[c.chan].fxRing = -1;
+        chan[c.chan].fxPwSlide = 0;
+        chan[c.chan].fxCutoffSlide = 0;
       }
       break;
     case DIV_CMD_PITCH:
@@ -943,15 +959,20 @@ int DivPlatformLA32::dispatch(DivCommand c) {
       }
       break;
     case DIV_CMD_LA32_MODE: {
-      // 20xx: square/saw mode. no-op on sample channels (the partial
-      // always plays its sample then).
-      DivInstrument* ins = parent->getIns(chan[c.chan].ins, DIV_INS_LA32);
-      if (ins->amiga.useSample || ins->la32.useWavetable) return 1;
-      int nt = c.value & 1;
+      // 20xx: partial mode (0 square, 1 sawtooth, 2 sample,
+      // 3 wavetable) - wins over the instrument setup and is stored
+      // for the next key-on too, like the other 2xxx overrides.
+      int nt = c.value & 3;
       chan[c.chan].fxType = nt;
       if (nt != chan[c.chan].type) {
-        chan[c.chan].type = nt;
-        if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) applyTypeSwitch(c.chan);
+        if (chan[c.chan].activePitch && !chan[c.chan].pendingPitch) {
+          // full re-resolve first (the wavetable mode needs its
+          // wave synth state initialized), then switch the registers
+          refreshInsParams(c.chan);
+          applyTypeSwitch(c.chan);
+        } else {
+          chan[c.chan].type = nt;
+        }
       }
       return 1;
     }

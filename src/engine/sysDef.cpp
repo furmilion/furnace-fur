@@ -2880,7 +2880,7 @@ void DivEngine::registerSystems() {
   // width, manual ramp rate/target for both ramps, cutoff, resonance,
   // output pair and ring modulation.
   EffectHandlerMap la32EffectHandlerMap={
-      {0x20, {DIV_CMD_LA32_MODE, _("20xx: Set mode (00: square; 01: sawtooth; does nothing on sample channels)")}},
+      {0x20, {DIV_CMD_LA32_MODE, _("20xx: Set mode (00: square; 01: sawtooth; 02: sample; 03: wavetable)")}},
       {0x21, {DIV_CMD_LA32_PULSE_WIDTH, _("21xx: Set pulse width (00 to FF)")}},
       {0x22, {DIV_CMD_LA32_RAMP_B_RATE, _("22xx: Set amplitude ramp: bits 0..6 speed, bit 7 direction")}},
       {0x23, {DIV_CMD_LA32_RAMP_B_TARGET, _("23xx: Set amplitude ramp target level (00 to FF)")}},
