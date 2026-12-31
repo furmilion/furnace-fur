@@ -17,7 +17,7 @@
 #   * TVF Q chain rings at the cutoff with zero damping (feature v2)
 #   * TVF filter modes LP/BP/HP/HP-LP (feature v4)
 #   * TVF initial levels: static cutoff/damping, envelope starts (v5)
-#   * TVF paired structures + ring modulation (feature v6)
+#   * TVF paired structures + ring modulation (v6), partner-mode ownership
 #   * linear pitch glide and linear amp attack (feature v3 curves)
 #   * trunk-curve release decays to silence (feature v3 curves)
 #   * TVF-F linear sweep opens (feature v3 curves)
@@ -62,8 +62,8 @@ def build_fur(path, rows,
               tvfF=(), tvfFLoop=(255, 255),
               tvfQ=(), tvfQLoop=(255, 255), filterMode=0,
               tvfFInit=255, tvfQInit=72,
-              filterStructure=0, filterMode2=0, filterBooster=0,
-              chan1Rows=None):
+              filterStructure=0, filterBooster=0,
+              chan1Rows=None, ins1b=None):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
         samples = sampleList
@@ -77,7 +77,8 @@ def build_fur(path, rows,
     inf2 += struct.pack('<I', 0) + b'\x01'
     inf2 += b'\x01' + struct.pack('<I', 1) + struct.pack('<I', 0)
     inf2 += b'\x02' + struct.pack('<I', 1) + struct.pack('<I', 0)
-    inf2 += b'\x04' + struct.pack('<I', 1) + struct.pack('<I', 0)
+    nins = 2 if ins1b is not None else 1
+    inf2 += b'\x04' + struct.pack('<I', nins) + struct.pack('<I', 0) * nins
     waveSlotBase = len(inf2) + 5
     inf2 += b'\x05' + struct.pack('<I', 0)
     sampleSlotBase = len(inf2) + 5
@@ -117,7 +118,7 @@ def build_fur(path, rows,
         xpfeat += bytes([tvfFInit & 255, tvfQInit & 255])
     if featVer >= 6:
         # v6: the paired-voice filter structure fields
-        xpfeat += bytes([filterStructure & 15, filterMode2 & 3, filterBooster & 3])
+        xpfeat += bytes([filterStructure & 15, 0, filterBooster & 3])
     ins2 = struct.pack('<HBB', 260, 71, 0) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
@@ -144,6 +145,25 @@ def build_fur(path, rows,
         ma = struct.pack('<H', 8) + b''.join(mac_all(m) for m in macros) + b'\xff'
         ins2 += feat(b'MA', ma)
     ins2 += b'EN'
+    ins1b_bytes = None
+    if ins1b is not None:
+        # second instrument (for partner-ownership tests): dict with any of
+        # filterMode/tvfFInit/tvfQInit/filterStructure/name; same sample
+        # selection as the main instrument, empty pitch/TVF chains
+        bfeat = (bytes([featVer, 0]) +
+                 chain_bytes(vol, volLoop[0], volLoop[1], wide) +
+                 chain_bytes(rel, relLoop[0], relLoop[1], wide))
+        if featVer >= 2:
+            bfeat += chain_bytes((), 255, 255, wide) * 3
+        if featVer >= 4:
+            bfeat += bytes([ins1b.get('filterMode', 0) & 3])
+        if featVer >= 5:
+            bfeat += bytes([ins1b.get('tvfFInit', 255) & 255, ins1b.get('tvfQInit', 72) & 255])
+        if featVer >= 6:
+            bfeat += bytes([ins1b.get('filterStructure', 0) & 15, 0, 0])
+        ins1b_bytes = (struct.pack('<HBB', 260, 71, 0) +
+                       feat(b'NA', cstr(ins1b.get('name', 'tone1b'))) +
+                       feat(b'XP', bfeat) + feat(b'SM', sm) + b'EN')
     def smp_chunk(sm):
         data = sm['data']
         n = len(data)
@@ -165,10 +185,12 @@ def build_fur(path, rows,
         n = 0
         for spec in rows:
             note = spec.get('note', None)
+            ins = spec.get('ins', None)
             v = spec.get('vol', None)
             fx = spec.get('fx', None)
             mask = 0
             if note is not None: mask |= 1
+            if ins is not None: mask |= 2
             if n == 0: mask |= 2 | 4
             if v is not None and n > 0: mask |= 4
             if fx is not None and n > 0: mask |= 8 | 16
@@ -177,7 +199,7 @@ def build_fur(path, rows,
             pat += bytes([mask])
             if mask & 1:
                 pat += bytes([int(note) & 255])
-            if mask & 2: pat += bytes([0])
+            if mask & 2: pat += bytes([(ins if ins is not None else 0) & 255])
             if mask & 4: pat += bytes([(volCmd if n == 0 else v) & 255])
             if mask & 24: pat += bytes([fx[0] & 255, fx[1] & 255])
             n += 1
@@ -190,6 +212,9 @@ def build_fur(path, rows,
     sng2_pos = len(out); out += chunk(b'SNG2', sng2)
     flag_pos = len(out); out += chunk(b'FLAG', flag)
     ins2_pos = len(out); out += chunk(b'INS2', ins2)
+    ins1b_pos = None
+    if ins1b_bytes is not None:
+        ins1b_pos = len(out); out += chunk(b'INS2', ins1b_bytes)
     smp2_positions = []
     for sm in samples:
         smp2_positions.append(len(out))
@@ -206,7 +231,10 @@ def build_fur(path, rows,
     def patch(off, pos): struct.pack_into('<I', out, inf2_pos + 8 + off, pos)
     patch(find_ptr(b'\x01\x01\x00\x00\x00'), sng2_pos)
     patch(find_ptr(b'\x02\x01\x00\x00\x00'), flag_pos)
-    patch(find_ptr(b'\x04\x01\x00\x00\x00'), ins2_pos)
+    inslist_ptr = find_ptr(b'\x04' + struct.pack('<I', nins))
+    patch(inslist_ptr, ins2_pos)
+    if ins1b_pos is not None:
+        patch(inslist_ptr + 4, ins1b_pos)
     for j, p in enumerate(smp2_positions):
         struct.pack_into('<I', out, inf2_pos + 8 + sampleSlotBase + 4 * j, p)
     patlist_ptr = find_ptr(b'\x07' + struct.pack('<I', npat))
@@ -705,6 +733,22 @@ xNoBoost = render_case('pair_noboost', note_rows(108), sampleList=quietSine, vol
                        chan1Rows=note_rows(108), featVer=6, filterStructure=2, filterBooster=0, tvfFInit=255)
 check('TVF booster x2 raises cascade level', rms(xBoost, 0.5, 1.5) > 1.4 * rms(xNoBoost, 0.5, 1.5),
       'rms %.1f vs %.1f' % (rms(xBoost, 0.5, 1.5), rms(xNoBoost, 0.5, 1.5)))
+
+# partner mode comes from the PARTNER channel's own instrument: a
+# ring structure (owner LP) whose partner instrument is high-pass at
+# a ~1.5 kHz cutoff strangles the partner fundamental, so the ring
+# product collapses vs the same setup with an LP partner instrument
+def _ins_rows(note, ins):
+    r = note_rows(note); r[0] = {'note': note, 'ins': ins}; return r
+xPartLP = render_case('pair_partlp', _ins_rows(108, 0), sampleList=loopSine, volCmd=0xff,
+                      chan1Rows=_ins_rows(115, 1), featVer=6, filterStructure=8, tvfFInit=215,
+                      ins1b={'filterMode': 0, 'tvfFInit': 215})
+xPartHP = render_case('pair_parthp', _ins_rows(108, 0), sampleList=loopSine, volCmd=0xff,
+                      chan1Rows=_ins_rows(115, 1), featVer=6, filterStructure=8, tvfFInit=215,
+                      ins1b={'filterMode': 2, 'tvfFInit': 215})
+check('partner filter mode comes from the partner channel instrument',
+      rms(xPartHP, 0.5, 1.5) < 0.2 * rms(xPartLP, 0.5, 1.5),
+      'rms hp-partner %.1f vs lp-partner %.1f' % (rms(xPartHP, 0.5, 1.5), rms(xPartLP, 0.5, 1.5)))
 
 # --- ramp curves (feature v3) ---------------------------------------------------
 # linear pitch: constant speed in log-pitch space - midway through

@@ -188,7 +188,8 @@ class DivPlatformXP: public DivDispatch {
     void programTvfQStage(int ch);
     void advanceTvfQStage(int ch);
     static uint32_t tvfFForLevel(int level);
-    static uint32_t filterConfigFor(const DivInstrumentXP& xpi);
+    static uint32_t filterConfigFor(const DivInstrumentXP& xpi, int partnerMode);
+    int partnerFilterMode(int ch);
     void keyOnChip(int ch);
     void cutChip(int ch);
     void releaseChip(int ch);

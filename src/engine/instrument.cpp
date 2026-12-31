@@ -698,7 +698,6 @@ bool DivInstrumentXP::operator==(const DivInstrumentXP& other) {
   if (!(_C(tvfFInit))) return false;
   if (!(_C(tvfQInit))) return false;
   if (!(_C(filterStructure))) return false;
-  if (!(_C(filterMode2))) return false;
   if (!(_C(filterBooster))) return false;
   if (vol.point.size()!=other.vol.point.size()) return false;
   if (rel.point.size()!=other.rel.point.size()) return false;
@@ -1520,9 +1519,10 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
   w->writeC(xp.tvfFInit);
   w->writeC(xp.tvfQInit);
   // v6: the paired-voice filter structure fields (structure,
-  // partner mode, booster)
+  // reserved byte, booster); the partner filter mode comes from
+  // the partner channel's own instrument, not from here
   w->writeC(xp.filterStructure&15);
-  w->writeC(xp.filterMode2&3);
+  w->writeC(0);
   w->writeC(xp.filterBooster&3);
 
   FEATURE_END;
@@ -3139,7 +3139,7 @@ void DivInstrument::readFeatureXP(SafeReader& reader, short version) {
       xp.filterStructure=reader.readC()&15;
     }
     if (featVersion>=6 && reader.tell()<endOfFeat) {
-      xp.filterMode2=reader.readC()&3;
+      reader.readC(); // reserved (partner mode lives on the partner channel)
     }
     if (featVersion>=6 && reader.tell()<endOfFeat) {
       xp.filterBooster=reader.readC()&3;

@@ -783,11 +783,11 @@ struct DivInstrumentXP {
   // field): 0 = single voice; 1..9 pair this voice with the next
   // one (even channels only, in the core): cascaded filters and
   // the ring modulator variants between the two voices. the
-  // partner voice keeps its own instrument/envelopes but takes
-  // its filter mode from filterMode2; filterBooster is the
-  // between-filter gain (0..3 = x1/x2/x4/x8) of the two
-  // cascade-with-boost structures.
-  unsigned char filterStructure, filterMode2, filterBooster;
+  // partner voice keeps its own instrument (including its filter
+  // mode, which the wrapper embeds into this voice's config
+  // word); filterBooster is the between-filter gain (0..3 =
+  // x1/x2/x4/x8) of the two cascade-with-boost structures.
+  unsigned char filterStructure, filterBooster;
 
   bool operator==(const DivInstrumentXP& other);
   bool operator!=(const DivInstrumentXP& other) {
@@ -800,7 +800,6 @@ struct DivInstrumentXP {
     tvfQInit(72),
     filterMode(0),
     filterStructure(0),
-    filterMode2(0),
     filterBooster(0) {
     // defaults: fast attack to full volume, silence on release
     vol.point.push_back(DivInstrumentXPPoint(255,0x7f));

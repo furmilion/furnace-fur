@@ -624,16 +624,25 @@ void DivPlatformXP::advancePitchStage(int ch) {
 // partner mode, structure) only when a structure is selected -
 // single voice otherwise. structures 1..9 pair this (even)
 // voice with the next one in the core (cascaded filters and the
-// ring modulator variants between the two voices).
-uint32_t DivPlatformXP::filterConfigFor(const DivInstrumentXP& xpi) {
+// ring modulator variants between the two voices). the partner
+// mode bits in the owner's word are filled from the PARTNER
+// channel's own instrument (see partnerFilterMode): the partner
+// drives its own filter.
+uint32_t DivPlatformXP::filterConfigFor(const DivInstrumentXP& xpi, int partnerMode) {
   uint32_t cfg = (uint32_t)(xpi.filterMode & 3) << 10;
   if (xpi.filterStructure >= 1 && xpi.filterStructure <= 9) {
     cfg |= 0x10u; // pair role
     cfg |= (uint32_t)(xpi.filterBooster & 3) << 6;
-    cfg |= (uint32_t)(xpi.filterMode2 & 3) << 8;
+    cfg |= (uint32_t)(partnerMode & 3) << 8;
     cfg |= (uint32_t)(xpi.filterStructure & 15) << 12;
   }
   return cfg;
+}
+
+int DivPlatformXP::partnerFilterMode(int ch) {
+  if (ch < 0 || ch + 1 >= 64) return 0;
+  DivInstrument* pins = parent->getIns(chan[ch+1].ins, DIV_INS_XP);
+  return pins ? (pins->xp.filterMode & 3) : 0;
 }
 
 void DivPlatformXP::programTvfFEnv(int ch, int level, int rate, int curve) {
@@ -939,8 +948,9 @@ void DivPlatformXP::keyOnChip(int ch) {
   v.tvfQCurrent_2100 = initQ;
   v.tvfQDestination_1100 = (initQ >> 2) & ~1u;
   v.tvfQRamp_1600 = 0x20000;
-  // TVF filter mode/structure from the instrument
-  v.filterConfig_2000 = filterConfigFor(ins->xp);
+  // TVF filter mode/structure from the instrument (partner mode
+  // from the partner channel's instrument)
+  v.filterConfig_2000 = filterConfigFor(ins->xp, partnerFilterMode(ch));
   v.tvfFCoefficient_2200 = 0; // decoded by the initialize phase
   programStage(ch);
   if (!ins->xp.pitch.point.empty()) programPitchStage(ch);
@@ -1105,7 +1115,16 @@ void DivPlatformXP::tick(bool sysTick) {
         writeSampleRegs(i, true);
         writePitch(i);
         xp->state().voices[i].filterConfig_2000 =
-          filterConfigFor(parent->getIns(chan[i].ins, DIV_INS_XP)->xp);
+          filterConfigFor(parent->getIns(chan[i].ins, DIV_INS_XP)->xp, partnerFilterMode(i));
+      }
+      // a partner-channel (odd) instrument change re-decides the
+      // owner's partner-mode bits: the partner drives its own filter
+      if ((i & 1) && i > 0) {
+        DivInstrument* oins = parent->getIns(chan[i-1].ins, DIV_INS_XP);
+        if (oins->xp.filterStructure >= 1 && oins->xp.filterStructure <= 9) {
+          xp->state().voices[i-1].filterConfig_2000 =
+            filterConfigFor(oins->xp, partnerFilterMode(i-1));
+        }
       }
       chan[i].insChanged = false;
     }

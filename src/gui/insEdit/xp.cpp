@@ -647,21 +647,8 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
           xp.filterStructure=(unsigned char)fs;
           PARAMETER;
         }
-        ImGui::SetItemTooltip("%s",_("paired-voice filter structure:\nSingle voice = this channel plays alone\nthe others pair this channel (A) with the NEXT channel's voice (B): the two run through cascaded filters, and several structures ring-modulate the two signals together\nthe partner channel keeps its own instrument/sample/pitch/envelopes, but its filter MODE comes from Partner mode below; the pair's output comes out of this channel, scaled by the partner channel's volume envelope\nonly even channels (0, 2, 4...) can be the owner; on odd channels the structure is ignored"));
+        ImGui::SetItemTooltip("%s",_("paired-voice filter structure:\nSingle voice = this channel plays alone\nthe others pair this channel (A) with the NEXT channel's voice (B): the two run through cascaded filters, and several structures ring-modulate the two signals together\nthe partner channel keeps its own instrument/sample/pitch/envelopes - including its filter mode, which it drives itself; the pair's output comes out of this channel, scaled by the partner channel's volume envelope\nonly even channels (0, 2, 4...) can be the owner; on odd channels the structure is ignored"));
         {
-          bool structOn=xp.filterStructure>=1 && xp.filterStructure<=9;
-          ImGui::BeginDisabled(!structOn);
-          ImGui::AlignTextToFramePadding();
-          ImGui::Text("%s",_("Partner mode"));
-          ImGui::SameLine();
-          ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-          int fm2=xp.filterMode2&3;
-          if (ImGui::Combo(_("##xpFilterMode2"),&fm2,_("Low-pass\0Band-pass\0High-pass\0HP-LP\0"))) {
-            xp.filterMode2=(unsigned char)fm2;
-            PARAMETER;
-          }
-          ImGui::SetItemTooltip("%s",_("the partner voice's (B) filter mode in a paired structure"));
-          ImGui::EndDisabled();
           bool boostOn=xp.filterStructure==2 || xp.filterStructure==3;
           ImGui::BeginDisabled(!boostOn);
           ImGui::AlignTextToFramePadding();
