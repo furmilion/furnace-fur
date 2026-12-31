@@ -619,6 +619,23 @@ void DivPlatformXP::advancePitchStage(int ch) {
   programPitchStage(ch);
 }
 
+// the filterConfig_2000 word for an instrument: the mode bits
+// always; the paired-structure fields (pair role, booster,
+// partner mode, structure) only when a structure is selected -
+// single voice otherwise. structures 1..9 pair this (even)
+// voice with the next one in the core (cascaded filters and the
+// ring modulator variants between the two voices).
+uint32_t DivPlatformXP::filterConfigFor(const DivInstrumentXP& xpi) {
+  uint32_t cfg = (uint32_t)(xpi.filterMode & 3) << 10;
+  if (xpi.filterStructure >= 1 && xpi.filterStructure <= 9) {
+    cfg |= 0x10u; // pair role
+    cfg |= (uint32_t)(xpi.filterBooster & 3) << 6;
+    cfg |= (uint32_t)(xpi.filterMode2 & 3) << 8;
+    cfg |= (uint32_t)(xpi.filterStructure & 15) << 12;
+  }
+  return cfg;
+}
+
 void DivPlatformXP::programTvfFEnv(int ch, int level, int rate, int curve) {
   if (level < 0) level = 0;
   if (level > 255) level = 255;
@@ -922,9 +939,8 @@ void DivPlatformXP::keyOnChip(int ch) {
   v.tvfQCurrent_2100 = initQ;
   v.tvfQDestination_1100 = (initQ >> 2) & ~1u;
   v.tvfQRamp_1600 = 0x20000;
-  // TVF filter mode from the instrument (single-voice structures
-  // only: the paired-structure bits stay clear)
-  v.filterConfig_2000 = ((uint32_t)(ins->xp.filterMode & 3) << 10);
+  // TVF filter mode/structure from the instrument
+  v.filterConfig_2000 = filterConfigFor(ins->xp);
   v.tvfFCoefficient_2200 = 0; // decoded by the initialize phase
   programStage(ch);
   if (!ins->xp.pitch.point.empty()) programPitchStage(ch);
@@ -1082,13 +1098,14 @@ void DivPlatformXP::tick(bool sysTick) {
       // instrument change on a sounding voice: re-resolve the sample
       // and reprogram the sample registers + pitch (the envelope
       // keeps running; the new chains apply from the next note). the
-      // filter mode is a static tap selection and applies at once.
+      // filter mode/structure is a static routing selection and
+      // applies at once.
       refreshSample(i);
       if (chan[i].voiceOn) {
         writeSampleRegs(i, true);
         writePitch(i);
         xp->state().voices[i].filterConfig_2000 =
-          ((uint32_t)(parent->getIns(chan[i].ins, DIV_INS_XP)->xp.filterMode & 3) << 10);
+          filterConfigFor(parent->getIns(chan[i].ins, DIV_INS_XP)->xp);
       }
       chan[i].insChanged = false;
     }

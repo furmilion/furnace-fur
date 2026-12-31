@@ -116,7 +116,13 @@ Q=0x48000 are stable).
 set and structure field 1-9 chains its filter with the next
 voice's (`stepPairedVoiceFilter`): cascaded filters in various
 orders, a booster stage (`boosterMask`, x1/x2/x4/x8 into 16-bit
-saturation) and a ring-modulator variant (`pairedSecondMode`).
+saturation) and ring-modulator variants (`pairedSecondMode`
+for the partner tap). The wrapper exposes these per instrument
+(feature v6 bytes: structure, partner mode, booster - Filter
+tab combo; `pairRole` set on even voices). The partner voice
+is the next channel's, with its own instrument/envelopes; the
+pair output lands in the owner's voice slot, scaled by the
+partner's TVA gain.
 This is how hardware stereo patches share one filter path. The
 wrapper never sets pairRole (structure 0 = single voice).
 

@@ -636,6 +636,46 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
           PARAMETER;
         }
         ImGui::SetItemTooltip("%s",_("TVF filter mode (which output of the filter feeds the voice):\nLow-pass = the classic cutoff behavior\nBand-pass = only the band around the cutoff passes\nHigh-pass = everything above the cutoff passes\nHP-LP = high-pass minus low-pass (both sides of the cutoff pass, with emphasis at the cutoff)\nthe mode applies from key-on (and at once on instrument change); the cutoff and damping envelopes are unaffected"));
+        // paired-voice structures: cascaded filters / ring modulation
+        // between this voice (A) and the next channel's voice (B)
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s",_("Filter structure"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        int fs=xp.filterStructure>9?0:xp.filterStructure;
+        if (ImGui::Combo(_("##xpFilterStruct"),&fs,_("Single voice\0Cascade (sum -> A -> B)\0Cascade, boost between filters\0Cascade, boost before filters\0Ring mod -> both filters\0Ring mod + partner -> both filters\0A filter -> ring mod -> B filter\0A filter -> ring + partner -> B filter\0Ring mod (both filtered)\0Ring mod + filtered partner\0"))) {
+          xp.filterStructure=(unsigned char)fs;
+          PARAMETER;
+        }
+        ImGui::SetItemTooltip("%s",_("paired-voice filter structure:\nSingle voice = this channel plays alone\nthe others pair this channel (A) with the NEXT channel's voice (B): the two run through cascaded filters, and several structures ring-modulate the two signals together\nthe partner channel keeps its own instrument/sample/pitch/envelopes, but its filter MODE comes from Partner mode below; the pair's output comes out of this channel, scaled by the partner channel's volume envelope\nonly even channels (0, 2, 4...) can be the owner; on odd channels the structure is ignored"));
+        {
+          bool structOn=xp.filterStructure>=1 && xp.filterStructure<=9;
+          ImGui::BeginDisabled(!structOn);
+          ImGui::AlignTextToFramePadding();
+          ImGui::Text("%s",_("Partner mode"));
+          ImGui::SameLine();
+          ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+          int fm2=xp.filterMode2&3;
+          if (ImGui::Combo(_("##xpFilterMode2"),&fm2,_("Low-pass\0Band-pass\0High-pass\0HP-LP\0"))) {
+            xp.filterMode2=(unsigned char)fm2;
+            PARAMETER;
+          }
+          ImGui::SetItemTooltip("%s",_("the partner voice's (B) filter mode in a paired structure"));
+          ImGui::EndDisabled();
+          bool boostOn=xp.filterStructure==2 || xp.filterStructure==3;
+          ImGui::BeginDisabled(!boostOn);
+          ImGui::AlignTextToFramePadding();
+          ImGui::Text("%s",_("Booster"));
+          ImGui::SameLine();
+          ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+          int fb=xp.filterBooster&3;
+          if (ImGui::Combo(_("##xpFilterBoost"),&fb,_("x1\0x2\0x4\0x8\0"))) {
+            xp.filterBooster=(unsigned char)fb;
+            PARAMETER;
+          }
+          ImGui::SetItemTooltip("%s",_("gain between the two filters in the cascade-with-boost structures (the boosted signal clips to 16 bits)"));
+          ImGui::EndDisabled();
+        }
         // cutoff and damping side by side, so both chains (graphs
         // and stage lists) stay visible at once
         if (ImGui::BeginTable("##xpFilterCols",2,ImGuiTableFlags_SizingStretchSame)) {

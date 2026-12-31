@@ -777,8 +777,17 @@ struct DivInstrumentXP {
   // TVF filter mode (the filterConfig mode bits): 0 = low-pass,
   // 1 = band-pass, 2 = high-pass, 3 = high-pass minus low-pass
   // (both skirts pass, emphasized at the cutoff). applied from
-  // key-on; the paired-voice filter structures are not exposed.
+  // key-on.
   unsigned char filterMode;
+  // paired-voice filter structure (the filterConfig structure
+  // field): 0 = single voice; 1..9 pair this voice with the next
+  // one (even channels only, in the core): cascaded filters and
+  // the ring modulator variants between the two voices. the
+  // partner voice keeps its own instrument/envelopes but takes
+  // its filter mode from filterMode2; filterBooster is the
+  // between-filter gain (0..3 = x1/x2/x4/x8) of the two
+  // cascade-with-boost structures.
+  unsigned char filterStructure, filterMode2, filterBooster;
 
   bool operator==(const DivInstrumentXP& other);
   bool operator!=(const DivInstrumentXP& other) {
@@ -789,7 +798,10 @@ struct DivInstrumentXP {
     relEnable(false),
     tvfFInit(255),
     tvfQInit(72),
-    filterMode(0) {
+    filterMode(0),
+    filterStructure(0),
+    filterMode2(0),
+    filterBooster(0) {
     // defaults: fast attack to full volume, silence on release
     vol.point.push_back(DivInstrumentXPPoint(255,0x7f));
     rel.point.push_back(DivInstrumentXPPoint(0,0x40));

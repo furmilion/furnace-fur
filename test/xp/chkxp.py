@@ -17,6 +17,7 @@
 #   * TVF Q chain rings at the cutoff with zero damping (feature v2)
 #   * TVF filter modes LP/BP/HP/HP-LP (feature v4)
 #   * TVF initial levels: static cutoff/damping, envelope starts (v5)
+#   * TVF paired structures + ring modulation (feature v6)
 #   * linear pitch glide and linear amp attack (feature v3 curves)
 #   * trunk-curve release decays to silence (feature v3 curves)
 #   * TVF-F linear sweep opens (feature v3 curves)
@@ -60,7 +61,9 @@ def build_fur(path, rows,
               featVer=1, pitch=(), pitchLoop=(255, 255),
               tvfF=(), tvfFLoop=(255, 255),
               tvfQ=(), tvfQLoop=(255, 255), filterMode=0,
-              tvfFInit=255, tvfQInit=72):
+              tvfFInit=255, tvfQInit=72,
+              filterStructure=0, filterMode2=0, filterBooster=0,
+              chan1Rows=None):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
         samples = sampleList
@@ -79,7 +82,8 @@ def build_fur(path, rows,
     inf2 += b'\x05' + struct.pack('<I', 0)
     sampleSlotBase = len(inf2) + 5
     inf2 += b'\x06' + struct.pack('<I', len(samples)) + b'\x00' * (4 * len(samples))
-    inf2 += b'\x07' + struct.pack('<I', 1) + b'\x00' * 4 + b'\x00'
+    npat = 2 if chan1Rows is not None else 1
+    inf2 += b'\x07' + struct.pack('<I', npat) + b'\x00' * (4 * npat) + b'\x00'
     sng2 = struct.pack('<f', 50.0) + struct.pack('<BB', 1, 0) + struct.pack('<HH', PATLEN, 1)
     sng2 += struct.pack('<BB', 4, 16) + struct.pack('<HH', 150, 150) + struct.pack('<B', 1)
     for i in range(16):
@@ -111,6 +115,9 @@ def build_fur(path, rows,
     if featVer >= 5:
         # v5: the TVF initial levels (cutoff byte, damping byte)
         xpfeat += bytes([tvfFInit & 255, tvfQInit & 255])
+    if featVer >= 6:
+        # v6: the paired-voice filter structure fields
+        xpfeat += bytes([filterStructure & 15, filterMode2 & 3, filterBooster & 3])
     ins2 = struct.pack('<HBB', 260, 71, 0) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
@@ -177,6 +184,7 @@ def build_fur(path, rows,
         return struct.pack('<BBH', 0, chan, 0) + cstr('') + pat + b'\xff'
 
     patn = build_pat(rows, 0)
+    patn1 = build_pat(chan1Rows, 1) if chan1Rows is not None else None
     out = bytearray(hdr)
     inf2_pos = len(out); out += chunk(b'INF2', inf2)
     sng2_pos = len(out); out += chunk(b'SNG2', sng2)
@@ -187,6 +195,9 @@ def build_fur(path, rows,
         smp2_positions.append(len(out))
         out += chunk(b'SMP2', smp_chunk(sm))
     patn_pos = len(out); out += chunk(b'PATN', patn)
+    patn1_pos = None
+    if patn1 is not None:
+        patn1_pos = len(out); out += chunk(b'PATN', patn1)
     body = bytes(out[inf2_pos + 8:inf2_pos + 8 + len(inf2)])
 
     def find_ptr(marks):
@@ -198,7 +209,10 @@ def build_fur(path, rows,
     patch(find_ptr(b'\x04\x01\x00\x00\x00'), ins2_pos)
     for j, p in enumerate(smp2_positions):
         struct.pack_into('<I', out, inf2_pos + 8 + sampleSlotBase + 4 * j, p)
-    patch(find_ptr(b'\x07' + struct.pack('<I', 1)), patn_pos)
+    patlist_ptr = find_ptr(b'\x07' + struct.pack('<I', npat))
+    patch(patlist_ptr, patn_pos)
+    if patn1_pos is not None:
+        patch(patlist_ptr + 4, patn1_pos)
     open(path, 'wb').write(out)
 
 def render(fur, wav):
@@ -640,6 +654,57 @@ hfSwpL = band_ratio(xInitSwp, 2.0, 3.0, 6000, 20000)
 check('TVF envelope starts from the initial cutoff',
       hfSwpE < 0.35 * hfOpen and hfSwpL > 3.0 * hfSwpE and hfSwpL > 0.5 * hfOpen,
       'hf early %.3f late %.3f open %.3f' % (hfSwpE, hfSwpL, hfOpen))
+
+# --- TVF paired structures / ring modulation (feature v6) --------------------
+# an even channel with a structure pairs with the next (odd) channel's
+# voice: cascaded filters, and ring modulator variants between the two
+# signals. owner=chan0 note 108 (172.27 Hz), partner=chan1 note 115
+# (258.0 Hz) on the same sine sample: ring mod gives the sum (430 Hz)
+# and the difference (86 Hz) with both fundamentals suppressed.
+xRing = render_case('pair_ring', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                    chan1Rows=note_rows(115), featVer=6, filterStructure=8)
+xPairSingle = render_case('pair_single', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                          chan1Rows=note_rows(115), featVer=6, filterStructure=0)
+sumRing = band_power(xRing, 0.5, 1.5, 400, 460)
+sumSingle = band_power(xPairSingle, 0.5, 1.5, 400, 460)
+difRing = band_power(xRing, 0.5, 1.5, 60, 110)
+difSingle = band_power(xPairSingle, 0.5, 1.5, 60, 110)
+funRing = band_power(xRing, 0.5, 1.5, 150, 195)
+funSingle = band_power(xPairSingle, 0.5, 1.5, 150, 195)
+print('  ring sum/diff/fund %.3g/%.3g/%.3g single %.3g/%.3g/%.3g' % (
+    sumRing, difRing, funRing, sumSingle, difSingle, funSingle))
+check('TVF ring mod produces sum+diff, kills fundamentals',
+      sumRing > 8.0 * sumSingle and difRing > 8.0 * difSingle and funRing < 0.25 * funSingle,
+      'sum x%.1f diff x%.1f fund x%.3f' % (sumRing / max(sumSingle, 1e-30),
+                                            difRing / max(difSingle, 1e-30),
+                                            funRing / max(funSingle, 1e-30)))
+
+# ring structure with no partner voice: silence (ring against zero)
+xRingAlone = render_case('pair_ringalone', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                         featVer=6, filterStructure=8)
+check('TVF ring mod without partner is silent',
+      rms(xRingAlone, 0.5, 1.5) < 0.05 * rms(xPairSingle, 0.5, 1.5),
+      'rms %.1f vs %.1f' % (rms(xRingAlone, 0.5, 1.5), rms(xPairSingle, 0.5, 1.5)))
+
+# cascade: two filters in series shut HF harder than one
+xCasc = render_case('pair_casc', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                    chan1Rows=note_rows(108), featVer=6, filterStructure=1, tvfFInit=215)
+xCascCtl = render_case('pair_cascctl', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                       chan1Rows=note_rows(108), featVer=6, filterStructure=0, tvfFInit=215)
+hfCasc = band_ratio(xCasc, 0.5, 1.5, 6000, 20000)
+hfCtl = band_ratio(xCascCtl, 0.5, 1.5, 6000, 20000)
+check('TVF cascade double-filters (HF lower than single)', hfCasc < 0.5 * hfCtl,
+      'hf casc %.4g vs single %.4g' % (hfCasc, hfCtl))
+
+# booster between the filters raises the cascade level (x2; quiet sine
+# keeps the boost below its 16-bit saturation)
+quietSine = [{'data': sine(2048, 8, amp=6000), 'rate': 44100, 'loop': (0, 2048, 0)}]
+xBoost = render_case('pair_boost', note_rows(108), sampleList=quietSine, volCmd=0xff,
+                     chan1Rows=note_rows(108), featVer=6, filterStructure=2, filterBooster=1, tvfFInit=255)
+xNoBoost = render_case('pair_noboost', note_rows(108), sampleList=quietSine, volCmd=0xff,
+                       chan1Rows=note_rows(108), featVer=6, filterStructure=2, filterBooster=0, tvfFInit=255)
+check('TVF booster x2 raises cascade level', rms(xBoost, 0.5, 1.5) > 1.4 * rms(xNoBoost, 0.5, 1.5),
+      'rms %.1f vs %.1f' % (rms(xBoost, 0.5, 1.5), rms(xNoBoost, 0.5, 1.5)))
 
 # --- ramp curves (feature v3) ---------------------------------------------------
 # linear pitch: constant speed in log-pitch space - midway through

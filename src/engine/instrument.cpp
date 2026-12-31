@@ -697,6 +697,9 @@ bool DivInstrumentXP::operator==(const DivInstrumentXP& other) {
   if (!(_C(filterMode))) return false;
   if (!(_C(tvfFInit))) return false;
   if (!(_C(tvfQInit))) return false;
+  if (!(_C(filterStructure))) return false;
+  if (!(_C(filterMode2))) return false;
+  if (!(_C(filterBooster))) return false;
   if (vol.point.size()!=other.vol.point.size()) return false;
   if (rel.point.size()!=other.rel.point.size()) return false;
   if (pitch.point.size()!=other.pitch.point.size()) return false;
@@ -1503,7 +1506,7 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
     }
   };
 
-  w->writeC(5); // version
+  w->writeC(6); // version
   w->writeC(xp.relEnable?1:0);
   writeChain(xp.vol);
   writeChain(xp.rel);
@@ -1516,6 +1519,11 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
   // v5: the TVF initial levels (sweep start / static value)
   w->writeC(xp.tvfFInit);
   w->writeC(xp.tvfQInit);
+  // v6: the paired-voice filter structure fields (structure,
+  // partner mode, booster)
+  w->writeC(xp.filterStructure&15);
+  w->writeC(xp.filterMode2&3);
+  w->writeC(xp.filterBooster&3);
 
   FEATURE_END;
 }
@@ -3124,6 +3132,17 @@ void DivInstrument::readFeatureXP(SafeReader& reader, short version) {
     }
     if (featVersion>=5 && reader.tell()<endOfFeat) {
       xp.tvfQInit=reader.readC();
+    }
+    // v6: the paired-voice filter structure fields (older files
+    // are single-voice)
+    if (featVersion>=6 && reader.tell()<endOfFeat) {
+      xp.filterStructure=reader.readC()&15;
+    }
+    if (featVersion>=6 && reader.tell()<endOfFeat) {
+      xp.filterMode2=reader.readC()&3;
+    }
+    if (featVersion>=6 && reader.tell()<endOfFeat) {
+      xp.filterBooster=reader.readC()&3;
     }
     // never allow empty chains
     if (xp.vol.point.empty()) xp.vol.point.push_back(DivInstrumentXPPoint(255,0x7f));
