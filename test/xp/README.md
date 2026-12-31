@@ -104,8 +104,11 @@ Modes (`filterConfig.modeMask`): 0 = LP, 1 = BP, 2 = HP,
 3 = HP-LP. The wrapper exposes the mode per instrument (feature
 v4 byte, Filter tab combo) and writes it into
 `filterConfig_2000` at key-on (and on instrument change);
-structures stay single-voice. Beware: coefficients near the
-maximum self-oscillate
+structures stay single-voice. The initial cutoff/damping
+levels (feature v5 bytes) park the F/Q ramps at key-on: the
+constant filter setting without chains, the sweep start with
+them (defaults 255/72 = the old parked positions). Beware:
+coefficients near the maximum self-oscillate
 (measured in the probe — the parked-open values F=0x3b113,
 Q=0x48000 are stable).
 

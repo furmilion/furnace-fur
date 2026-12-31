@@ -647,9 +647,9 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
 
           ImGui::TableNextRow();
           ImGui::TableNextColumn();
-          envGraph(255,xp.tvfF,NULL,true);
+          envGraph(xp.tvfFInit,xp.tvfF,NULL,true);
           ImGui::TableNextColumn();
-          envGraph(72,xp.tvfQ,NULL,false);
+          envGraph(xp.tvfQInit,xp.tvfQ,NULL,false);
 
           ImGui::TableNextRow();
           ImGui::TableNextColumn();
@@ -666,10 +666,22 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
               }
               PARAMETER;
             }
-            ImGui::SetItemTooltip("%s",_("TVF filter cutoff envelope, run from key-on.\nwith the envelope off, the filter stays parked fully open; when on, sweeps start from the fully open position"));
+            ImGui::SetItemTooltip("%s",_("TVF filter cutoff envelope, run from key-on.\nwith the envelope off, the cutoff stays at the initial level (fully open by default); when on, sweeps start from there"));
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s",_("Initial cutoff"));
+            ImGui::SameLine();
+            {
+              char hz[32];
+              xpFmtHz(hz,sizeof(hz),xpCutHz((float)xp.tvfFInit));
+              ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x-76.0f*dpiScale);
+              P(CWSliderScalar("##xpTvfFInit",ImGuiDataType_U8,&xp.tvfFInit,&_ZERO,&xpMax255)) rightClickable
+              ImGui::SetItemTooltip("%s",_("the cutoff the voice starts from at key-on:\nwith the envelope off this is the constant cutoff;\nwith it on, sweeps start here (255 = fully open)"));
+              ImGui::SameLine();
+              ImGui::TextDisabled("%s",hz);
+            }
             ImGui::BeginDisabled(!tvfFOn);
             if (tvfFOn) {
-              stageList(xp.tvfF,selTvfF,"XPTvfFStages",true,255,_("filter cutoff (0-255, exponential): 255 is fully open, 0 is closed;\nthe caption shows the approximate cutoff frequency"),1,true);
+              stageList(xp.tvfF,selTvfF,"XPTvfFStages",true,xp.tvfFInit,_("filter cutoff (0-255, exponential): 255 is fully open, 0 is closed;\nthe caption shows the approximate cutoff frequency"),1,true);
             }
             ImGui::EndDisabled();
           }
@@ -687,10 +699,16 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
               }
               PARAMETER;
             }
-            ImGui::SetItemTooltip("%s",_("TVF filter damping envelope, run from key-on.\nwith the envelope off, the damping stays at the default parked position; when on, sweeps start from there (level 72).\nthe damping ramp is exponential-only in hardware"));
+            ImGui::SetItemTooltip("%s",_("TVF filter damping envelope, run from key-on.\nwith the envelope off, the damping stays at the initial level (72 by default); when on, sweeps start from there.\nthe damping ramp is exponential-only in hardware"));
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s",_("Initial damping"));
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            P(CWSliderScalar("##xpTvfQInit",ImGuiDataType_U8,&xp.tvfQInit,&_ZERO,&xpMax255)) rightClickable
+            ImGui::SetItemTooltip("%s",_("the damping the voice starts from at key-on:\nwith the envelope off this is the constant damping;\nwith it on, sweeps start here (72 = the default)"));
             ImGui::BeginDisabled(!tvfQOn);
             if (tvfQOn) {
-              stageList(xp.tvfQ,selTvfQ,"XPTvfQStages",true,72,_("filter damping (0-255, linear): 72 is the default parked position, 0 is ringing resonance, 255 is heavily damped"),0);
+              stageList(xp.tvfQ,selTvfQ,"XPTvfQStages",true,xp.tvfQInit,_("filter damping (0-255, linear): 72 is the default initial level, 0 is ringing resonance, 255 is heavily damped"),0);
             }
             ImGui::EndDisabled();
           }

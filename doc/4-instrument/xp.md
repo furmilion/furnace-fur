@@ -31,8 +31,9 @@ the volume envelope stages. each stage is a target level (`0` to `255`) and a ra
 both TVF chains live on this one tab, side by side so both stay visible (the cutoff graph's right edge shows the approximate cutoff frequency):
 
 - **Filter mode**: picks which output of the TVF filter feeds the voice - Low-pass (the classic behavior, the default), Band-pass (only the band around the cutoff passes), High-pass (everything above the cutoff passes), or HP-LP (high-pass minus low-pass: both sides of the cutoff pass, with emphasis at the cutoff itself). the mode is not part of the envelopes: it applies from key-on and at once on instrument change, and the cutoff/damping chains sweep the same way in every mode.
-- **Filter cutoff envelope**: enables the TVF cutoff chain (off by default - the filter stays parked fully open). the level is an exponential cutoff byte: `255` is fully open (the position sweeps start from), `0` is closed.
-- **Filter damping envelope**: enables the TVF damping (resonance) chain (off by default - the damping stays at its parked position). the level is linear: `72` is the parked default, `0` is ringing resonance at the cutoff, `255` is heavily damped.
+- **Initial cutoff / Initial damping**: the TVF levels the voice starts from at key-on. with the respective envelope off they are the constant filter setting; with it on, the sweep starts here instead of the parked position. the defaults are the old parked values (cutoff `255` = fully open, damping `72`).
+- **Filter cutoff envelope**: enables the TVF cutoff chain (off by default - the cutoff then holds the initial level, fully open unless set otherwise). the level is an exponential cutoff byte: `255` is fully open, `0` is closed.
+- **Filter damping envelope**: enables the TVF damping (resonance) chain (off by default - the damping then holds the initial level, `72` unless set otherwise). the level is linear: `72` is the default initial level, `0` is ringing resonance at the cutoff, `255` is heavily damped.
 
 ## Sample
 

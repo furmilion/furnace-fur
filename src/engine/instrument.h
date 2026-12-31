@@ -768,6 +768,12 @@ struct DivInstrumentXP {
   // default). level is a linear damping byte (72 = the parked
   // default position, 0 = ringing resonance).
   DivInstrumentXPEnvelope tvfQ;
+  // TVF initial levels: the cutoff/damping the voice starts from
+  // at key-on. with the envelope chain enabled they are the sweep
+  // start position; with it off they are the constant filter
+  // setting. the defaults are the old parked positions (cutoff
+  // 255 = fully open, damping 72).
+  unsigned char tvfFInit, tvfQInit;
   // TVF filter mode (the filterConfig mode bits): 0 = low-pass,
   // 1 = band-pass, 2 = high-pass, 3 = high-pass minus low-pass
   // (both skirts pass, emphasized at the cutoff). applied from
@@ -781,6 +787,8 @@ struct DivInstrumentXP {
 
   DivInstrumentXP():
     relEnable(false),
+    tvfFInit(255),
+    tvfQInit(72),
     filterMode(0) {
     // defaults: fast attack to full volume, silence on release
     vol.point.push_back(DivInstrumentXPPoint(255,0x7f));

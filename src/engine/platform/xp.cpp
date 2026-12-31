@@ -115,12 +115,11 @@
 static const int XP_SILENT_POS = 0x200; // inside the reserved head of bank 0 (never written)
 static const int XP_PACK_START = XP_BANK_DATA_BASE;
 
-// parked-open TVF filter: frequency coefficient ~0.85 (Chamberlin
-// f in Q19; XP_OPEN_TVF_F decodes to 446096), damping ~0.56 -
-// stable, mild presence (measured in test/xp/probe_xp.cpp). The
-// level-255 TVF-F chain target is this same coefficient.
-static const uint32_t XP_OPEN_TVF_F = 0x3b113;
-static const uint32_t XP_OPEN_TVF_Q = 0x48000;
+// the fully-open TVF-F coefficient (level 255): Chamberlin f ~0.85
+// in Q19, stable with mild presence (measured in
+// test/xp/probe_xp.cpp). tvfFForLevel maps level 255 here; the
+// parked positions are the instrument's initial TVF levels
+// (255 / 72 by default, those same values encoded).
 #define XP_OPEN_TVF_COEF 446096
 // fixed amp modulator for the product combine law; see ampForLevel
 static const uint32_t XP_AMP_MOD = 0x1fff0;
@@ -911,26 +910,26 @@ void DivPlatformXP::keyOnChip(int ch) {
   writeSampleRegs(ch, false);
   writePitch(ch);
   auto& v = xp->state().voices[ch];
-  // TVF filter start position: parked open (held ramps); the
-  // chains below ramp away from here when programmed
-  v.tvfFCurrent_1c00 = XP_OPEN_TVF_F;
-  v.tvfFDestination_1300 = XP_OPEN_TVF_F;
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  // TVF start position: the instrument's initial cutoff/damping
+  // levels (held ramps) - the constant filter setting when the
+  // chains are off, the sweep start when they are on
+  uint32_t initF = tvfFForLevel(ins->xp.tvfFInit);
+  v.tvfFCurrent_1c00 = initF;
+  v.tvfFDestination_1300 = initF;
   v.tvfFRamp_1800 = 0x20000;
-  v.tvfQCurrent_2100 = XP_OPEN_TVF_Q;
-  v.tvfQDestination_1100 = XP_OPEN_TVF_Q;
+  uint32_t initQ = (uint32_t)ins->xp.tvfQInit << 12;
+  v.tvfQCurrent_2100 = initQ;
+  v.tvfQDestination_1100 = (initQ >> 2) & ~1u;
   v.tvfQRamp_1600 = 0x20000;
   // TVF filter mode from the instrument (single-voice structures
   // only: the paired-structure bits stay clear)
-  v.filterConfig_2000 =
-    ((uint32_t)(parent->getIns(chan[ch].ins, DIV_INS_XP)->xp.filterMode & 3) << 10);
+  v.filterConfig_2000 = ((uint32_t)(ins->xp.filterMode & 3) << 10);
   v.tvfFCoefficient_2200 = 0; // decoded by the initialize phase
   programStage(ch);
-  {
-    DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
-    if (!ins->xp.pitch.point.empty()) programPitchStage(ch);
-    if (!ins->xp.tvfF.point.empty()) programTvfFStage(ch);
-    if (!ins->xp.tvfQ.point.empty()) programTvfQStage(ch);
-  }
+  if (!ins->xp.pitch.point.empty()) programPitchStage(ch);
+  if (!ins->xp.tvfF.point.empty()) programTvfFStage(ch);
+  if (!ins->xp.tvfQ.point.empty()) programTvfQStage(ch);
   if (chan[ch].curRate == 255 && chan[ch].curLevel >= 0) {
     // snap attack: seed the TVA gain at the target so the attack
     // does not swell through the gain smoothing (firmware seeds

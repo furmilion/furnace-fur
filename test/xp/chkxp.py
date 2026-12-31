@@ -16,6 +16,7 @@
 #   * TVF cutoff chain closes/opens the low-pass (feature v2)
 #   * TVF Q chain rings at the cutoff with zero damping (feature v2)
 #   * TVF filter modes LP/BP/HP/HP-LP (feature v4)
+#   * TVF initial levels: static cutoff/damping, envelope starts (v5)
 #   * linear pitch glide and linear amp attack (feature v3 curves)
 #   * trunk-curve release decays to silence (feature v3 curves)
 #   * TVF-F linear sweep opens (feature v3 curves)
@@ -58,7 +59,8 @@ def build_fur(path, rows,
               noteMap=None, useSampleFlag=True, macros=(),
               featVer=1, pitch=(), pitchLoop=(255, 255),
               tvfF=(), tvfFLoop=(255, 255),
-              tvfQ=(), tvfQLoop=(255, 255), filterMode=0):
+              tvfQ=(), tvfQLoop=(255, 255), filterMode=0,
+              tvfFInit=255, tvfQInit=72):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
         samples = sampleList
@@ -106,6 +108,9 @@ def build_fur(path, rows,
     if featVer >= 4:
         # v4: the TVF filter mode byte (0 LP, 1 BP, 2 HP, 3 HP-LP)
         xpfeat += bytes([filterMode & 3])
+    if featVer >= 5:
+        # v5: the TVF initial levels (cutoff byte, damping byte)
+        xpfeat += bytes([tvfFInit & 255, tvfQInit & 255])
     ins2 = struct.pack('<HBB', 260, 71, 0) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
@@ -603,6 +608,38 @@ check('TVF mode HP-LP passes both skirts, emphasizes fc',
       and 0.3 * lpPowLo < ntPowLo < 3.0 * lpPowLo,
       'nt narrow power %.3g vs lp %.3g' % (ntPowNar, lpPowNar))
 check('TVF modes all sound', all(rms(x, 0.5, 1.5) > 100 for x in (xLP, xBP, xHP, xNT)), '')
+
+# --- TVF initial levels (feature v5) -----------------------------------------
+# the initial cutoff/damping park the ramps at key-on: with no chain
+# they are the constant filter setting; with a chain they are the
+# sweep start position. the defaults (255/72) reproduce the old
+# parked behavior.
+xInitDef = render_case('tvfinitdef', note_rows(108), sampleList=noiseLoop, volCmd=0xff, featVer=5)
+hfInitDef = band_ratio(xInitDef, 0.5, 1.5, 6000, 20000)
+check('TVF v5 default initials = parked open', hfInitDef > 0.7 * hfOpen,
+      'hf %.3f vs open %.3f' % (hfInitDef, hfOpen))
+
+xInitShut = render_case('tvfinitshut', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                        featVer=5, tvfFInit=24)
+hfInitShut = band_ratio(xInitShut, 0.5, 1.5, 6000, 20000)
+check('TVF initial cutoff is the static cutoff without a chain', hfInitShut < 0.35 * hfOpen,
+      'hf %.3f vs open %.3f' % (hfInitShut, hfOpen))
+
+xInitQ0 = render_case('tvfinitq0', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                      featVer=5, tvfF=((215, 0xff),), tvfQInit=0)
+bInitQ0 = band_ratio(xInitQ0, 0.5, 1.5, 1200, 1800)
+check('TVF initial damping is the static damping without a chain', bInitQ0 > 1.6 * bDef,
+      'band %.3f vs default %.3f' % (bInitQ0, bDef))
+
+# envelope starts from the initial level: shut init + open sweep must
+# begin dark and open up (the old parked start would begin wide open)
+xInitSwp = render_case('tvfinitswp', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                       featVer=5, tvfFInit=24, tvfF=((255, 0x30),))
+hfSwpE = band_ratio(xInitSwp, 0.1, 0.3, 6000, 20000)
+hfSwpL = band_ratio(xInitSwp, 2.0, 3.0, 6000, 20000)
+check('TVF envelope starts from the initial cutoff',
+      hfSwpE < 0.35 * hfOpen and hfSwpL > 3.0 * hfSwpE and hfSwpL > 0.5 * hfOpen,
+      'hf early %.3f late %.3f open %.3f' % (hfSwpE, hfSwpL, hfOpen))
 
 # --- ramp curves (feature v3) ---------------------------------------------------
 # linear pitch: constant speed in log-pitch space - midway through
