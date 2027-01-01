@@ -3233,7 +3233,7 @@ class FurnaceGUI {
   void insEditOPN(DivInstrument* ins);
   void insEditGB(DivInstrument* ins);
   void drawGPEnv(unsigned char init, const DivInstrumentGPEnvelope& env, const DivInstrumentGPEnvelope* rel, const ImVec2& size, bool freqAxis=false);
-  void drawXPEnv(unsigned char init, const DivInstrumentXPEnvelope& env, const DivInstrumentXPEnvelope* rel, const ImVec2& size, bool freqAxis=false);
+  void drawXPEnv(unsigned char init, const DivInstrumentXPEnvelope& env, const DivInstrumentXPEnvelope* rel, const ImVec2& size, bool freqAxis=false, bool ampMod=false);
   void drawLA32Env(unsigned char init, const DivInstrumentLA32Envelope& env, const DivInstrumentLA32Envelope* rel, const ImVec2& size);
   void drawLPEnv(unsigned char init, const DivInstrumentLPEnvelope& env, const DivInstrumentLPEnvelope* rel, const ImVec2& size);
   void insEditGP(DivInstrument* ins);

@@ -91,6 +91,11 @@ class DivPlatformXP: public DivDispatch {
       int curTvfQTarget;  // programmed TVF-Q target (internal units), arrival test
       int tvfQDir;
       bool tvfQActive;
+      int ampModPos;        // amp-mod chain position
+      int curAmpModTarget;  // programmed amp-mod target (internal units), arrival test
+      int ampModDir;
+      bool ampModActive;
+      bool ampModSum;       // running stage's combine law (sum bit)
       Channel(bool linear=true):
         SharedChannel(127,linear),
         macroVolMul(255),
@@ -126,7 +131,12 @@ class DivPlatformXP: public DivDispatch {
         tvfQPos(0),
         curTvfQTarget(0),
         tvfQDir(0),
-        tvfQActive(false) {}
+        tvfQActive(false),
+        ampModPos(0),
+        curAmpModTarget(0),
+        ampModDir(0),
+        ampModActive(false),
+        ampModSum(false) {}
     };
     Channel chan[64];
     DivDispatchOscBuffer* oscBuf[64];
@@ -187,6 +197,10 @@ class DivPlatformXP: public DivDispatch {
     void programTvfQEnv(int ch, int level, int rate);
     void programTvfQStage(int ch);
     void advanceTvfQStage(int ch);
+    static uint32_t ampModForLevel(int level);
+    void programAmpModEnv(int ch, int level, int rate, int sumMode);
+    void programAmpModStage(int ch);
+    void advanceAmpModStage(int ch);
     static uint32_t tvfFForLevel(int level);
     static uint32_t filterConfigFor(const DivInstrumentXP& xpi, int partnerMode);
     int partnerFilterMode(int ch);

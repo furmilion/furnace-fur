@@ -18,6 +18,7 @@
 #   * TVF filter modes LP/BP/HP/HP-LP (feature v4)
 #   * TVF initial levels: static cutoff/damping, envelope starts (v5)
 #   * TVF paired structures + ring modulation (v6), partner-mode ownership
+#   * amp modulator product/sum laws + tremolo loop, wave gain (v7)
 #   * linear pitch glide and linear amp attack (feature v3 curves)
 #   * trunk-curve release decays to silence (feature v3 curves)
 #   * TVF-F linear sweep opens (feature v3 curves)
@@ -63,6 +64,7 @@ def build_fur(path, rows,
               tvfQ=(), tvfQLoop=(255, 255), filterMode=0,
               tvfFInit=255, tvfQInit=72,
               filterStructure=0, filterBooster=0,
+              ampMod=(), ampModLoop=(255, 255), waveGain=0,
               chan1Rows=None, ins1b=None):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
@@ -119,6 +121,10 @@ def build_fur(path, rows,
     if featVer >= 6:
         # v6: the paired-voice filter structure fields
         xpfeat += bytes([filterStructure & 15, 0, filterBooster & 3])
+    if featVer >= 7:
+        # v7: the amp modulator chain and the wave gain step
+        xpfeat += chain_bytes(ampMod, ampModLoop[0], ampModLoop[1], wide)
+        xpfeat += bytes([waveGain & 3])
     ins2 = struct.pack('<HBB', 260, 71, 0) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
@@ -161,6 +167,9 @@ def build_fur(path, rows,
             bfeat += bytes([ins1b.get('tvfFInit', 255) & 255, ins1b.get('tvfQInit', 72) & 255])
         if featVer >= 6:
             bfeat += bytes([ins1b.get('filterStructure', 0) & 15, 0, 0])
+        if featVer >= 7:
+            bfeat += chain_bytes(ins1b.get('ampMod', ()), 255, 255, wide)
+            bfeat += bytes([ins1b.get('waveGain', 0) & 3])
         ins1b_bytes = (struct.pack('<HBB', 260, 71, 0) +
                        feat(b'NA', cstr(ins1b.get('name', 'tone1b'))) +
                        feat(b'XP', bfeat) + feat(b'SM', sm) + b'EN')
@@ -788,6 +797,49 @@ hfEarlyL = band_ratio(xSwpL, 0.1, 0.3, 6000, 20000)
 hfLateL = band_ratio(xSwpL, 2.0, 3.0, 6000, 20000)
 check('TVF-F linear sweep opens', hfLateL > 3.0 * hfEarlyL and hfLateL > 0.5 * hfOpen,
       'hf early %.3f late %.3f open %.3f' % (hfEarlyL, hfLateL, hfOpen))
+
+# --- amp modulator + wave gain (feature v7) -----------------------------------
+# Product law: a snapped-to-zero modulator silences the voice even
+# with the volume envelope snapped full; half level halves the level
+xAmOff = render_case('ampmod0', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                     featVer=7, ampMod=((0, 0xff, 0),))
+xAmHalf = render_case('ampmodhalf', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                      featVer=7, ampMod=((128, 0xff, 0),))
+xAmFull = render_case('ampmodfull', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                      featVer=7, ampMod=((255, 0xff, 0),))
+check('amp-mod product zero silences', rms(xAmOff, 0.5, 1.5) < 0.01 * rms(xAmFull, 0.5, 1.5),
+      'rms %.1f vs %.1f' % (rms(xAmOff, 0.5, 1.5), rms(xAmFull, 0.5, 1.5)))
+check('amp-mod product half halves level',
+      0.35 < rms(xAmHalf, 0.5, 1.5) / rms(xAmFull, 0.5, 1.5) < 0.65,
+      'ratio %.3f' % (rms(xAmHalf, 0.5, 1.5) / rms(xAmFull, 0.5, 1.5)))
+
+# tremolo loop: unity/zero stages looping - some 50 ms windows sing
+# at full level, others (just after the switch to zero) are near mute
+xTrem = render_case('ampmodtrem', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                    featVer=7, ampMod=((255, 0x50, 0), (0, 0x50, 0)), ampModLoop=(0, 1))
+win = [rms(xTrem, 1.0 + 0.05 * i, 1.05 + 0.05 * i) for i in range(60)]
+check('amp-mod tremolo loop modulates', max(win) > 5.0 * max(min(win), 1e-9) and max(win) > 0.5 * rms(xAmFull, 0.5, 1.5),
+      'win max %.1f min %.1f' % (max(win), min(win)))
+
+# Sum law: with the volume envelope snapped to zero, a Sum modulator
+# still sounds (it adds), where the same Product modulator is silent
+xSum = render_case('ampmodsum', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                   featVer=7, vol=((0, 0xff),), ampMod=((255, 0xff, 1),))
+xProd0 = render_case('ampmodprod0', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                     featVer=7, vol=((0, 0xff),), ampMod=((255, 0xff, 0),))
+check('amp-mod sum adds over silent volume env',
+      rms(xSum, 0.5, 1.5) > 0.3 * rms(xAmFull, 0.5, 1.5) and rms(xProd0, 0.5, 1.5) < 0.01 * rms(xSum, 0.5, 1.5),
+      'sum %.1f prod %.1f full %.1f' % (rms(xSum, 0.5, 1.5), rms(xProd0, 0.5, 1.5), rms(xAmFull, 0.5, 1.5)))
+
+# wave gain steps: quiet sine so x8 does not clip; level scales x2/x8
+wgSine = [{'data': sine(2048, 8, amp=6000), 'rate': 44100, 'loop': (0, 2048, 0)}]
+xWg1 = render_case('wg1', note_rows(108), sampleList=wgSine, volCmd=0xff, featVer=7, waveGain=0)
+xWg2 = render_case('wg2', note_rows(108), sampleList=wgSine, volCmd=0xff, featVer=7, waveGain=1)
+xWg8 = render_case('wg8', note_rows(108), sampleList=wgSine, volCmd=0xff, featVer=7, waveGain=3)
+r2 = rms(xWg2, 0.5, 1.5) / rms(xWg1, 0.5, 1.5)
+r8 = rms(xWg8, 0.5, 1.5) / rms(xWg1, 0.5, 1.5)
+check('wave gain x2 doubles level', 1.6 < r2 < 2.5, 'ratio %.2f' % r2)
+check('wave gain x8 octuples level', r8 > 5.0, 'ratio %.2f' % r8)
 
 print()
 if fails:

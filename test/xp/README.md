@@ -48,7 +48,8 @@ registers, TVA gain, filter bp/lp/output state, four mixer sends.
   (`../gp/pcmInterpolation.h`); 4 taps over decoded deltas around
   the accumulator; output shifted by the playbackStateConfig gain
   field (`(cfg >> 3) & 3`): `>> (3 - gain)` — a coarse per-voice
-  wave gain of x1/x2/x4/x8 the wrapper leaves at 0.
+  wave gain of x1/x2/x4/x8 from the instrument (feature v7;
+  0 = x1).
 - **TVA**: `combinedAmp` from `combineAmp` (product law by
   default: `((amp >> 3) * (ampMod >> 4)) >> 8`; sum law when
   ampModRamp bit 0x04000 set); gain smoothing
@@ -200,7 +201,10 @@ leaves it at 63.
   `sampleNoteDelta`.
 - TVF: optional cutoff/Q chains (feature v2) ramp from the parked
   open position (F 0x3b113, Q 0x48000); mode 0 (low-pass) only.
-- ampMod: held at XP_AMP_MOD (0x1fff0) — product law at unity.
+- ampMod: optional second amplitude chain (feature v7) on the
+  slow rate table; curve byte 1 = Sum combine law (ramp bit
+  0x04000), else Product. parked at XP_AMP_MOD (0x1fff0, unity)
+  with no chain; a Sum-first chain parks at zero.
 - amp: hardware ramp in use (stage chains sequenced by polling
   ampCurrent; rate byte table inverts the log law). The pitch/TVF
   chains poll their currents the same way, on the slow rate table
@@ -212,13 +216,14 @@ leaves it at 63.
   arrival tested on current>>1). TVF-Q steps logarithmically
   whatever the curve bits say (no step register).
 - mixer: A->0/B->1 unity; C/D zero. waveControl: LDPCM or native
-  FCE-DPCM format, bank/CS from the packer, gain field 0. DSP:
+  FCE-DPCM format, bank/CS from the packer, gain from the
+  instrument (feature v7). DSP:
   passthrough. Loops: hardware reverse/alternate bits.
 
 ### Glaze roadmap (priority order, for later steps)
 
-1. Amp-mod as a second modulator chain (same ramp machinery).
-2. Wave gain steps in the instrument (near-free).
+1. ~~Amp-mod as a second modulator chain~~ (done, feature v7).
+2. ~~Wave gain steps in the instrument~~ (done, feature v7).
 3. DSP effect programs of our own (echo first, then a small
    ERAM reverb) + sends C/D + IRAM3 parameters.
-4. Paired-voice structures, only if stereo patches need them.
+4. ~~Paired-voice structures~~ (done, feature v6, incl. ring modulation).

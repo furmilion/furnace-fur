@@ -699,16 +699,19 @@ bool DivInstrumentXP::operator==(const DivInstrumentXP& other) {
   if (!(_C(tvfQInit))) return false;
   if (!(_C(filterStructure))) return false;
   if (!(_C(filterBooster))) return false;
+  if (!(_C(waveGain))) return false;
   if (vol.point.size()!=other.vol.point.size()) return false;
   if (rel.point.size()!=other.rel.point.size()) return false;
   if (pitch.point.size()!=other.pitch.point.size()) return false;
   if (tvfF.point.size()!=other.tvfF.point.size()) return false;
   if (tvfQ.point.size()!=other.tvfQ.point.size()) return false;
+  if (ampMod.point.size()!=other.ampMod.point.size()) return false;
   if (vol.loopStart!=other.vol.loopStart || vol.loopEnd!=other.vol.loopEnd) return false;
   if (rel.loopStart!=other.rel.loopStart || rel.loopEnd!=other.rel.loopEnd) return false;
   if (pitch.loopStart!=other.pitch.loopStart || pitch.loopEnd!=other.pitch.loopEnd) return false;
   if (tvfF.loopStart!=other.tvfF.loopStart || tvfF.loopEnd!=other.tvfF.loopEnd) return false;
   if (tvfQ.loopStart!=other.tvfQ.loopStart || tvfQ.loopEnd!=other.tvfQ.loopEnd) return false;
+  if (ampMod.loopStart!=other.ampMod.loopStart || ampMod.loopEnd!=other.ampMod.loopEnd) return false;
   for (size_t i=0; i<vol.point.size(); i++) {
     if (vol.point[i].level!=other.vol.point[i].level || vol.point[i].rate!=other.vol.point[i].rate || vol.point[i].curve!=other.vol.point[i].curve) return false;
   }
@@ -723,6 +726,9 @@ bool DivInstrumentXP::operator==(const DivInstrumentXP& other) {
   }
   for (size_t i=0; i<tvfQ.point.size(); i++) {
     if (tvfQ.point[i].level!=other.tvfQ.point[i].level || tvfQ.point[i].rate!=other.tvfQ.point[i].rate || tvfQ.point[i].curve!=other.tvfQ.point[i].curve) return false;
+  }
+  for (size_t i=0; i<ampMod.point.size(); i++) {
+    if (ampMod.point[i].level!=other.ampMod.point[i].level || ampMod.point[i].rate!=other.ampMod.point[i].rate || ampMod.point[i].curve!=other.ampMod.point[i].curve) return false;
   }
   return true;
 }
@@ -1505,7 +1511,7 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
     }
   };
 
-  w->writeC(6); // version
+  w->writeC(7); // version
   w->writeC(xp.relEnable?1:0);
   writeChain(xp.vol);
   writeChain(xp.rel);
@@ -1524,6 +1530,10 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
   w->writeC(xp.filterStructure&15);
   w->writeC(0);
   w->writeC(xp.filterBooster&3);
+  // v7: the amp modulator chain (empty = held at unity) and the
+  // coarse wave gain step (0..3 = x1/x2/x4/x8)
+  writeChain(xp.ampMod);
+  w->writeC(xp.waveGain&3);
 
   FEATURE_END;
 }
@@ -3143,6 +3153,12 @@ void DivInstrument::readFeatureXP(SafeReader& reader, short version) {
     }
     if (featVersion>=6 && reader.tell()<endOfFeat) {
       xp.filterBooster=reader.readC()&3;
+    }
+    // v7: the amp modulator chain (older files hold it at unity)
+    // and the wave gain step (older files are x1)
+    if (featVersion>=7 && reader.tell()<endOfFeat) readChain(xp.ampMod);
+    if (featVersion>=7 && reader.tell()<endOfFeat) {
+      xp.waveGain=reader.readC()&3;
     }
     // never allow empty chains
     if (xp.vol.point.empty()) xp.vol.point.push_back(DivInstrumentXPPoint(255,0x7f));

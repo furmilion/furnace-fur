@@ -6,7 +6,7 @@ each XP channel is a single voice of the chip (64 channels, 64 voices). the chip
 
 ## Roland XP
 
-this tab holds the per-voice envelope settings: the volume chain (plus its release chain) and the optional pitch, filter cutoff and filter damping chains. all chains are stage lists of (level, rate, curve) triples played in sequence from key-on, with an optional loop region, and each page shows a simulated graph of the chain (like the GP editor's). the rate byte works the same everywhere (`00` holds, `FF` snaps, anything else ramps - the caption next to the rate shows the approximate stage time for the stage's curve). the level meaning differs per chain (see below).
+this tab holds the per-voice envelope settings: the volume chain (plus its release chain), the optional amp modulator, pitch, filter cutoff and filter damping chains. all chains are stage lists of (level, rate, curve) triples played in sequence from key-on, with an optional loop region, and each page shows a simulated graph of the chain (like the GP editor's). the rate byte works the same everywhere (`00` holds, `FF` snaps, anything else ramps - the caption next to the rate shows the approximate stage time for the stage's curve). the level meaning differs per chain (see below).
 
 - the **Curve** row picks the chip ramp curve for the stage: **Exponential** (fast start, slow settle), **Linear** (constant speed), and on the volume/release chains also **Trunk** (accelerating decay to silence - the level is ignored, the decay always goes to zero; this is the firmware's release shape). hold (`00`) and snap (`FF`) rates ignore the curve. the filter damping chain has no curve row: its ramp is exponential-only in hardware.
 
@@ -17,6 +17,14 @@ the volume envelope stages. each stage is a target level (`0` to `255`) and a ra
 - the level is a linear target byte: `0` is silence, `255` is full volume.
 - the rate is the raw chip rate: `00` holds the current volume forever, `FF` snaps to the level on the next sample, anything else ramps on the chip's exponential curve (99% time ~ `44100 * 2^((32-b)/16)` frames at the `44.1 kHz` chip rate, ~1 s at `0x20`; the caption next to the rate shows the stage time).
 - the tracker volume (pattern volume column and the Volume macro) scales the stage targets linearly and can change while the note sounds.
+- **Wave gain**: a coarse gain step applied to the raw sample before the envelopes and the filter: `x1` (plain level, the default), `x2`, `x4` or `x8`. it applies from key-on and at once on instrument change; watch for clipping into the filter at the higher steps.
+
+### Amp mod
+
+- **Amp modulator**: enables the second amplitude envelope chain (off by default - the modulator is then held at unity and does nothing). it runs from key-on like the pitch/filter chains and is combined with the volume envelope; the graph's dashed line is the modulator's start level (full for Product, zero for Sum). the level meaning depends on the stage's curve:
+  - **Exponential (Product)**: the modulator multiplies the volume envelope. level `255` passes the volume untouched (unity), `0` is silence - chain and loop these stages for tremolo shapes.
+  - **Sum**: the modulator is added to the volume envelope instead (level `255` adds about as much again as the full volume envelope). the mode switches from the stage that carries it.
+  - the ramp itself is always the chip's exponential curve (the slow rate table); there is no linear modulator ramp.
 
 ### Release
 

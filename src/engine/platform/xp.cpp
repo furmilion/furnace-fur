@@ -429,6 +429,7 @@ void DivPlatformXP::stepEnvelopes() {
       chan[i].curPitchRate = -1;
       chan[i].tvfFActive = false;
       chan[i].tvfQActive = false;
+      chan[i].ampModActive = false;
       continue;
     }
     if (chan[i].stageActive) {
@@ -475,6 +476,15 @@ void DivPlatformXP::stepEnvelopes() {
         (chan[i].tvfQDir < 0 ? (cur <= tgt) : (cur == tgt));
       if (arrived) {
         advanceTvfQStage(i);
+      }
+    }
+    if (chan[i].ampModActive) {
+      int cur = (int)(v.ampModCurrent_1d00 & ~1u);
+      int tgt = chan[i].curAmpModTarget;
+      bool arrived = chan[i].ampModDir > 0 ? (cur >= tgt) :
+        (chan[i].ampModDir < 0 ? (cur <= tgt) : (cur == tgt));
+      if (arrived) {
+        advanceAmpModStage(i);
       }
     }
   }
@@ -779,6 +789,91 @@ void DivPlatformXP::advanceTvfQStage(int ch) {
   programTvfQStage(ch);
 }
 
+// --- amp modulator --------------------------------------------------------
+// the second amplitude envelope: its own log ramp (slow counter,
+// case 0 of the voice service), combined with the volume envelope
+// in the core's combineAmp - as a product by default (level 255 =
+// unity XP_AMP_MOD, the constant an empty chain is parked at), or
+// as a sum when the stage's curve byte requests it (the hardware
+// curve bit of the modulator ramp register, read per frame)
+
+uint32_t DivPlatformXP::ampModForLevel(int level) {
+  if (level < 0) level = 0;
+  if (level > 255) level = 255;
+  // linear across the modulator range; rounded to even because
+  // destination bit 0 is the ramp acknowledge flag
+  uint32_t v = (uint32_t)lround((double)level / 255.0 * (double)XP_AMP_MOD);
+  return v & ~1u;
+}
+
+void DivPlatformXP::programAmpModEnv(int ch, int level, int rate, int sumMode) {
+  if (level < 0) level = 0;
+  if (level > 255) level = 255;
+  if (rate < 0) rate = 0;
+  if (rate > 255) rate = 255;
+  uint32_t tgt = ampModForLevel(level);
+  auto& v = xp->state().voices[ch];
+  int cur = (int)(v.ampModCurrent_1d00 & ~1u);
+  chan[ch].curAmpModTarget = (int)tgt;
+  chan[ch].ampModDir = (int)tgt > cur ? 1 : ((int)tgt < cur ? -1 : 0);
+  chan[ch].ampModSum = sumMode != 0;
+  uint32_t base = sumMode ? 0x04000u : 0;
+  if (rate == 0) {
+    v.ampModDestination_1400 = tgt;
+    v.ampModRamp_1900 = base | 0x20000;
+  } else if (rate == 255) {
+    v.ampModCurrent_1d00 = tgt;
+    v.ampModDestination_1400 = tgt;
+    v.ampModRamp_1900 = base | 0x20000;
+  } else {
+    xpInitRateTable();
+    v.ampModDestination_1400 = tgt;
+    v.ampModRamp_1900 = base | (uint32_t)xpRateTableSlow[rate].rate |
+      ((uint32_t)xpRateTableSlow[rate].interval << 12);
+  }
+}
+
+void DivPlatformXP::programAmpModStage(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  DivInstrumentXPEnvelope& env = ins->xp.ampMod;
+  if (env.point.empty()) {
+    chan[ch].ampModActive = false;
+    return;
+  }
+  if (chan[ch].ampModPos < 0 || chan[ch].ampModPos >= (int)env.point.size()) chan[ch].ampModPos = (int)env.point.size() - 1;
+  const DivInstrumentXPPoint& p = env.point[chan[ch].ampModPos];
+  // curve byte: 1 = Sum combine law, anything else = Product; the
+  // ramp itself is exponential either way (no linear modulator)
+  programAmpModEnv(ch, p.level, p.rate, p.curve == 1 ? 1 : 0);
+  chan[ch].ampModActive = p.rate != 0;
+}
+
+void DivPlatformXP::advanceAmpModStage(int ch) {
+  DivInstrument* ins = parent->getIns(chan[ch].ins, DIV_INS_XP);
+  DivInstrumentXPEnvelope& env = ins->xp.ampMod;
+  int& pos = chan[ch].ampModPos;
+  bool done = true;
+  if (!env.point.empty()) {
+    if (pos + 1 < (int)env.point.size()) {
+      pos++;
+      done = false;
+    } else if (env.loopEnd != 255 && env.loopEnd < (int)env.point.size() &&
+               env.loopStart <= env.loopEnd && env.loopStart < (int)env.point.size()) {
+      pos = env.loopStart;
+      done = false;
+    }
+  }
+  if (done) {
+    chan[ch].ampModActive = false;
+    auto& v = xp->state().voices[ch];
+    v.ampModDestination_1400 = (uint32_t)chan[ch].curAmpModTarget;
+    // park holding the last stage's combine law
+    v.ampModRamp_1900 = (chan[ch].ampModSum ? 0x04000u : 0) | 0x20000;
+    return;
+  }
+  programAmpModStage(ch);
+}
+
 // --- pitch ----------------------------------------------------------------
 
 void DivPlatformXP::writePitch(int ch) {
@@ -929,6 +1024,11 @@ void DivPlatformXP::keyOnChip(int ch) {
   chan[ch].tvfQPos = 0;
   chan[ch].tvfQActive = false;
   chan[ch].tvfQDir = 0;
+  chan[ch].ampModPos = 0;
+  chan[ch].ampModActive = false;
+  chan[ch].ampModDir = 0;
+  chan[ch].curAmpModTarget = 0;
+  chan[ch].ampModSum = false;
   // stop the voice first (parks it if launched), program every
   // register, then launch through the release mask
   parkVoice(ch);
@@ -952,10 +1052,28 @@ void DivPlatformXP::keyOnChip(int ch) {
   // from the partner channel's instrument)
   v.filterConfig_2000 = filterConfigFor(ins->xp, partnerFilterMode(ch));
   v.tvfFCoefficient_2200 = 0; // decoded by the initialize phase
+  // amp modulator park: unity for the Product law, zero for Sum
+  // (the first stage programs the combine bit; a rate-0 first
+  // stage holds this park value). an empty chain stays at the
+  // constant unity modulator.
+  if (!ins->xp.ampMod.point.empty() && ins->xp.ampMod.point[0].curve == 1) {
+    v.ampModCurrent_1d00 = 0;
+    v.ampModDestination_1400 = 0;
+    v.ampModRamp_1900 = 0x04000 | 0x20000;
+    chan[ch].ampModSum = true;
+  } else {
+    v.ampModCurrent_1d00 = XP_AMP_MOD;
+    v.ampModDestination_1400 = XP_AMP_MOD;
+    v.ampModRamp_1900 = 0x20000;
+  }
+  // coarse wave gain step (playbackStateConfig bits 3-4)
+  v.playbackStateConfig_1000 = (v.playbackStateConfig_1000 & ~0x18u) |
+    ((uint32_t)(ins->xp.waveGain & 3) << 3);
   programStage(ch);
   if (!ins->xp.pitch.point.empty()) programPitchStage(ch);
   if (!ins->xp.tvfF.point.empty()) programTvfFStage(ch);
   if (!ins->xp.tvfQ.point.empty()) programTvfQStage(ch);
+  if (!ins->xp.ampMod.point.empty()) programAmpModStage(ch);
   if (chan[ch].curRate == 255 && chan[ch].curLevel >= 0) {
     // snap attack: seed the TVA gain at the target so the attack
     // does not swell through the gain smoothing (firmware seeds
@@ -980,6 +1098,8 @@ void DivPlatformXP::cutChip(int ch) {
   chan[ch].curPitchRate = -1;
   chan[ch].tvfFActive = false;
   chan[ch].tvfQActive = false;
+  chan[ch].ampModActive = false;
+  chan[ch].ampModPos = 0;
   // a trunk entry armed but never serviced must not leak into the
   // next note's first amp stage
   xp->state().voices[ch].runtimeCache.ampCurve2EntryPending = false;
@@ -1116,6 +1236,10 @@ void DivPlatformXP::tick(bool sysTick) {
         writePitch(i);
         xp->state().voices[i].filterConfig_2000 =
           filterConfigFor(parent->getIns(chan[i].ins, DIV_INS_XP)->xp, partnerFilterMode(i));
+        // the wave gain step follows the instrument at once
+        auto& wv = xp->state().voices[i];
+        wv.playbackStateConfig_1000 = (wv.playbackStateConfig_1000 & ~0x18u) |
+          ((uint32_t)(parent->getIns(chan[i].ins, DIV_INS_XP)->xp.waveGain & 3) << 3);
       }
       // a partner-channel (odd) instrument change re-decides the
       // owner's partner-mode bits: the partner drives its own filter

@@ -768,6 +768,13 @@ struct DivInstrumentXP {
   // default). level is a linear damping byte (72 = the parked
   // default position, 0 = ringing resonance).
   DivInstrumentXPEnvelope tvfQ;
+  // amp modulator chain, run from key-on (empty = held at unity,
+  // no modulation). the second amplitude envelope: in Product
+  // mode (curve 0) it multiplies the volume envelope (level 255 =
+  // unity, 0 = silence - tremolo shapes and loops); in Sum mode
+  // (curve 1) it is added to the volume envelope instead. the
+  // ramp itself is exponential-only in hardware.
+  DivInstrumentXPEnvelope ampMod;
   // TVF initial levels: the cutoff/damping the voice starts from
   // at key-on. with the envelope chain enabled they are the sweep
   // start position; with it off they are the constant filter
@@ -788,6 +795,10 @@ struct DivInstrumentXP {
   // word); filterBooster is the between-filter gain (0..3 =
   // x1/x2/x4/x8) of the two cascade-with-boost structures.
   unsigned char filterStructure, filterBooster;
+  // coarse per-voice wave gain step (the playbackStateConfig gain
+  // field): 0..3 = x1/x2/x4/x8 of the raw sample, applied before
+  // the TVA/filter. 0 is the plain level.
+  unsigned char waveGain;
 
   bool operator==(const DivInstrumentXP& other);
   bool operator!=(const DivInstrumentXP& other) {
@@ -800,7 +811,8 @@ struct DivInstrumentXP {
     tvfQInit(72),
     filterMode(0),
     filterStructure(0),
-    filterBooster(0) {
+    filterBooster(0),
+    waveGain(0) {
     // defaults: fast attack to full volume, silence on release
     vol.point.push_back(DivInstrumentXPPoint(255,0x7f));
     rel.point.push_back(DivInstrumentXPPoint(0,0x40));

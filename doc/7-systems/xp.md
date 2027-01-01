@@ -32,12 +32,16 @@ a plain `OFF` cuts the voice immediately. `===` runs the instrument's release ch
 
 the standard tracker pitch and volume effects apply: pitch slides (`01`/`02`), tone portamento (`03`), vibrato (`04`/`05`), arpeggio (`00`, via legato pitch changes that do not retrigger the voice), fine pitch (`E5`) and the shortcut slides (`E1`/`E2`); slides step the base frequency per tick and stop on the target note. with a pitch envelope chain enabled they move the base note under the chain offset (see the pitch envelope section).
 
+## amp modulator and wave gain
+
+each voice has a second amplitude envelope - the **amp modulator** - on its own hardware ramp (the slow counter, like pitch/TVF). it is combined with the volume envelope per frame: as a **product** by default (level `255` is unity, `0` is silence: classic tremolo territory when the chain loops), or as a **sum** when a stage's curve is set to Sum (the hardware curve bit of the modulator ramp register; the ramp itself stays exponential). with no chain enabled the modulator is parked at the constant unity value, exactly the pre-feature behavior. the chain runs from key-on; instrument changes mid-note leave it running (the new chain applies from the next note).
+
+the **wave gain** is a coarse per-voice gain of the raw sample (the `playbackStateConfig` gain field, `x1`/`x2`/`x4`/`x8`) applied before the TVA and the filter. it comes from the instrument, applies at key-on and at once on instrument change, and defaults to `x1`.
+
 ## in the hardware, not yet exposed
 
 the emulated core is a faithful model of the chip, and much of it is not wired up in this platform yet (the volume/pitch/filter envelope chains above drive all three hardware ramp curves - exponential, linear and the amp trunk velocity mode):
 
-- the **amp modulator**: a second amplitude envelope per voice, multiplied with the volume envelope (tremolo-style chains). here it is held constant
 - the chip's **effects DSP** with its reverb/chorus/delay programs and the extra mixer sends that feed them. here the DSP runs a fixed passthrough, so there are no built-in effects yet
-- the per-voice coarse **wave gain** steps
 
-all of these exist in the core and are planned as later steps for this platform; the tracked survey of the core's registers and programming model lives in `test/xp/README.md` in the source tree.
+that exists in the core and is planned as a later step for this platform; the tracked survey of the core's registers and programming model lives in `test/xp/README.md` in the source tree.

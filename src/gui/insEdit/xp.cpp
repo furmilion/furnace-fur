@@ -135,7 +135,7 @@ void xpSimMark(XpEnvSim& s, float t, float l) {
   s.nStages++;
 }
 
-XpEnvSim xpChainSim(unsigned char init, const DivInstrumentXPEnvelope& env) {
+XpEnvSim xpChainSim(unsigned char init, const DivInstrumentXPEnvelope& env, bool ampMod=false) {
   XpEnvSim s;
   float t=0.0f;
   float lvl=(float)init;
@@ -162,7 +162,7 @@ XpEnvSim xpChainSim(unsigned char init, const DivInstrumentXPEnvelope& env) {
       xpSimPush(s,t+0.5f,lvl);
       t+=0.5f;
       break;
-    } else if (pt.curve>=2) {
+    } else if (!ampMod && pt.curve>=2) {
       // trunk: numerical walk of the velocity integrator in amp
       // register units (entry at the current level, threshold at
       // half of it, velocity steered by the rate, capped at -1 -
@@ -194,7 +194,7 @@ XpEnvSim xpChainSim(unsigned char init, const DivInstrumentXPEnvelope& env) {
       }
       lvl=0.0f;
       xpSimPush(s,t,lvl);
-    } else if (pt.curve==1) {
+    } else if (!ampMod && pt.curve==1) {
       float to=(float)pt.level;
       float dur=xpT99s(pt.rate)*fabsf(to-from)/255.0f;
       if (dur>0.0f) {
@@ -283,7 +283,7 @@ void xpFmtHz(char* buf, size_t sz, float hz) {
 
 } // anonymous namespace
 
-void FurnaceGUI::drawXPEnv(unsigned char init, const DivInstrumentXPEnvelope& env, const DivInstrumentXPEnvelope* rel, const ImVec2& size, bool freqAxis) {
+void FurnaceGUI::drawXPEnv(unsigned char init, const DivInstrumentXPEnvelope& env, const DivInstrumentXPEnvelope* rel, const ImVec2& size, bool freqAxis, bool ampMod) {
   ImDrawList* dl=ImGui::GetWindowDrawList();
   ImGuiWindow* window=ImGui::GetCurrentWindow();
 
@@ -304,7 +304,7 @@ void FurnaceGUI::drawXPEnv(unsigned char init, const DivInstrumentXPEnvelope& en
   const bool withRel=(rel!=NULL && !rel->point.empty());
   const float offX=withRel?0.55f:1.0f;
 
-  XpEnvSim atk=xpChainSim(init,env);
+  XpEnvSim atk=xpChainSim(init,env,ampMod);
   XpEnvSim rls;
   bool haveRls=false;
   if (withRel) {
@@ -402,7 +402,7 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
   static const unsigned char xpMax255=255;
   static const int xpRateMax=255;
 
-  static int selVol=0, selRel=0, selPitch=0, selTvfF=0, selTvfQ=0;
+  static int selVol=0, selRel=0, selPitch=0, selTvfF=0, selTvfQ=0, selAmpMod=0;
 
   DivInstrumentXP& xp=ins->xp;
 
@@ -502,7 +502,13 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
     if (curveMode>0) {
       int ci;
       const char* curveItems;
-      if (curveMode>=2) {
+      if (curveMode==3) {
+        // amp modulator: the curve byte selects the combine law
+        // (1 = Sum, anything else = Product); the ramp itself is
+        // always the exponential log ramp in hardware
+        ci=(p.curve==1)?1:0;
+        curveItems="Exponential\0Sum\0";
+      } else if (curveMode>=2) {
         ci=(p.curve>2)?2:(int)p.curve;
         curveItems="Exponential\0Linear\0Trunk\0";
       } else {
@@ -519,7 +525,11 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
         p.curve=(unsigned char)ci;
         PARAMETER;
       }
-      ImGui::SetItemTooltip("%s",_("ramp curve of this stage:\nExponential = the chip log ramp (fast start, slow settle)\nLinear = constant speed (the step is captured at stage start)\nTrunk = amp only: accelerating decay to silence (the firmware release shape); the level is ignored\n(hold and snap rates ignore the curve)"));
+      if (curveMode==3) {
+        ImGui::SetItemTooltip("%s",_("combine law from this stage on:\nExponential = Product: the modulator multiplies the volume envelope (level 255 = unity, 0 = silence - tremolo shapes and loops)\nSum = the modulator is added to the volume envelope instead (level 255 adds about as much again as full volume)\nthe ramp itself is always the exponential log ramp\n(hold and snap rates ignore the curve)"));
+      } else {
+        ImGui::SetItemTooltip("%s",_("ramp curve of this stage:\nExponential = the chip log ramp (fast start, slow settle)\nLinear = constant speed (the step is captured at stage start)\nTrunk = amp only: accelerating decay to silence (the firmware release shape); the level is ignored\n(hold and snap rates ignore the curve)"));
+      }
     }
 
     ImGui::AlignTextToFramePadding();
@@ -536,7 +546,7 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
     ImGui::SameLine();
     char cap[32];
     unsigned char from=(sel>0)?env.point[sel-1].level:(unsigned char)startLevel;
-    xpFmtMs(cap,sizeof(cap),xpStageMs(from,p.level,p.rate,p.curve));
+    xpFmtMs(cap,sizeof(cap),xpStageMs(from,p.level,p.rate,curveMode==3?0:p.curve));
     ImGui::TextDisabled("%s",cap);
 
     if (allowLoop) {
@@ -575,8 +585,8 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
   };
 
   // one envelope graph (GP-style), sized to the page width
-  auto envGraph=[&](unsigned char init, const DivInstrumentXPEnvelope& env, const DivInstrumentXPEnvelope* rel, bool freqAxis) {
-    drawXPEnv(init,env,rel,ImVec2(ImGui::GetContentRegionAvail().x,140.0f*dpiScale),freqAxis);
+  auto envGraph=[&](unsigned char init, const DivInstrumentXPEnvelope& env, const DivInstrumentXPEnvelope* rel, bool freqAxis, bool ampMod=false) {
+    drawXPEnv(init,env,rel,ImVec2(ImGui::GetContentRegionAvail().x,140.0f*dpiScale),freqAxis,ampMod);
     ImGui::Spacing();
   };
 
@@ -590,6 +600,41 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
       if (ImGui::BeginTabItem(_("Volume"))) {
         envGraph(0,xp.vol,xp.relEnable?&xp.rel:NULL,false);
         stageList(xp.vol,selVol,"XPVolStages",true,0,_("envelope target level (0-255, linear): 0 is silence, 255 is full volume"),2);
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s",_("Wave gain"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        int wg=(int)xp.waveGain;
+        if (ImGui::Combo("##XPWaveGain",&wg,"x1\0x2\0x4\0x8\0")) {
+          xp.waveGain=(unsigned char)wg;
+          PARAMETER;
+        }
+        ImGui::SetItemTooltip("%s",_("coarse gain of the raw sample, before the envelopes and the filter:\nx1 = plain level, x2/x4/x8 boost the wave itself (watch for clipping into the filter)"));
+        ImGui::EndTabItem();
+      }
+      if (ImGui::BeginTabItem(_("Amp mod"))) {
+        // the modulator parks at unity in Product mode, at zero
+        // in Sum mode (set by the first stage's curve)
+        unsigned char ampModInit=(!xp.ampMod.point.empty() && xp.ampMod.point[0].curve==1)?0:255;
+        envGraph(ampModInit,xp.ampMod,NULL,false,true);
+        bool ampModOn=!xp.ampMod.point.empty();
+        if (ImGui::Checkbox(_("Amp modulator##xpAmpModOn"),&ampModOn)) {
+          if (ampModOn) {
+            if (xp.ampMod.point.empty()) xp.ampMod.point.push_back(DivInstrumentXPPoint(255,0x60));
+          } else {
+            xp.ampMod.point.clear();
+            xp.ampMod.loopStart=255;
+            xp.ampMod.loopEnd=255;
+            selAmpMod=0;
+          }
+          PARAMETER;
+        }
+        ImGui::SetItemTooltip("%s",_("the second amplitude envelope of the voice, run from key-on and combined with the volume envelope:\nProduct (curve Exponential): it multiplies the volume - level 255 passes the volume untouched, lower levels attenuate (tremolo shapes and loops)\nSum (curve Sum): it is added to the volume envelope instead\noff = the modulator is held at unity and does nothing"));
+        ImGui::BeginDisabled(!ampModOn);
+        if (ampModOn) {
+          stageList(xp.ampMod,selAmpMod,"XPAmpModStages",true,ampModInit,_("modulator target level (0-255, linear): in Product mode 255 is unity (no change) and 0 is silence; in Sum mode 0 adds nothing"),3);
+        }
+        ImGui::EndDisabled();
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(_("Release"))) {
