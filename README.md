@@ -7,6 +7,8 @@ This branch adds following stuff:
 - Roland LP, 32-voice sample player used in U-110/U-220, CM-32P, CM-64, R-8M and D-70
 - Roland LA32, a 32-voice sample player and subtractive synth used in MT-32, CM-32L, and CM-64
 
+For more detailed info, check [chips.md](chips.md).
+
 ## Some basic info on the mentioned sound boxes
 
 ### Roland MT-32
