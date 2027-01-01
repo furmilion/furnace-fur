@@ -19,6 +19,7 @@
 #   * TVF initial levels: static cutoff/damping, envelope starts (v5)
 #   * TVF paired structures + ring modulation (v6), partner-mode ownership
 #   * amp modulator product/sum laws + tremolo loop, wave gain (v7)
+#   * effects DSP programs (bypass/echo) + sends C/D (v8)
 #   * linear pitch glide and linear amp attack (feature v3 curves)
 #   * trunk-curve release decays to silence (feature v3 curves)
 #   * TVF-F linear sweep opens (feature v3 curves)
@@ -65,6 +66,7 @@ def build_fur(path, rows,
               tvfFInit=255, tvfQInit=72,
               filterStructure=0, filterBooster=0,
               ampMod=(), ampModLoop=(255, 255), waveGain=0,
+              sendC=0, sendD=0,
               chan1Rows=None, ins1b=None):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
@@ -125,6 +127,9 @@ def build_fur(path, rows,
         # v7: the amp modulator chain and the wave gain step
         xpfeat += chain_bytes(ampMod, ampModLoop[0], ampModLoop[1], wide)
         xpfeat += bytes([waveGain & 3])
+    if featVer >= 8:
+        # v8: the per-voice DSP send levels
+        xpfeat += bytes([sendC & 255, sendD & 255])
     ins2 = struct.pack('<HBB', 260, 71, 0) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
@@ -170,6 +175,8 @@ def build_fur(path, rows,
         if featVer >= 7:
             bfeat += chain_bytes(ins1b.get('ampMod', ()), 255, 255, wide)
             bfeat += bytes([ins1b.get('waveGain', 0) & 3])
+        if featVer >= 8:
+            bfeat += bytes([ins1b.get('sendC', 0) & 255, ins1b.get('sendD', 0) & 255])
         ins1b_bytes = (struct.pack('<HBB', 260, 71, 0) +
                        feat(b'NA', cstr(ins1b.get('name', 'tone1b'))) +
                        feat(b'XP', bfeat) + feat(b'SM', sm) + b'EN')
@@ -202,7 +209,7 @@ def build_fur(path, rows,
             if ins is not None: mask |= 2
             if n == 0: mask |= 2 | 4
             if v is not None and n > 0: mask |= 4
-            if fx is not None and n > 0: mask |= 8 | 16
+            if fx is not None: mask |= 8 | 16
             if mask == 0:
                 pat += bytes([0]); n += 1; continue
             pat += bytes([mask])
@@ -840,6 +847,66 @@ r2 = rms(xWg2, 0.5, 1.5) / rms(xWg1, 0.5, 1.5)
 r8 = rms(xWg8, 0.5, 1.5) / rms(xWg1, 0.5, 1.5)
 check('wave gain x2 doubles level', 1.6 < r2 < 2.5, 'ratio %.2f' % r2)
 check('wave gain x8 octuples level', r8 > 5.0, 'ratio %.2f' % r8)
+
+# --- effects DSP: bypass, echo, sends (feature v8) ---------------------------
+# one-shot burst sample: 256 samples of tone, then silence. at note
+# 108 it plays at the center rate, so the burst lasts ~5.8 ms.
+burst = [int(20000 * math.sin(2 * math.pi * 440 * i / SR)) for i in range(256)] + [0] * 8192
+burstSine = [{'data': burst, 'rate': SR, 'loop': None}]
+
+def _dsp_rows(fxsend=False):
+    # DSP setup on rows 0-3 (echo, ~100 ms, fb ~0.49, full wet), the
+    # click is retriggered at row 6 (t = 0.72 s) once everything is
+    # loaded (program loads zero the delay memory)
+    rows = [{'note': 108, 'fx': (0x30, 1)},
+            {'fx': (0x31, 34)},
+            {'fx': (0x32, 128)},
+            {'fx': (0x33, 255)}]
+    if fxsend:
+        rows += [{'fx': (0x11, 255)}, {'fx': (0x12, 255)}]
+    while len(rows) < 6:
+        rows.append({})
+    rows.append({'note': 108})
+    rows += [{}] * (PATLEN - len(rows))
+    return rows
+
+def _echo_windows(x, t2):
+    d = rms(x, t2, t2 + 0.02)
+    q = rms(x, t2 + 0.03, t2 + 0.08)
+    e1 = rms(x, t2 + 0.09, t2 + 0.12)
+    e2 = rms(x, t2 + 0.19, t2 + 0.22)
+    return d, q, e1, e2
+
+# echo with instrument sends C/D at full
+xEcho = render_case('dspecho', _dsp_rows(), sampleList=burstSine, volCmd=0xff,
+                    featVer=8, sendC=255, sendD=255)
+d, q, e1, e2 = _echo_windows(xEcho, 0.72)
+check('DSP echo repeats the burst', e1 > 0.3 * d and q < 0.05 * d,
+      'direct %.1f quiet %.1f echo1 %.1f' % (d, q, e1))
+check('DSP echo feedback decays', e2 < e1 and e2 > 0.05 * d,
+      'echo1 %.1f echo2 %.1f direct %.1f' % (e1, e2, d))
+
+# no sends: the wet path stays silent even with the echo loaded
+xEchoDry = render_case('dspechodry', _dsp_rows(), sampleList=burstSine, volCmd=0xff,
+                       featVer=8, sendC=0, sendD=0)
+d0, q0, e10, e20 = _echo_windows(xEchoDry, 0.72)
+check('DSP echo silent with zero sends', e10 < 0.02 * d0,
+      'direct %.1f echo1 %.1f' % (d0, e10))
+
+# pattern sends 11xx/12xx open the wet path on a zero-send instrument
+xEchoFx = render_case('dspechofx', _dsp_rows(fxsend=True), sampleList=burstSine, volCmd=0xff,
+                      featVer=8, sendC=0, sendD=0)
+df, qf, e1f, e2f = _echo_windows(xEchoFx, 0.72)
+check('DSP pattern sends 11xx/12xx open the wet path', e1f > 0.3 * df,
+      'direct %.1f echo1 %.1f' % (df, e1f))
+
+# bypass (type 0, the default) ignores the sends entirely
+rowsB = [{'note': 108}] + [{}] * 5 + [{'note': 108}] + [{}] * (PATLEN - 7)
+xByp = render_case('dspbypass', rowsB, sampleList=burstSine, volCmd=0xff,
+                   featVer=8, sendC=255, sendD=255)
+db, qb, e1b, e2b = _echo_windows(xByp, 0.72)
+check('DSP bypass plays dry only', e1b < 0.02 * db and db > 0.3 * d,
+      'direct %.1f echo-win %.1f' % (db, e1b))
 
 print()
 if fails:

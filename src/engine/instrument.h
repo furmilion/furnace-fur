@@ -799,6 +799,10 @@ struct DivInstrumentXP {
   // field): 0..3 = x1/x2/x4/x8 of the raw sample, applied before
   // the TVA/filter. 0 is the plain level.
   unsigned char waveGain;
+  // per-voice send levels into the effects DSP (0..255; the mixer
+  // sends C/D deposit into IRAM cells 2/3). 0 = nothing reaches the
+  // DSP program's wet inputs.
+  unsigned char sendC, sendD;
 
   bool operator==(const DivInstrumentXP& other);
   bool operator!=(const DivInstrumentXP& other) {
@@ -812,7 +816,9 @@ struct DivInstrumentXP {
     filterMode(0),
     filterStructure(0),
     filterBooster(0),
-    waveGain(0) {
+    waveGain(0),
+    sendC(0),
+    sendD(0) {
     // defaults: fast attack to full volume, silence on release
     vol.point.push_back(DivInstrumentXPPoint(255,0x7f));
     rel.point.push_back(DivInstrumentXPPoint(0,0x40));

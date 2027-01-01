@@ -96,6 +96,9 @@ class DivPlatformXP: public DivDispatch {
       int ampModDir;
       bool ampModActive;
       bool ampModSum;       // running stage's combine law (sum bit)
+      int sendC;            // DSP send C level 0..255 (instrument default, 11xx overrides)
+      int sendD;            // DSP send D level 0..255 (instrument default, 12xx overrides)
+      bool sendsSet;        // sends were taken from an instrument/pattern effect (note-on leaves them alone)
       Channel(bool linear=true):
         SharedChannel(127,linear),
         macroVolMul(255),
@@ -136,7 +139,10 @@ class DivPlatformXP: public DivDispatch {
         curAmpModTarget(0),
         ampModDir(0),
         ampModActive(false),
-        ampModSum(false) {}
+        ampModSum(false),
+        sendC(0),
+        sendD(0),
+        sendsSet(false) {}
     };
     Channel chan[64];
     DivDispatchOscBuffer* oscBuf[64];
@@ -158,6 +164,12 @@ class DivPlatformXP: public DivDispatch {
     std::vector<char> sampleFormat;  // 0 = LDPCM, 1 = native FCE-DPCM
     std::vector<char> samplePlayMode; // 0 = forward, 1 = reverse bit, 2 = alternate-loop bit
     size_t romUsed;
+
+    // effects DSP program state (pattern-driven, defaults in reset())
+    int dspType;          // 0 = bypass, 1 = echo
+    int dspTimeByte;      // echo delay time byte (law in loadDspProgram)
+    int dspFeedbackByte;  // echo feedback byte
+    int dspMixByte;       // echo wet mix byte
 
     // release-mask shadow (4 words of 16 voices at 0x3900)
     uint16_t relMask[4];
@@ -201,6 +213,8 @@ class DivPlatformXP: public DivDispatch {
     void programAmpModEnv(int ch, int level, int rate, int sumMode);
     void programAmpModStage(int ch);
     void advanceAmpModStage(int ch);
+    void loadDspProgram();
+    void applySends(int ch);
     static uint32_t tvfFForLevel(int level);
     static uint32_t filterConfigFor(const DivInstrumentXP& xpi, int partnerMode);
     int partnerFilterMode(int ch);

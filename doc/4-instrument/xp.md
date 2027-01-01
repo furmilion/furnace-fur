@@ -18,6 +18,7 @@ the volume envelope stages. each stage is a target level (`0` to `255`) and a ra
 - the rate is the raw chip rate: `00` holds the current volume forever, `FF` snaps to the level on the next sample, anything else ramps on the chip's exponential curve (99% time ~ `44100 * 2^((32-b)/16)` frames at the `44.1 kHz` chip rate, ~1 s at `0x20`; the caption next to the rate shows the stage time).
 - the tracker volume (pattern volume column and the Volume macro) scales the stage targets linearly and can change while the note sounds.
 - **Wave gain**: a coarse gain step applied to the raw sample before the envelopes and the filter: `x1` (plain level, the default), `x2`, `x4` or `x8`. it applies from key-on and at once on instrument change; watch for clipping into the filter at the higher steps.
+- **Send C** / **Send D**: how much of this voice enters the effects DSP's wet inputs (cells 2/3), `0` to `255` (`0` sends nothing - the default). they reach the DSP programs selected by the `30xx`-`33xx` pattern effects (bypass ignores them; the echo reads them as its input), applied on instrument change and at the first note; the `11xx`/`12xx` pattern effects then override per channel and persist across notes.
 
 ### Amp mod
 

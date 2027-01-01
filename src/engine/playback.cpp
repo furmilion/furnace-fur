@@ -366,7 +366,13 @@ const char* cmdName[]={
   "LA32_PW_SLIDE",
   "LA32_CUTOFF_SLIDE",
   "LP_ENV_RATE",
-  "LP_ENV_TARGET"
+  "LP_ENV_TARGET",
+  "XP_SEND_C",
+  "XP_SEND_D",
+  "XP_DSP_TYPE",
+  "XP_DSP_TIME",
+  "XP_DSP_FEEDBACK",
+  "XP_DSP_MIX"
 };
 
 // fail build if you forgot to update the array

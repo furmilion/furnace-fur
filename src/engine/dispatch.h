@@ -376,6 +376,12 @@ enum DivDispatchCmds {
   DIV_CMD_LA32_CUTOFF_SLIDE, // (value, direction) Roland LA32: filter cutoff slide per tick (2Cxx up / 2Dxx down)
   DIV_CMD_LP_ENV_RATE, // (rate 0-255) Roland LP: arm envelope rate (2Exx)
   DIV_CMD_LP_ENV_TARGET, // (level 0-255) Roland LP: manual envelope target (2Fxx)
+  DIV_CMD_XP_SEND_C, // (0-255) Roland XP: DSP send C level (11xx)
+  DIV_CMD_XP_SEND_D, // (0-255) Roland XP: DSP send D level (12xx)
+  DIV_CMD_XP_DSP_TYPE, // (0 bypass, 1 echo) Roland XP: effects DSP program (30xx)
+  DIV_CMD_XP_DSP_TIME, // (0-255) Roland XP: DSP echo delay time (31xx)
+  DIV_CMD_XP_DSP_FEEDBACK, // (0-255) Roland XP: DSP echo feedback (32xx)
+  DIV_CMD_XP_DSP_MIX, // (0-255) Roland XP: DSP echo wet mix (33xx)
 
   DIV_CMD_MAX
 };

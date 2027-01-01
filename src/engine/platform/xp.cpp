@@ -227,22 +227,106 @@ static const uint32_t XP_CURVE_TRUNK = 0x0c000;
 
 // --- chip statics ---------------------------------------------------------
 
+// --- effects DSP program builder -------------------------------------------
+// The DSP is a programmable microcoded processor: 288 PRAM slots (256
+// run per frame), each a 28-bit word (ioCtrl | eram | store | memaddr |
+// op) with a parallel 16-bit CRAM coefficient/immediate. We assemble
+// small static programs (no branches) here and load them through the
+// host registers, exactly like the firmware loads its effect programs.
+// The mixer deposits the voice sends into the IRAM1/2 ping-pong cells;
+// a program reads the processing bank (the previous frame's deposits)
+// at memaddr 0x40+cell, computes, and writes its results back there
+// for the ioCtrl emit slots. ERAM is a 64K-word delay memory addressed
+// relative to eramPos, which steps back one word per frame while the
+// program runs: reading at writeOffset+delay returns the value written
+// `delay` frames ago.
+static uint32_t xpDspWord(int io, int eram, int store, int memaddr, int op) {
+  return ((uint32_t)io << 25) | ((uint32_t)(eram & 0x1ff) << 16) |
+    ((uint32_t)(store & 3) << 14) | ((uint32_t)(memaddr & 0xff) << 6) | (uint32_t)(op & 0x3f);
+}
+
+// CRAM coefficient for a multiply fraction f in [0,1): a primary
+// multiply computes sat29(input * sext14(cram) / 8192) (shift bits 0).
+static uint16_t xpDspCoeff(double f) {
+  long m = lround(f * 8192.0);
+  if (m > 8191) m = 8191;
+  if (m < 0) m = 0;
+  return (uint16_t)m;
+}
+
+void DivPlatformXP::loadDspProgram() {
+  uint32_t pram[288] = {};
+  uint16_t cram[288] = {};
+  if (dspType == 1) {
+    // stereo echo. per channel: read the delayed sample from ERAM,
+    // write wet-input + feedback*delayed back into the ring, and form
+    // dry + mix*delayed into the output cell; then emit cells 0,1.
+    // (multiplies issued this slot land in the result latch next
+    // slot; ERAM reads land two slots after the access word; slot
+    // stores write the pre-slot accumulator - the sequence below
+    // accounts for all three)
+    int delay = 64 + dspTimeByte * 128; // frames, ~1.5 ms .. 741 ms
+    double fb = (double)dspFeedbackByte / 255.0 * 0.98;
+    double mix = (double)dspMixByte / 255.0;
+    int slot = 0;
+    for (int c = 0; c < 2; c++) {
+      int wetCell = 2 + c, dryCell = c;
+      int wOff = c * 32768;
+      int rOff = wOff + delay;
+      // arm the two-word ERAM read (eram bits 8:7 = 01, high offset)
+      pram[slot] = xpDspWord(0, 0x80 | ((rOff >> 9) & 0x7f), 0, 0, 0); slot++;
+      // access the read (low offset); latch the wet input
+      pram[slot] = xpDspWord(0, rOff & 0x1ff, 1, 0x40 | wetCell, 0); slot++;
+      // issue the feedback multiply on the ERAM read latch, hold acc
+      pram[slot] = xpDspWord(0, 0, 0, 0, (3 << 4) | 1); cram[slot] = xpDspCoeff(fb); slot++;
+      // acc = wet + feedback*delayed; issue the wet multiply; latch dry
+      pram[slot] = xpDspWord(0, 0, 1, 0x40 | dryCell, (3 << 4) | 9); cram[slot] = xpDspCoeff(mix); slot++;
+      // arm the ERAM write (bits 8:7 = 11: capture accumulator); acc = mix*delayed
+      pram[slot] = xpDspWord(0, 0x180 | ((wOff >> 9) & 0x7f), 0, 0, 5); slot++;
+      // access the write; acc = dry + mix*delayed
+      pram[slot] = xpDspWord(0, wOff & 0x1ff, 0, 0, 2); slot++;
+      // store the output into the processing-bank dry cell
+      pram[slot] = xpDspWord(0, 0, 3, 0x40 | dryCell, 0); slot++;
+    }
+    pram[slot++] = xpDspWord(1, 0, 0, 0, 0); // emit cell 0 (L) on bus A
+    pram[slot++] = xpDspWord(1, 0, 0, 0, 0); // emit cell 1 (R) on bus A
+  } else {
+    // bypass: emit the dry sums (cells 0,1) directly
+    pram[0] = xpDspWord(1, 0, 0, 0, 0);
+    pram[1] = xpDspWord(1, 0, 0, 0, 0);
+  }
+  for (int i = 0; i < 288; i++) {
+    xp->hostWrite((uint16_t)(0x3400 + i * 4), (uint16_t)(pram[i] >> 16));
+    xp->hostWrite((uint16_t)(0x3400 + i * 4 + 2), (uint16_t)(pram[i] & 0xffff));
+    xp->hostWrite((uint16_t)(0x2c00 + i * 2), cram[i]);
+  }
+  // the delay memory restarts silent (no stale tails from a previous
+  // program or parameter set)
+  auto& eram = xp->dsp().eram();
+  memset(eram.data(), 0, eram.size() * sizeof(uint32_t));
+}
+
+void DivPlatformXP::applySends(int ch) {
+  auto& v = xp->state().voices[ch];
+  // mixer level field: (output * level) / 512, so a send byte maps
+  // to field = byte*2 (255 = 510, just under unity)
+  v.mixer_3a00[2] = (uint16_t)(((chan[ch].sendC & 255) << 7) | 2);
+  v.mixer_3a00[3] = (uint16_t)(((chan[ch].sendD & 255) << 7) | 3);
+}
+
 void DivPlatformXP::initChipStatics() {
   memset(relMask, 0, sizeof(relMask));
-  // DSP passthrough program: PRAM slots 0,1 are ioCtrl=1 words
-  // (emit the next processing-bank word on bus A). Host wide
-  // registers take the high half first (latch), then the low half.
-  for (int slot = 0; slot < 2; slot++) {
-    uint32_t word = (1u << 25);
-    xp->hostWrite((uint16_t)(0x3400 + slot * 4), (uint16_t)(word >> 16));
-    xp->hostWrite((uint16_t)(0x3400 + slot * 4 + 2), (uint16_t)(word & 0xffff));
-  }
+  // the effects DSP program (bypass by default; pattern effects
+  // 30xx-33xx select and parameterize it - see loadDspProgram)
+  loadDspProgram();
   xp->hostWrite(0x3916, 7); // dspControl: program run + serial in/out
   // every voice: mixer sends A->0, B->1 at unity level (512 = 1.0
-  // in the mixer product law), C/D silent; ampMod held constant
+  // in the mixer product law), C->2, D->3 silent until key-on
+  // applies the instrument/pattern send levels; ampMod held constant
   for (int i = 0; i < XP_CHANS; i++) {
     auto& v = xp->state().voices[i];
-    v.mixer_3a00 = {(uint16_t)(512 << 6 | 0), (uint16_t)(512 << 6 | 1), 0, 0};
+    v.mixer_3a00 = {(uint16_t)(512 << 6 | 0), (uint16_t)(512 << 6 | 1),
+      (uint16_t)(0 << 6 | 2), (uint16_t)(0 << 6 | 3)};
     v.ampModCurrent_1d00 = XP_AMP_MOD;
     v.ampModDestination_1400 = XP_AMP_MOD;
     v.ampModRamp_1900 = 0x20000;
@@ -1069,6 +1153,16 @@ void DivPlatformXP::keyOnChip(int ch) {
   // coarse wave gain step (playbackStateConfig bits 3-4)
   v.playbackStateConfig_1000 = (v.playbackStateConfig_1000 & ~0x18u) |
     ((uint32_t)(ins->xp.waveGain & 3) << 3);
+  // DSP sends from the instrument - on the first note only: once
+  // anything set them (instrument change in tick(), pattern
+  // 11xx/12xx), note-on leaves them alone, so pattern sends
+  // persist across notes (part-level controllers, like GP's)
+  if (!chan[ch].sendsSet) {
+    chan[ch].sendC = ins->xp.sendC;
+    chan[ch].sendD = ins->xp.sendD;
+    chan[ch].sendsSet = true;
+    applySends(ch);
+  }
   programStage(ch);
   if (!ins->xp.pitch.point.empty()) programPitchStage(ch);
   if (!ins->xp.tvfF.point.empty()) programTvfFStage(ch);
@@ -1240,6 +1334,11 @@ void DivPlatformXP::tick(bool sysTick) {
         auto& wv = xp->state().voices[i];
         wv.playbackStateConfig_1000 = (wv.playbackStateConfig_1000 & ~0x18u) |
           ((uint32_t)(parent->getIns(chan[i].ins, DIV_INS_XP)->xp.waveGain & 3) << 3);
+        // and so do the DSP send levels
+        chan[i].sendC = parent->getIns(chan[i].ins, DIV_INS_XP)->xp.sendC;
+        chan[i].sendD = parent->getIns(chan[i].ins, DIV_INS_XP)->xp.sendD;
+        chan[i].sendsSet = true;
+        applySends(i);
       }
       // a partner-channel (odd) instrument change re-decides the
       // owner's partner-mode bits: the partner drives its own filter
@@ -1384,6 +1483,32 @@ int DivPlatformXP::dispatch(DivCommand c) {
     case DIV_CMD_PANNING:
       // pan is not wired yet (voices send unity to L/R); accepted
       // and ignored
+      break;
+    case DIV_CMD_XP_SEND_C:
+      chan[c.chan].sendC = c.value & 255;
+      chan[c.chan].sendsSet = true;
+      applySends(c.chan);
+      break;
+    case DIV_CMD_XP_SEND_D:
+      chan[c.chan].sendD = c.value & 255;
+      chan[c.chan].sendsSet = true;
+      applySends(c.chan);
+      break;
+    case DIV_CMD_XP_DSP_TYPE:
+      dspType = c.value & 255;
+      loadDspProgram();
+      break;
+    case DIV_CMD_XP_DSP_TIME:
+      dspTimeByte = c.value & 255;
+      if (dspType == 1) loadDspProgram();
+      break;
+    case DIV_CMD_XP_DSP_FEEDBACK:
+      dspFeedbackByte = c.value & 255;
+      if (dspType == 1) loadDspProgram();
+      break;
+    case DIV_CMD_XP_DSP_MIX:
+      dspMixByte = c.value & 255;
+      if (dspType == 1) loadDspProgram();
       break;
     default:
       break;
@@ -2104,7 +2229,12 @@ void DivPlatformXP::reset() {
   if (regPool.size() < 0x4000) regPool.assign(0x4000, 0);
   memset(regPool.data(), 0, regPool.size());
   // XP::reset wipes the whole state (including the DSP program):
-  // reload the statics on the fresh chip
+  // reload the statics on the fresh chip. the DSP program state
+  // returns to the bypass defaults (patterns re-select it).
+  dspType = 0;
+  dspTimeByte = 128;
+  dspFeedbackByte = 128;
+  dspMixByte = 160;
   initChipStatics();
   for (int i = 0; i < XP_CHANS; i++) {
     chan[i] = DivPlatformXP::Channel(parent->song.compatFlags.linearPitch);
@@ -2125,7 +2255,11 @@ void DivPlatformXP::quit() {
 }
 
 DivPlatformXP::DivPlatformXP():
-  romUsed(0) {
+  romUsed(0),
+  dspType(0),
+  dspTimeByte(128),
+  dspFeedbackByte(128),
+  dspMixByte(160) {
   memset(relMask, 0, sizeof(relMask));
   memset(isMuted, 0, sizeof(isMuted));
   pcmRom.assign(XP_ROM_SIZE, 0);

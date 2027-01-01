@@ -610,6 +610,16 @@ void FurnaceGUI::insEditXP(DivInstrument* ins) {
           PARAMETER;
         }
         ImGui::SetItemTooltip("%s",_("coarse gain of the raw sample, before the envelopes and the filter:\nx1 = plain level, x2/x4/x8 boost the wave itself (watch for clipping into the filter)"));
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s",_("Send C"));
+        ImGui::SameLine();
+        P(CWSliderScalar("##xpSendC",ImGuiDataType_U8,&xp.sendC,&_ZERO,&xpMax255)) rightClickable
+        ImGui::SetItemTooltip("%s",_("level this voice sends into DSP input C (the wet/effects side of the DSP program), 0-255; 0 sends nothing (the default). pattern effect 11xx overrides it per channel"));
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s",_("Send D"));
+        ImGui::SameLine();
+        P(CWSliderScalar("##xpSendD",ImGuiDataType_U8,&xp.sendD,&_ZERO,&xpMax255)) rightClickable
+        ImGui::SetItemTooltip("%s",_("level this voice sends into DSP input D (the right wet side), 0-255; 0 sends nothing (the default). pattern effect 12xx overrides it per channel"));
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(_("Amp mod"))) {

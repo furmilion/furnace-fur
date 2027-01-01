@@ -700,6 +700,8 @@ bool DivInstrumentXP::operator==(const DivInstrumentXP& other) {
   if (!(_C(filterStructure))) return false;
   if (!(_C(filterBooster))) return false;
   if (!(_C(waveGain))) return false;
+  if (!(_C(sendC))) return false;
+  if (!(_C(sendD))) return false;
   if (vol.point.size()!=other.vol.point.size()) return false;
   if (rel.point.size()!=other.rel.point.size()) return false;
   if (pitch.point.size()!=other.pitch.point.size()) return false;
@@ -1511,7 +1513,7 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
     }
   };
 
-  w->writeC(7); // version
+  w->writeC(8); // version
   w->writeC(xp.relEnable?1:0);
   writeChain(xp.vol);
   writeChain(xp.rel);
@@ -1534,6 +1536,9 @@ void DivInstrument::writeFeatureXP(SafeWriter* w) {
   // coarse wave gain step (0..3 = x1/x2/x4/x8)
   writeChain(xp.ampMod);
   w->writeC(xp.waveGain&3);
+  // v8: the per-voice DSP send levels
+  w->writeC(xp.sendC);
+  w->writeC(xp.sendD);
 
   FEATURE_END;
 }
@@ -3159,6 +3164,13 @@ void DivInstrument::readFeatureXP(SafeReader& reader, short version) {
     if (featVersion>=7 && reader.tell()<endOfFeat) readChain(xp.ampMod);
     if (featVersion>=7 && reader.tell()<endOfFeat) {
       xp.waveGain=reader.readC()&3;
+    }
+    // v8: the DSP send levels (older files send nothing)
+    if (featVersion>=8 && reader.tell()<endOfFeat) {
+      xp.sendC=reader.readC();
+    }
+    if (featVersion>=8 && reader.tell()<endOfFeat) {
+      xp.sendD=reader.readC();
     }
     // never allow empty chains
     if (xp.vol.point.empty()) xp.vol.point.push_back(DivInstrumentXPPoint(255,0x7f));

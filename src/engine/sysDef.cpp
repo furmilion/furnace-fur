@@ -2921,11 +2921,23 @@ void DivEngine::registerSystems() {
     lpEffectHandlerMap
   );
 
+  // Roland XP effect handlers: DSP sends (11xx/12xx) and the
+  // effects DSP program selectors (30xx-33xx).
+  EffectHandlerMap xpEffectHandlerMap={
+      {0x11, {DIV_CMD_XP_SEND_C, _("11xx: Set DSP send C level (00 to FF)")}},
+      {0x12, {DIV_CMD_XP_SEND_D, _("12xx: Set DSP send D level (00 to FF)")}},
+      {0x30, {DIV_CMD_XP_DSP_TYPE, _("30xx: Set DSP effect (00: bypass; 01: echo)")}},
+      {0x31, {DIV_CMD_XP_DSP_TIME, _("31xx: Set DSP echo time (00 to FF)")}},
+      {0x32, {DIV_CMD_XP_DSP_FEEDBACK, _("32xx: Set DSP echo feedback (00 to FF)")}},
+      {0x33, {DIV_CMD_XP_DSP_MIX, _("33xx: Set DSP echo wet mix (00 to FF)")}},
+  };
+
   sysDefs[DIV_SYSTEM_XP]=new DivSysDef(
     _("Roland XP"), NULL, 0xed, 0, 64, 1, 64,
     false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_FCE_DPCM)|(1U<<DIV_SAMPLE_DEPTH_LDPCM), 0, 0,
     _("the Roland XP PCM sound engine of the SC-88, JV-x080 and XV-3080: 64 voices of DPCM sample playback with per-voice pitch, filter and amplitude envelopes and a programmable effects DSP."),
-    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_XP>)
+    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_XP>),
+    xpEffectHandlerMap
   );
 
   sysDefs[DIV_SYSTEM_DUMMY]=new DivSysDef(

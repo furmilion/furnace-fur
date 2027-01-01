@@ -1,6 +1,6 @@
 # Roland XP
 
-the Roland XP PCM sound engine of the SC-88 series and the JV-1080/JV-2080. the chip shares the 384x12-bit interpolation ROM of the GP/LP engines; its per-voice TVF filter is driven by envelope chains here (parked wide open by default; the filter mode is selectable per instrument), while the effects DSP still runs a fixed passthrough.
+the Roland XP PCM sound engine of the SC-88 series and the JV-1080/JV-2080. the chip shares the 384x12-bit interpolation ROM of the GP/LP engines; its per-voice TVF filter is driven by envelope chains here (parked wide open by default; the filter mode is selectable per instrument), while the effects DSP runs small programs of our own (bypass and echo so far; see the effects DSP section).
 
 this chip features:
 
@@ -38,10 +38,26 @@ each voice has a second amplitude envelope - the **amp modulator** - on its own 
 
 the **wave gain** is a coarse per-voice gain of the raw sample (the `playbackStateConfig` gain field, `x1`/`x2`/`x4`/`x8`) applied before the TVA and the filter. it comes from the instrument, applies at key-on and at once on instrument change, and defaults to `x1`.
 
+## effects DSP
+
+the chip carries a full programmable effects DSP: a microcoded processor with 288 program slots (256 run per sample frame), a 16-bit coefficient word per slot, three 64-cell IRAM banks and 64K words of ERAM delay memory. the firmware loads its reverb/chorus/delay programs into it; the program data itself is not part of the emulated core, so this platform assembles its own small programs and loads them through the host registers (see `loadDspProgram` in `src/engine/platform/xp.cpp`).
+
+how a program sees the sound: every voice mixes through four sends into IRAM cells. sends A/B land in cells 0/1 (the dry stereo sum); sends C/D land in cells 2/3 (the wet inputs). the DSP reads the previous frame's cells, processes them (the 1-frame ping-pong is the hardware's own), writes the results back to cells 0/1 and emits them - which is why this platform's output comes from the DSP's serial bus A even for the dry signal.
+
+controls (all pattern effects; the program reloads on change and the delay memory restarts silent, so expect a click on the switch row):
+
+- `30xx`: effect type. `00` = bypass (the dry passthrough the platform shipped with), `01` = stereo echo.
+- `31xx`: echo time, `00`-`FF` mapping to roughly 1.5 ms to 741 ms (64 + xx*128 frames at 44.1 kHz).
+- `32xx`: echo feedback, `00`-`FF` mapping to 0..0.98 of the delayed signal fed back into the ring.
+- `33xx`: echo wet mix, `00`-`FF` (the delayed signal's level in the output; the dry path is always present).
+- `11xx` / `12xx`: per-channel send C / send D level (`00`-`FF`). the instrument's Send C/D (Volume tab) provide the defaults (applied on instrument change and at the first note); pattern sends then persist across notes until the next instrument change, like the GP's sends.
+
+the echo itself is one ERAM ring per side: each frame reads the sample written `delay` frames ago, writes `wet input + feedback*delayed` back, and outputs `dry + mix*delayed`. measured in the test harness: a burst repeats at the programmed time, the second repeat sits at ~feedback times the first, and zero sends keep the wet path silent.
+
 ## in the hardware, not yet exposed
 
 the emulated core is a faithful model of the chip, and much of it is not wired up in this platform yet (the volume/pitch/filter envelope chains above drive all three hardware ramp curves - exponential, linear and the amp trunk velocity mode):
 
-- the chip's **effects DSP** with its reverb/chorus/delay programs and the extra mixer sends that feed them. here the DSP runs a fixed passthrough, so there are no built-in effects yet
+- the chip's **effects DSP** beyond the first built-in programs: reverb/chorus programs of our own, the serial buses B/C/D taps, and the IRAM3 parameter ramps (`30xx`-`33xx` cover bypass/echo for now)
 
-that exists in the core and is planned as a later step for this platform; the tracked survey of the core's registers and programming model lives in `test/xp/README.md` in the source tree.
+those exist in the core and are planned as later steps for this platform; the tracked survey of the core's registers and programming model lives in `test/xp/README.md` in the source tree.

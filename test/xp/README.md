@@ -184,8 +184,12 @@ Firmware loads reverb/chorus/delay programs here; none of that
 data is in gearmulator (it is SC-88 firmware), so effects in
 this platform mean writing our own programs against the op
 encoding in `xp_dsp_program.cpp` and verifying impulse
-responses with a probe. The wrapper's whole DSP use today is a
-2-slot ioCtrl=1 passthrough (`initChipStatics`).
+responses with a probe. The wrapper assembles its own programs
+(`loadDspProgram`): a 2-slot ioCtrl=1 bypass passthrough, and a
+stereo ERAM echo (type/time/feedback/mix via pattern effects
+30xx-33xx, loads zero the delay memory). Voice sends C/D deposit
+into cells 2/3 (instrument Send C/D feature v8, pattern 11xx/12xx
+per channel, GP-style persistence).
 
 Also: `highestVoice` caps the active voice count — the frame
 budget is `voices * 4` DSP slots (768 master clocks at 64
@@ -224,6 +228,6 @@ leaves it at 63.
 
 1. ~~Amp-mod as a second modulator chain~~ (done, feature v7).
 2. ~~Wave gain steps in the instrument~~ (done, feature v7).
-3. DSP effect programs of our own (echo first, then a small
-   ERAM reverb) + sends C/D + IRAM3 parameters.
+3. ~~DSP echo + sends C/D~~ (done, feature v8 for the sends);
+   next: a small ERAM reverb/chorus + IRAM3 parameter ramps.
 4. ~~Paired-voice structures~~ (done, feature v6, incl. ring modulation).
