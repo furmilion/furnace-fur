@@ -382,6 +382,7 @@ enum DivDispatchCmds {
   DIV_CMD_XP_DSP_TIME, // (0-255) Roland XP: DSP echo delay time (31xx)
   DIV_CMD_XP_DSP_FEEDBACK, // (0-255) Roland XP: DSP echo feedback (32xx)
   DIV_CMD_XP_DSP_MIX, // (0-255) Roland XP: DSP echo wet mix (33xx)
+  DIV_CMD_XP_CUTOFF_SLIDE, // (value, direction) Roland XP: TVF cutoff slide per tick (1Bxx up / 1Cxx down)
 
   DIV_CMD_MAX
 };

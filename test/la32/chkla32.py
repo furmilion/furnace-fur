@@ -46,7 +46,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
               vol=0x80, sampleData=None, sampleRate=32000, sampleLoop=False,
               useSample=False, macros=(), sampleList=None, initSample=0,
               noteMap=None, patchbay=None, wavetables=None, useWavetable=False,
-              ins2b=None):
+              ins2b=None, tuning=440.0):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     # sample list: dicts {data|data8, rate, loop=(start,end,mode)|None}
     if sampleList is not None:
@@ -59,7 +59,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     inf2 = b''
     for s in ('chla32', 'test', 'Roland LA32', '', '', '', '', ''):
         inf2 += cstr(s)
-    inf2 += struct.pack('<f', 440.0) + b'\x01' + struct.pack('<f', 1.0)
+    inf2 += struct.pack('<f', tuning) + b'\x01' + struct.pack('<f', 1.0)
     inf2 += struct.pack('<HH', 32, 1) + struct.pack('<HH', 0xeb, 32) + struct.pack('<fff', 1.0, 0.5, 0.0)
     if patchbay is None:
       inf2 += struct.pack('<I', 0) + b'\x01'
@@ -861,6 +861,17 @@ check('20xx=02 does not switch to sample mode',
       harmk(L, 0.15, 0.4, 3) > 0.2 and harmk(L, 1.3, 1.7, 3) > 0.2
       and abs(peak_freq(L, 1.3, 1.7) / 261.63 - 1) < 0.02,
       'H3 early %.3f late %.3f f %.1f' % (harmk(L, 0.15, 0.4, 3), harmk(L, 1.3, 1.7, 3), peak_freq(L, 1.3, 1.7)))
+
+# --- A-4 tuning ---------------------------------------------------------
+_tuneSine = [{'data': [int(20000 * math.sin(2 * math.pi * 8 * i / 2048))
+                       for i in range(2048)],
+              'rate': 32000, 'loop': (0, 2048, 0)}]
+xT440 = render_case('tune440', note_rows(108), sampleList=_tuneSine, tuning=440.0)
+xT880 = render_case('tune880', note_rows(108), sampleList=_tuneSine, tuning=880.0)
+f440 = peak_freq(xT440[0], 0.5, 1.5)
+f880 = peak_freq(xT880[0], 0.5, 1.5)
+check('A-4 tuning shifts pitch', f440 > 0 and 1.9 < f880 / f440 < 2.1,
+      '440: %.1f Hz 880: %.1f Hz ratio %.3f' % (f440, f880, f880 / f440))
 
 print()
 if fails:

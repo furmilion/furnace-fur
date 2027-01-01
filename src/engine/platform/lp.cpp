@@ -331,7 +331,10 @@ void DivPlatformLP::writeStep(int ch) {
     DivSample* smp = parent->song.sample[chan[ch].sample];
     if (smp != NULL && smp->centerRate >= 1) center = (double)smp->centerRate;
   }
-  double baseHz = 261.6255653 * ((double)parent->song.tuning / 440.0);
+  // fixed A4=440 reference: hz already carries the song tuning
+  // (pitchTable is built from it), so scaling baseHz by the tuning
+  // as well would cancel it out and ignore the A-4 setting entirely
+  double baseHz = 261.6255653;
   double playRate = (baseHz > 0.0 && hz > 0.0) ? center * hz / baseHz : 0.0;
   long step = lround(playRate * 16384.0 / (double)LP_RATE);
   if (step < 1) step = 1;

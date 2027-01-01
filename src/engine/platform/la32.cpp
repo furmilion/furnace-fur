@@ -303,7 +303,10 @@ void DivPlatformLA32::writePitch(int ch) {
     } else {
       DivSample* smp = parent->song.sample[chan[ch].sample];
       double rate = smp->centerRate >= 1 ? (double)smp->centerRate : parent->getCenterRate();
-      double baseHz = 261.6255653 * ((double)parent->song.tuning / 440.0);
+      // fixed A4=440 reference: hz already carries the song tuning
+      // (pitchTable is built from it), so scaling baseHz by the tuning
+      // as well would cancel it out and ignore the A-4 setting entirely
+      double baseHz = 261.6255653;
       adv = rate * (hz / baseHz) / (double)LA32_RATE;
     }
     double incr = adv * 256.0;

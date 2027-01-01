@@ -2921,8 +2921,9 @@ void DivEngine::registerSystems() {
     lpEffectHandlerMap
   );
 
-  // Roland XP effect handlers: DSP sends (11xx/12xx) and the
-  // effects DSP program selectors (30xx-33xx).
+  // Roland XP effect handlers: DSP sends (11xx/12xx), TVF cutoff
+  // slides (1Bxx/1Cxx) and the effects DSP program selectors
+  // (30xx-33xx).
   EffectHandlerMap xpEffectHandlerMap={
       {0x11, {DIV_CMD_XP_SEND_C, _("11xx: Set DSP send C level (00 to FF)")}},
       {0x12, {DIV_CMD_XP_SEND_D, _("12xx: Set DSP send D level (00 to FF)")}},
@@ -2930,6 +2931,8 @@ void DivEngine::registerSystems() {
       {0x31, {DIV_CMD_XP_DSP_TIME, _("31xx: Set DSP echo time (00 to FF)")}},
       {0x32, {DIV_CMD_XP_DSP_FEEDBACK, _("32xx: Set DSP echo feedback (00 to FF)")}},
       {0x33, {DIV_CMD_XP_DSP_MIX, _("33xx: Set DSP echo wet mix (00 to FF)")}},
+      {0x1B, {DIV_CMD_XP_CUTOFF_SLIDE, _("1Bxx: TVF cutoff slide up"), effectVal, constVal<1>}},
+      {0x1C, {DIV_CMD_XP_CUTOFF_SLIDE, _("1Cxx: TVF cutoff slide down"), effectVal, constVal<-1>}},
   };
 
   sysDefs[DIV_SYSTEM_XP]=new DivSysDef(

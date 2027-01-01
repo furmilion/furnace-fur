@@ -67,7 +67,7 @@ def build_fur(path, rows,
               filterStructure=0, filterBooster=0,
               ampMod=(), ampModLoop=(255, 255), waveGain=0,
               sendC=0, sendD=0,
-              chan1Rows=None, ins1b=None, xpDsp=None):
+              chan1Rows=None, ins1b=None, xpDsp=None, tuning=440.0):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
         samples = sampleList
@@ -76,7 +76,7 @@ def build_fur(path, rows,
     inf2 = b''
     for s in ('chkxp', 'test', 'Roland XP', '', '', '', '', ''):
         inf2 += cstr(s)
-    inf2 += struct.pack('<f', 440.0) + b'\x01' + struct.pack('<f', 1.0)
+    inf2 += struct.pack('<f', tuning) + b'\x01' + struct.pack('<f', 1.0)
     inf2 += struct.pack('<HH', 64, 1) + struct.pack('<HH', 0xed, 64) + struct.pack('<fff', 1.0, 0.5, 0.0)
     inf2 += struct.pack('<I', 0) + b'\x01'
     inf2 += b'\x01' + struct.pack('<I', 1) + struct.pack('<I', 0)
@@ -972,6 +972,128 @@ xCustNone = render_case('dspcustomnone', _custom_rows(), sampleList=burstSine, v
 dn, qn, e1n, e2n = _echo_windows(xCustNone, 0.72)
 check('DSP custom type without source is bypass', e1n < 0.02 * dn and dn > 0.3 * d,
       'direct %.1f echo-win %.1f' % (dn, e1n))
+
+# --- A-4 tuning ---------------------------------------------------------
+# the same song at A4=880 must sound exactly one octave up: the
+# pitch table carries the tuning, and writePitch's reference is the
+# fixed A4=440 C4 (scaling it by the tuning would cancel the effect)
+xT440 = render_case('tune440', note_rows(108), sampleList=wgSine, volCmd=0xff,
+                    tuning=440.0)
+xT880 = render_case('tune880', note_rows(108), sampleList=wgSine, volCmd=0xff,
+                    tuning=880.0)
+f440 = peak_freq(xT440, 0.3, 1.3)
+f880 = peak_freq(xT880, 0.3, 1.3)
+check('A-4 tuning shifts pitch', f440 > 0 and 1.9 < f880 / f440 < 2.1,
+      '440: %.1f Hz 880: %.1f Hz ratio %.3f' % (f440, f880, f880 / f440))
+
+# --- sample position (91xx) ----------------------------------------------
+longSine = [{'data': sine(8192, 32, amp=20000), 'rate': 44100, 'loop': None}]
+
+def _pos_rows(jump):
+    # 90xx: low byte of the offset. 64 cells into a 256-sample-period
+    # sine is a quarter-period phase shift (a 256-multiple would be
+    # phase-identical and invisible).
+    rows = [{'note': 108}]
+    if jump:
+        rows[0] = {'note': 108, 'fx': (0x90, 64)}
+    return rows + [{}] * (PATLEN - 1)
+
+xPos0 = render_case('samppos0', _pos_rows(False), sampleList=longSine, volCmd=0xff)
+xPos1 = render_case('samppos1', _pos_rows(True), sampleList=longSine, volCmd=0xff)
+diffRMS = float(np.sqrt(np.mean((xPos0[int(0.02*SR):int(0.15*SR)] -
+                                 xPos1[int(0.02*SR):int(0.15*SR)]) ** 2)))
+lvl0 = rms(xPos0, 0.02, 0.15)
+lvl1 = rms(xPos1, 0.02, 0.15)
+check('9xxx sample position jumps into the sample',
+      diffRMS > 0.5 * lvl0 and 0.6 < lvl1 / lvl0 < 1.5,
+      'diff %.1f lvl %.1f/%.1f' % (diffRMS, lvl0, lvl1))
+
+# --- instrument macros: volume decay, F7 restart, F5 freeze --------------
+# macro records: (type, vals, delay, loop, speed); VOL=0. speed 6 =
+# one step per row (rows are 6 ticks at this tempo).
+def _macro_rows(fxrows):
+    rows = [{'note': 108}] + [{}] * (PATLEN - 1)
+    for r, fx in fxrows:
+        rows[r] = dict(rows[r])
+        rows[r]['fx'] = fx
+    return rows
+
+volDecay = [(0, [255, 0], 0, 255, 6)]
+xMac = render_case('macvol', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                   macros=volDecay)
+eMac = rms(xMac, 0.03, 0.09)
+lMac = rms(xMac, 0.35, 0.5)
+check('volume macro decays the note', eMac > 5 * max(lMac, 1.0),
+      'early %.1f late %.1f' % (eMac, lMac))
+
+# F7xx (restart macro 0) brings a finished macro back to its first step
+volSteps = [(0, [255, 200, 0], 0, 255, 6)]
+xMacR = render_case('macrst', _macro_rows([(4, (0xf7, 0))]), sampleList=noiseLoop,
+                    volCmd=0xff, macros=volSteps)
+preR = rms(xMacR, 0.36, 0.47)
+postR = rms(xMacR, 0.49, 0.59)
+check('F7xx restarts the volume macro', postR > 4 * max(preR, 1.0),
+      'pre %.1f post %.1f' % (preR, postR))
+
+# F5xx (disable macro 0) freezes the macro where it is: the note stops
+# decaying and holds the level it had at the freeze row
+volRamp = [(0, [255, 210, 170, 130, 90, 50, 10, 0], 0, 255, 6)]
+xMacF = render_case('macfrz', _macro_rows([(2, (0xf5, 0))]), sampleList=noiseLoop,
+                    volCmd=0xff, macros=volRamp)
+xMacC = render_case('macctl', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                    macros=volRamp)
+frzLate = rms(xMacF, 0.62, 0.74)
+ctlLate = rms(xMacC, 0.62, 0.74)
+check('F5xx freezes the volume macro', frzLate > 2.5 * max(ctlLate, 1.0),
+      'frozen %.1f control %.1f' % (frzLate, ctlLate))
+
+# --- TVF cutoff slides (1Bxx up / 1Cxx down) --------------------------------
+def _slide_rows(code, val):
+    # slide armed on row 1: a slide on the note row itself is dropped
+    # by the key-on reset (note-scoped, like GP's 1Bxx/1Cxx)
+    rows = [{'note': 108}, {'fx': (code, val)}]
+    return rows + [{}] * (PATLEN - 2)
+
+xSlideUp = render_case('tvfslideup', _slide_rows(0x1b, 16), sampleList=noiseLoop,
+                       volCmd=0xff, featVer=5, tvfFInit=24)
+hfSlideUp = band_ratio(xSlideUp, 0.9, 1.7, 6000, 20000)
+check('1Bxx slides the TVF cutoff up', hfSlideUp > 0.6 * hfOpen,
+      'hf %.3f vs open %.3f shut %.3f' % (hfSlideUp, hfOpen, hfInitShut))
+
+xSlideDn = render_case('tvfslidedn', _slide_rows(0x1c, 16), sampleList=noiseLoop,
+                       volCmd=0xff, featVer=5)
+hfSlideDn = band_ratio(xSlideDn, 0.9, 1.7, 6000, 20000)
+check('1Cxx slides the TVF cutoff down', hfSlideDn < 0.35 * hfOpen,
+      'hf %.3f vs open %.3f' % (hfSlideDn, hfOpen))
+
+# a slide on the note row itself is dropped by the key-on reset
+# (note-scoped, like GP): level stays parked shut
+xSlideKey = render_case('tvfslidekey', _slide_rows(0x1b, 0), sampleList=noiseLoop,
+                        volCmd=0xff, featVer=5, tvfFInit=24)
+hfSlideKey = band_ratio(xSlideKey, 0.9, 1.7, 6000, 20000)
+check('1B00 stops the slide (stays shut)', hfSlideKey < 0.35 * hfOpen,
+      'hf %.3f' % hfSlideKey)
+
+# --- chip macros (ex slots) --------------------------------------------------
+# Ex1 = TVF cutoff macro: with no TVF-F chain it owns the cutoff
+xEx1 = render_case('excut', note_rows(108), sampleList=noiseLoop, volCmd=0xff,
+                   featVer=5, tvfFInit=24, macros=[(5, [255], 0, 255, 1)])
+hfEx1 = band_ratio(xEx1, 0.5, 1.5, 6000, 20000)
+check('Ex1 macro opens a parked-shut TVF', hfEx1 > 0.7 * hfOpen,
+      'hf %.3f vs open %.3f' % (hfEx1, hfOpen))
+
+# Ex3 = wave gain macro: value 1 = x2 against the plain instrument
+xEx3 = render_case('exwg', note_rows(108), sampleList=wgSine, volCmd=0xff,
+                   featVer=7, macros=[(7, [1], 0, 255, 1)])
+rEx3 = rms(xEx3, 0.5, 1.5) / rms(xWg1, 0.5, 1.5)
+check('Ex3 macro sets the wave gain step', 1.6 < rEx3 < 2.5, 'ratio %.2f' % rEx3)
+
+# Ex4 = DSP send C macro: opens the wet path on a zero-send instrument
+xEx4 = render_case('exsendc', _dsp_rows(), sampleList=burstSine, volCmd=0xff,
+                   featVer=8, sendC=0, sendD=0, macros=[(15, [255], 0, 255, 1)])
+de, qe, e1e, e2e = _echo_windows(xEx4, 0.72)
+check('Ex4 macro opens DSP send C', e1e > 0.3 * de,
+      'direct %.1f echo1 %.1f' % (de, e1e))
 
 print()
 if fails:

@@ -57,5 +57,10 @@ for the shared sample settings, see [the Sample instrument editor](sample.md).
 - **Volume**: volume sequence (`0` to `255`, multiplicative).
 - **Arpeggio**: pitch sequence.
 - **Pitch**: fine pitch.
+- **TVF cutoff** (Ex1): absolute cutoff level (`0` to `255`). owns the filter only while the TVF-F chain is empty - with a chain running, the chain wins.
+- **TVF damping** (Ex2): absolute damping level (`0` to `255`); same chain rule for the TVF-Q chain.
+- **Wave gain** (Ex3): coarse wave gain step (`0` to `3` = x1/x2/x4/x8), live.
+- **Send C** / **Send D** (Ex4/Ex5): effects DSP send levels (`0` to `255`), live; they latch like pattern sends.
+- **Phase Reset**: value `1` restarts the sample from the top (and zeroes the sub-cell fraction) without re-triggering the envelopes.
 
 hover a macro's name in the list for what it does and when it acts.

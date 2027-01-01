@@ -30,7 +30,9 @@ a plain `OFF` cuts the voice immediately. `===` runs the instrument's release ch
 
 ## pattern effects
 
-the standard tracker pitch and volume effects apply: pitch slides (`01`/`02`), tone portamento (`03`), vibrato (`04`/`05`), arpeggio (`00`, via legato pitch changes that do not retrigger the voice), fine pitch (`E5`) and the shortcut slides (`E1`/`E2`); slides step the base frequency per tick and stop on the target note. with a pitch envelope chain enabled they move the base note under the chain offset (see the pitch envelope section).
+the standard tracker pitch and volume effects apply: pitch slides (`01`/`02`), tone portamento (`03`), vibrato (`04`/`05`), arpeggio (`00`, via legato pitch changes that do not retrigger the voice), fine pitch (`E5`) and the shortcut slides (`E1`/`E2`); slides step the base frequency per tick and stop on the target note. with a pitch envelope chain enabled they move the base note under the chain offset (see the pitch envelope section). the song's **Tuning (A-4)** setting shifts all sample playback pitch accordingly (the pitch reference is C-4 at A4 = 440 Hz).
+
+`1Bxx` / `1Cxx` slide the TVF cutoff level up/down by `xx` units per tick (`xx = 00` stops; note-scoped - key-on resets it, so arm it after the note row, like the GP's slides). the first step that actually moves stops the TVF-F chain for the rest of the note. the generic macro effects (`F5xx` disable, `F6xx` enable, `F7xx` restart a macro) and the sample-position effect (`9xxx`) apply as usual.
 
 ## amp modulator and wave gain
 

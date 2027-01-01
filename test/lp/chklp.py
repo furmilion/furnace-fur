@@ -48,7 +48,7 @@ def build_fur(path, rows,
               vol=((255, 0xff),), volLoop=(255, 255),
               relEnable=False, rel=((0, 0x40),), relLoop=(255, 255),
               volCmd=0x80, sampleList=None, initSample=0,
-              noteMap=None, useSampleFlag=True, macros=()):
+              noteMap=None, useSampleFlag=True, macros=(), tuning=440.0):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
         samples = sampleList
@@ -57,7 +57,7 @@ def build_fur(path, rows,
     inf2 = b''
     for s in ('chklp', 'test', 'Roland LP', '', '', '', '', ''):
         inf2 += cstr(s)
-    inf2 += struct.pack('<f', 440.0) + b'\x01' + struct.pack('<f', 1.0)
+    inf2 += struct.pack('<f', tuning) + b'\x01' + struct.pack('<f', 1.0)
     inf2 += struct.pack('<HH', 32, 1) + struct.pack('<HH', 0xec, 32) + struct.pack('<fff', 1.0, 0.5, 0.0)
     inf2 += struct.pack('<I', 0) + b'\x01'
     inf2 += b'\x01' + struct.pack('<I', 1) + struct.pack('<I', 0)
@@ -401,6 +401,16 @@ f = peak_freq(x, 0.5, 1.5)
 r = rms(x, 0.5, 1.5)
 check('sample in bank 4 plays', r > 3000.0 and abs(f / 1280.0 - 1) < 0.02,
       'measured %.2f Hz rms %.1f' % (f, r))
+
+# --- A-4 tuning ---------------------------------------------------------
+xT440 = render_case('tune440', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                    tuning=440.0)
+xT880 = render_case('tune880', note_rows(108), sampleList=loopSine, volCmd=0xff,
+                    tuning=880.0)
+f440 = peak_freq(xT440, 0.5, 1.5)
+f880 = peak_freq(xT880, 0.5, 1.5)
+check('A-4 tuning shifts pitch', f440 > 0 and 1.9 < f880 / f440 < 2.1,
+      '440: %.1f Hz 880: %.1f Hz ratio %.3f' % (f440, f880, f880 / f440))
 
 print()
 if fails:

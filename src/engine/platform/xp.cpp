@@ -783,6 +783,7 @@ void DivPlatformXP::programTvfFEnv(int ch, int level, int rate, int curve) {
   if (rate < 0) rate = 0;
   if (rate > 255) rate = 255;
   uint32_t tgt = tvfFForLevel(level);
+  chan[ch].curTvfFLevel = level;
   auto& v = xp->state().voices[ch];
   int cur = (int)(v.tvfFCurrent_1c00 & ~1u);
   chan[ch].curTvfFTarget = (int)tgt;
@@ -1005,7 +1006,10 @@ void DivPlatformXP::writePitch(int ch) {
     DivSample* smp = parent->song.sample[chan[ch].sample];
     if (smp != NULL && smp->centerRate >= 1) center = (double)smp->centerRate;
   }
-  double baseHz = 261.6255653 * ((double)parent->song.tuning / 440.0);
+  // fixed A4=440 reference: hz already carries the song tuning
+  // (pitchTable is built from it), so scaling baseHz by the tuning
+  // as well would cancel it out and ignore the A-4 setting entirely
+  double baseHz = 261.6255653;
   double cellsPerSec = (baseHz > 0.0 && hz > 0.0) ? center * hz / baseHz : 0.0;
   double cpf = cellsPerSec / (double)XP_RATE;
   long inc = lround(cpf * 65536.0);
@@ -1140,6 +1144,7 @@ void DivPlatformXP::keyOnChip(int ch) {
   chan[ch].curPitchCurve = 0;
   chan[ch].pitchActive = false;
   chan[ch].pitchDir = 0;
+  chan[ch].tvfFSlide = 0;
   chan[ch].tvfFPos = 0;
   chan[ch].tvfFActive = false;
   chan[ch].tvfFDir = 0;
@@ -1166,6 +1171,7 @@ void DivPlatformXP::keyOnChip(int ch) {
   v.tvfFCurrent_1c00 = initF;
   v.tvfFDestination_1300 = initF;
   v.tvfFRamp_1800 = 0x20000;
+  chan[ch].curTvfFLevel = ins->xp.tvfFInit;
   uint32_t initQ = (uint32_t)ins->xp.tvfQInit << 12;
   v.tvfQCurrent_2100 = initQ;
   v.tvfQDestination_1100 = (initQ >> 2) & ~1u;
@@ -1389,6 +1395,79 @@ void DivPlatformXP::tick(bool sysTick) {
       }
       chan[i].insChanged = false;
     }
+
+    // phase reset macro: restart the sample from the top (and zero
+    // the sub-cell fraction) without re-triggering the envelopes
+    if (chan[i].std.phaseReset.had && chan[i].std.phaseReset.val==1 && chan[i].voiceOn) {
+      chan[i].audPos=0;
+      chan[i].setPos=true;
+      xp->state().voices[i].addressFraction_0e00=0;
+    }
+    if (chan[i].setPos) {
+      if (chan[i].voiceOn) {
+        uint32_t start = sampleUsable(chan[i].sample) ? (uint32_t)sampleStart[chan[i].sample] : XP_SILENT_POS;
+        int pos = (int)start + (int)chan[i].audPos;
+        if (pos < (int)start) pos = (int)start;
+        if (pos > chan[i].endCell) pos = chan[i].endCell;
+        xp->state().voices[i].sampleCurrent_0100 = (uint32_t)pos;
+      }
+      chan[i].setPos=false;
+    }
+
+    // chip macros (ex slots): Ex1 = TVF cutoff, Ex2 = TVF damping,
+    // Ex3 = wave gain, Ex4/Ex5 = DSP sends C/D. The TVF macros own
+    // the filter only while the corresponding envelope chain is
+    // empty (the GP cutEnvEnable rule); a running chain owns those
+    // registers instead.
+    {
+      DivInstrument* ins = parent->getIns(chan[i].ins, DIV_INS_XP);
+      if (ins != NULL) {
+        if (chan[i].voiceOn && ins->xp.tvfF.point.empty() && chan[i].std.ex1.had) {
+          int lv = chan[i].std.ex1.val;
+          if (lv < 0) lv = 0;
+          if (lv > 255) lv = 255;
+          if (lv != chan[i].curTvfFLevel) programTvfFEnv(i, lv, 255, 0);
+        }
+        if (chan[i].voiceOn && ins->xp.tvfQ.point.empty() && chan[i].std.ex2.had) {
+          int lv = chan[i].std.ex2.val;
+          if (lv < 0) lv = 0;
+          if (lv > 255) lv = 255;
+          programTvfQEnv(i, lv, 255);
+        }
+        if (chan[i].std.ex3.had) {
+          int g = chan[i].std.ex3.val;
+          if (g < 0) g = 0;
+          if (g > 3) g = 3;
+          auto& wv = xp->state().voices[i];
+          wv.playbackStateConfig_1000 = (wv.playbackStateConfig_1000 & ~0x18u) | ((uint32_t)g << 3);
+        }
+        if (chan[i].std.ex4.had) {
+          chan[i].sendC = chan[i].std.ex4.val & 255;
+          chan[i].sendsSet = true;
+          applySends(i);
+        }
+        if (chan[i].std.ex5.had) {
+          chan[i].sendD = chan[i].std.ex5.val & 255;
+          chan[i].sendsSet = true;
+          applySends(i);
+        }
+      }
+    }
+
+    // 1Bxx/1Cxx TVF cutoff slide: snap-steps of xx level units per
+    // tick, like repeated programTvfFEnv calls. The first step that
+    // actually moves stops the TVF-F chain for this note (keyOnChip
+    // resets the slide). Runs after key-on and the chip macros, so
+    // this tick's macro-written level is the base.
+    if (sysTick && chan[i].tvfFSlide != 0 && chan[i].active) {
+      int v = chan[i].curTvfFLevel + chan[i].tvfFSlide;
+      if (v < 0) v = 0;
+      if (v > 255) v = 255;
+      if (v != chan[i].curTvfFLevel) {
+        programTvfFEnv(i, v, 255, 0);
+        chan[i].tvfFActive = false;
+      }
+    }
   }
 }
 
@@ -1547,6 +1626,25 @@ int DivPlatformXP::dispatch(DivCommand c) {
     case DIV_CMD_XP_DSP_MIX:
       dspMixByte = c.value & 255;
       if (dspType == 1) loadDspProgram();
+      break;
+    case DIV_CMD_SAMPLE_POS:
+      chan[c.chan].audPos=c.value;
+      chan[c.chan].setPos=true;
+      break;
+    case DIV_CMD_MACRO_OFF:
+      chan[c.chan].std.mask(c.value,true);
+      break;
+    case DIV_CMD_MACRO_ON:
+      chan[c.chan].std.mask(c.value,false);
+      break;
+    case DIV_CMD_MACRO_RESTART:
+      chan[c.chan].std.restart(c.value);
+      break;
+    case DIV_CMD_XP_CUTOFF_SLIDE:
+      // 1Bxx/1Cxx: TVF cutoff slide, xx level units per tick (value2 =
+      // direction); xx=00 stops the slide. Applied in tick(); lasts
+      // until the next note (keyOnChip resets).
+      chan[c.chan].tvfFSlide=c.value*c.value2;
       break;
     default:
       break;

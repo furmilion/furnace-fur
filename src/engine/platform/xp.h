@@ -87,6 +87,10 @@ class DivPlatformXP: public DivDispatch {
       int curTvfFTarget;  // programmed TVF-F target (encoded), arrival test
       int tvfFDir;
       bool tvfFActive;
+      int tvfFSlide;        // 1Bxx/1Cxx signed per-tick TVF-F level delta, 0 = stopped
+      int curTvfFLevel;     // last programmed TVF-F level byte (slide/macro base)
+      unsigned int audPos;  // sample position offset in cells (9xxx)
+      bool setPos;          // audPos pending (applies in tick, like GP)
       int tvfQPos;        // TVF-Q chain position
       int curTvfQTarget;  // programmed TVF-Q target (internal units), arrival test
       int tvfQDir;
@@ -131,6 +135,10 @@ class DivPlatformXP: public DivDispatch {
         curTvfFTarget(0),
         tvfFDir(0),
         tvfFActive(false),
+        tvfFSlide(0),
+        curTvfFLevel(255),
+        audPos(0),
+        setPos(false),
         tvfQPos(0),
         curTvfQTarget(0),
         tvfQDir(0),

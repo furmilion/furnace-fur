@@ -372,7 +372,8 @@ const char* cmdName[]={
   "XP_DSP_TYPE",
   "XP_DSP_TIME",
   "XP_DSP_FEEDBACK",
-  "XP_DSP_MIX"
+  "XP_DSP_MIX",
+  "XP_CUTOFF_SLIDE"
 };
 
 // fail build if you forgot to update the array
