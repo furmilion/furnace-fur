@@ -88,6 +88,7 @@
 // before the engine headers that rely on them
 #include <climits>
 #include "xp.h"
+#include "../xpdspasm.h"
 #include "../engine.h"
 #include "../../ta-log.h"
 #include <string.h>
@@ -257,6 +258,18 @@ static uint16_t xpDspCoeff(double f) {
 void DivPlatformXP::loadDspProgram() {
   uint32_t pram[288] = {};
   uint16_t cram[288] = {};
+  if (dspType == 2 && dspCustomOk) {
+    // the assembled custom program (see reloadDSP): load it as-is;
+    // the delay memory restarts silent, as with the generated ones
+    for (int i = 0; i < 288; i++) {
+      xp->hostWrite((uint16_t)(0x3400 + i * 4), (uint16_t)(dspCustomPram[i] >> 16));
+      xp->hostWrite((uint16_t)(0x3400 + i * 4 + 2), (uint16_t)(dspCustomPram[i] & 0xffff));
+      xp->hostWrite((uint16_t)(0x2c00 + i * 2), dspCustomCram[i]);
+    }
+    auto& eram = xp->dsp().eram();
+    memset(eram.data(), 0, eram.size() * sizeof(uint32_t));
+    return;
+  }
   if (dspType == 1) {
     // stereo echo. per channel: read the delayed sample from ERAM,
     // write wet-input + feedback*delayed back into the ring, and form
@@ -304,6 +317,31 @@ void DivPlatformXP::loadDspProgram() {
   // program or parameter set)
   auto& eram = xp->dsp().eram();
   memset(eram.data(), 0, eram.size() * sizeof(uint32_t));
+}
+
+bool DivPlatformXP::reloadDSP() {
+  dspLastErrors.clear();
+  dspLastWarnings.clear();
+  dspCustomOk = false;
+  dspCustomSteps = 0;
+  memset(dspCustomPram, 0, sizeof(dspCustomPram));
+  memset(dspCustomCram, 0, sizeof(dspCustomCram));
+  if (parent->song.xpDspSource.empty()) {
+    if (dspType == 2) loadDspProgram();
+    return true;
+  }
+  XPDSPAssembly asmOut;
+  bool ok = xpdspAssemble(parent->song.xpDspSource, asmOut);
+  dspLastErrors = asmOut.errors;
+  dspLastWarnings = asmOut.warnings;
+  if (ok) {
+    memcpy(dspCustomPram, asmOut.pram, sizeof(dspCustomPram));
+    memcpy(dspCustomCram, asmOut.cram, sizeof(dspCustomCram));
+    dspCustomSteps = asmOut.steps;
+    dspCustomOk = true;
+  }
+  if (dspType == 2) loadDspProgram();
+  return ok;
 }
 
 void DivPlatformXP::applySends(int ch) {
@@ -2242,6 +2280,9 @@ void DivPlatformXP::reset() {
     chan[i].std.setEngine(parent);
   }
 
+  // assemble (for the editor's diagnostics; the running program
+  // stays bypass until 30xx selects the custom one)
+  reloadDSP();
   forceIns();
 }
 
@@ -2262,6 +2303,10 @@ DivPlatformXP::DivPlatformXP():
   dspMixByte(160) {
   memset(relMask, 0, sizeof(relMask));
   memset(isMuted, 0, sizeof(isMuted));
+  memset(dspCustomPram, 0, sizeof(dspCustomPram));
+  memset(dspCustomCram, 0, sizeof(dspCustomCram));
+  dspCustomSteps = 0;
+  dspCustomOk = false;
   pcmRom.assign(XP_ROM_SIZE, 0);
   xp = new xpLib::XP;
   for (int cs = 0; cs < XP_CS_COUNT; cs++) {

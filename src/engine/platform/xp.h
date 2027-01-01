@@ -170,6 +170,13 @@ class DivPlatformXP: public DivDispatch {
     int dspTimeByte;      // echo delay time byte (law in loadDspProgram)
     int dspFeedbackByte;  // echo feedback byte
     int dspMixByte;       // echo wet mix byte
+    // assembled custom program (dspType 2) + last assembly diagnostics
+    uint32_t dspCustomPram[288];
+    uint16_t dspCustomCram[288];
+    int dspCustomSteps;
+    bool dspCustomOk;
+    std::vector<std::string> dspLastErrors;
+    std::vector<std::string> dspLastWarnings;
 
     // release-mask shadow (4 words of 16 voices at 0x3900)
     uint16_t relMask[4];
@@ -232,6 +239,13 @@ class DivPlatformXP: public DivDispatch {
     bool sampleUsable(int s);
 
   public:
+    // (re)assemble the song's XP DSP source; loads it when the
+    // running program is the custom one (30xx = 02). Populates the
+    // diagnostics the GUI editor shows. Returns false on errors.
+    bool reloadDSP();
+    const std::vector<std::string>& getDSPErrors() { return dspLastErrors; }
+    const std::vector<std::string>& getDSPWarnings() { return dspLastWarnings; }
+    int getDSPStepsLoaded() { return dspCustomSteps; }
     // envelope rate byte -> chip (interval, rate) fields (the public
     // lookup behind the rate tables; also used by the GUI captions
     // and envelope graph). slow = pitch/TVF families (services every

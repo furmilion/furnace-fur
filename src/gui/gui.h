@@ -646,6 +646,7 @@ enum FurnaceGUIWindows {
   GUI_WINDOW_USER_PRESETS,
   GUI_WINDOW_REF_PLAYER,
   GUI_WINDOW_MULTI_INS_SETUP,
+  GUI_WINDOW_XP_DSP,
   GUI_WINDOW_BACKUPS_MANAGER,
   GUI_WINDOW_SPOILER
 };
@@ -2552,6 +2553,7 @@ class FurnaceGUI {
   bool subSongsOpen, findOpen, spoilerOpen, patManagerOpen, sysManagerOpen, clockOpen, speedOpen;
   bool groovesOpen, xyOscOpen, memoryOpen, csPlayerOpen, cvOpen, userPresetsOpen, refPlayerOpen;
   bool multiInsSetupOpen, backupsManagerOpen;
+  bool xpDspOpen;
 
   bool cvNotSerious;
 
@@ -3372,6 +3374,7 @@ class FurnaceGUI {
   void drawSettings();
   void drawDebug();
   void drawCSPlayer();
+  void drawXPDSP();
   void drawNewSong();
   void drawPalette();
   void drawExport();

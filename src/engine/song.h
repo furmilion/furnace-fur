@@ -290,6 +290,10 @@ struct DivSong {
   float systemPanFR[DIV_MAX_CHIPS];
   DivConfig systemFlags[DIV_MAX_CHIPS];
 
+  // Roland XP effects DSP program source (assembled by the XP
+  // platform; stored in the per-system flags block, no format change)
+  String xpDspSource;
+
   // song information
   String name, author, systemName;
 

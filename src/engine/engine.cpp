@@ -21,6 +21,7 @@
 #include "dispatch.h"
 #include "song.h"
 #include "engine.h"
+#include "platform/xp.h"
 #include "instrument.h"
 #include "safeReader.h"
 #include "workPool.h"
@@ -1603,6 +1604,19 @@ DivSample* DivEngine::getSample(int index) {
 DivDispatch* DivEngine::getDispatch(int index) {
   if (index<0 || index>=song.systemLen) return NULL;
   return disCont[index].dispatch;
+}
+
+bool DivEngine::reloadXPDSP() {
+  bool allOk=true;
+  bool any=false;
+  for (int i=0; i<song.systemLen; i++) {
+    if (song.system[i]!=DIV_SYSTEM_XP) continue;
+    DivPlatformXP* p=(DivPlatformXP*)disCont[i].dispatch;
+    if (p==NULL) continue;
+    any=true;
+    if (!p->reloadDSP()) allOk=false;
+  }
+  return any && allOk;
 }
 
 void DivEngine::setLoops(int loops) {

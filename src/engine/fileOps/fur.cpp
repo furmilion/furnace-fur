@@ -1749,6 +1749,23 @@ bool DivEngine::loadFur(unsigned char* file, size_t len, int variantID) {
       }
     }
 
+    // Roland XP effects DSP program source (per-system flags).
+    // DivConfig is line-based (key=value), so the source is stored
+    // with newlines/backslashes escaped and restored here.
+    for (int i=0; i<ds.systemLen; i++) {
+      if (ds.system[i]!=DIV_SYSTEM_XP) continue;
+      String raw=ds.systemFlags[i].getString("xpDspSource","");
+      String unescaped;
+      for (size_t k=0; k<raw.size(); k++) {
+        if (raw[k]=='\\' && k+1<raw.size()) {
+          if (raw[k+1]=='n') { unescaped+='\n'; k++; continue; }
+          if (raw[k+1]=='\\') { unescaped+='\\'; k++; continue; }
+        }
+        unescaped+=raw[k];
+      }
+      ds.xpDspSource=unescaped;
+    }
+
     // read asset directories
     if (ds.version>=156) {
       logD("reading asset directories...");
@@ -2726,6 +2743,24 @@ SafeWriter* DivEngine::saveFur(bool notPrimary) {
   for (size_t i=0; i<song.subsong.size(); i++) {
     subSongPtr.push_back(w->tell());
     song.subsong[i]->putData(w,song.chans);
+  }
+
+  // Roland XP effects DSP program source, serialized as part of
+  // the existing per-chip flags block - no song format change needed
+  for (int i=0; i<song.systemLen; i++) {
+    if (song.system[i]!=DIV_SYSTEM_XP) continue;
+    if (song.xpDspSource.empty()) {
+      song.systemFlags[i].remove("xpDspSource");
+    } else {
+      // escape for the line-based DivConfig (see the load side)
+      String escaped;
+      for (char c : song.xpDspSource) {
+        if (c=='\\') escaped+="\\\\";
+        else if (c=='\n') escaped+="\\n";
+        else escaped+=c;
+      }
+      song.systemFlags[i].set("xpDspSource",escaped);
+    }
   }
 
   /// CHIP FLAGS

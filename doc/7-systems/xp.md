@@ -1,6 +1,6 @@
 # Roland XP
 
-the Roland XP PCM sound engine of the SC-88 series and the JV-1080/JV-2080. the chip shares the 384x12-bit interpolation ROM of the GP/LP engines; its per-voice TVF filter is driven by envelope chains here (parked wide open by default; the filter mode is selectable per instrument), while the effects DSP runs small programs of our own (bypass and echo so far; see the effects DSP section).
+the Roland XP PCM sound engine of the SC-88 series and the JV-1080/JV-2080. the chip shares the 384x12-bit interpolation ROM of the GP/LP engines; its per-voice TVF filter is driven by envelope chains here (parked wide open by default; the filter mode is selectable per instrument), while the effects DSP runs small programs of our own (bypass, an echo, and custom programs written in the XP DSP editor; see the effects DSP section).
 
 this chip features:
 
@@ -46,7 +46,7 @@ how a program sees the sound: every voice mixes through four sends into IRAM cel
 
 controls (all pattern effects; the program reloads on change and the delay memory restarts silent, so expect a click on the switch row):
 
-- `30xx`: effect type. `00` = bypass (the dry passthrough the platform shipped with), `01` = stereo echo.
+- `30xx`: effect type. `00` = bypass (the dry passthrough the platform shipped with), `01` = stereo echo, `02` = the custom program from the XP DSP editor (below; falls back to bypass when the song carries no source).
 - `31xx`: echo time, `00`-`FF` mapping to roughly 1.5 ms to 741 ms (64 + xx*128 frames at 44.1 kHz).
 - `32xx`: echo feedback, `00`-`FF` mapping to 0..0.98 of the delayed signal fed back into the ring.
 - `33xx`: echo wet mix, `00`-`FF` (the delayed signal's level in the output; the dry path is always present).
@@ -54,10 +54,31 @@ controls (all pattern effects; the program reloads on change and the delay memor
 
 the echo itself is one ERAM ring per side: each frame reads the sample written `delay` frames ago, writes `wet input + feedback*delayed` back, and outputs `dry + mix*delayed`. measured in the test harness: a burst repeats at the programmed time, the second repeat sits at ~feedback times the first, and zero sends keep the wet path silent.
 
+### custom programs: the XP DSP editor
+
+Window menu -> XP DSP opens an editor for your own program (the source is stored in the song; **Load echo example** fills in the stereo echo above as a starting point). **Apply** assembles it and shows errors, warnings and the loaded slot count; the program runs when the song selects it with `30xx = 02`. Assembling happens on song load too, so a saved program is ready before the first note.
+
+the syntax (see `src/engine/xpdspasm.cpp`; the assembler is a pure text-to-arrays component with unit tests in `test/xp/xpdspasm_test.cpp`):
+
+- sections `#COEF`, `#ADRS`, `#PROG`, `#END`; comments start with `'` (or `;`).
+- `#COEF` entries map names to multiply coefficients: a fraction (`0.49`), a percent (`%50`), a raw value (`&H1000` = 4096/8192), or an earlier name. `ZERO` is reserved.
+- `#ADRS` entries map names to ERAM offsets: numbers, `&H..`, `msNNN` (milliseconds at 44.1 kHz), or sums of earlier names (`ringL + delay`, `&H8000`).
+- `#PROG` statements, one per line:
+  - `load <cell>` / `store <cell>` / `storeeram <cell>`: latch a memory cell into the IRAM register, store the accumulator, or store the ERAM read latch. cells: `dryL`/`dryR`/`wetL`/`wetR` (= p0..p3), `p0`-`p63` (processing), `m0`-`m63` (mixer), `t0`-`t63` (IRAM3 params), or a raw memaddr number.
+  - `mul <src>, <coef>`: issue a multiply; src is `fb` (feedback latch), `acc`, `iram`, `eram`, `sera`/`serb` (serial nodes). the result is readable from the next slot on.
+  - `acc = <expr>`: the accumulator operation. forms: `acc`, `iram`, `mul`, `-acc`, `acc + iram`, `acc + mul`, `iram - acc`, `mul - acc`, `iram + mul`, `min(acc, iram)`, `max(acc, iram)`, `acc + mul>>13`, `mul>>13`, and the immediate forms `acc + N`, `iram + N`, `mul + N`, `-acc + N`, `acc & N`, `acc | N`, `acc ^ N`, `min(acc, N)`, `max(acc, N)` (N encodes as a 15-bit immediate, optionally shifted left 13).
+  - `eram.read <offset>` / `eram.write <offset>`: the two-word ERAM access (a write stores the current accumulator); `eram.readidx` reads at the indexed offset (accumulator >> 12).
+  - `emit`: output the next processing cell on bus A (L, then R, ...).
+  - `nop`.
+
+the assembler schedules for the hardware's latencies: a multiply result lands one slot after its `mul`, an IRAM load and an ERAM read land one slot after their access (indexed reads: two). Where a statement would read a latch too early it inserts alignment NOPs (with a warning in the editor). Two things are errors instead of silent corruption: reading `mul` with no live multiply, and a multiply-result being overwritten before use (the `acc =` forms `1`-`12` issue their own multiply with a zero coefficient, so consume the latch first - or use an immediate/logic form, which leave the multiplier alone). Programs are truncated at the 256-slot per-frame budget (with a warning).
+
+notes: coefficients use the encoding `value = mantissa * 2^shift / 8192` (shift 0,1,2,4), so `1.0` is exact and arbitrary fractions are rounded. loading a program (Apply, or a `30xx` change) zeroes the ERAM delay memory, like the built-in programs.
+
 ## in the hardware, not yet exposed
 
 the emulated core is a faithful model of the chip, and much of it is not wired up in this platform yet (the volume/pitch/filter envelope chains above drive all three hardware ramp curves - exponential, linear and the amp trunk velocity mode):
 
-- the chip's **effects DSP** beyond the first built-in programs: reverb/chorus programs of our own, the serial buses B/C/D taps, and the IRAM3 parameter ramps (`30xx`-`33xx` cover bypass/echo for now)
+- the chip's **effects DSP** beyond bypass/echo/custom programs: ready-made reverb/chorus examples, the serial buses B/C/D taps, and the IRAM3 parameter ramps (`30xx`-`33xx` cover bypass/echo/custom for now)
 
 those exist in the core and are planned as later steps for this platform; the tracked survey of the core's registers and programming model lives in `test/xp/README.md` in the source tree.

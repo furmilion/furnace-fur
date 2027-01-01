@@ -67,7 +67,7 @@ def build_fur(path, rows,
               filterStructure=0, filterBooster=0,
               ampMod=(), ampModLoop=(255, 255), waveGain=0,
               sendC=0, sendD=0,
-              chan1Rows=None, ins1b=None):
+              chan1Rows=None, ins1b=None, xpDsp=None):
     hdr = b'-Furnace module-' + struct.pack('<HHI', 244, 0, 32) + b'\x00' * 8
     if sampleList is not None:
         samples = sampleList
@@ -101,7 +101,14 @@ def build_fur(path, rows,
         sng2 += cstr('')
     for i in range(64):
         sng2 += struct.pack('<I', 0)
-    flag = cstr('clockSel=0\n')
+    flagText = 'clockSel=0\n'
+    if xpDsp is not None:
+        # DivConfig is line-based: the engine stores the source with
+        # backslashes/newlines escaped (see fileOps/fur.cpp). One
+        # NUL-terminated blob: loadFromMemory stops at the first NUL.
+        esc = xpDsp.replace('\\', '\\\\').replace('\n', '\\n')
+        flagText += 'xpDspSource=' + esc + '\n'
+    flag = cstr(flagText)
 
     def feat(tag, payload):
         return tag + struct.pack('<H', len(payload)) + payload
@@ -907,6 +914,64 @@ xByp = render_case('dspbypass', rowsB, sampleList=burstSine, volCmd=0xff,
 db, qb, e1b, e2b = _echo_windows(xByp, 0.72)
 check('DSP bypass plays dry only', e1b < 0.02 * db and db > 0.3 * d,
       'direct %.1f echo-win %.1f' % (db, e1b))
+
+# custom assembled program (30xx = 02): the song carries the example
+# echo source in its FLAG block; it must assemble on load and echo
+# like the built-in one
+XPDSP_EXAMPLE = '''
+' Stereo echo - the example XP DSP program.
+#COEF
+fb = 0.49
+mix = 1.0
+#ADRS
+ringL = 0
+ringR = &H8000
+delay = ms100
+readL = ringL + delay
+readR = ringR + delay
+#PROG
+eram.read readL
+load wetL
+mul eram, fb
+acc = iram + mul
+eram.write ringL
+mul eram, mix
+load dryL
+acc = iram + mul
+store dryL
+eram.read readR
+load wetR
+mul eram, fb
+acc = iram + mul
+eram.write ringR
+mul eram, mix
+load dryR
+acc = iram + mul
+store dryR
+emit
+emit
+#END
+'''
+
+def _custom_rows():
+    rows = [{'note': 108, 'fx': (0x30, 2)}]
+    rows += [{}] * 5
+    rows.append({'note': 108})
+    rows += [{}] * (PATLEN - len(rows))
+    return rows
+
+xCust = render_case('dspcustom', _custom_rows(), sampleList=burstSine, volCmd=0xff,
+                    featVer=8, sendC=255, sendD=255, xpDsp=XPDSP_EXAMPLE)
+dc, qc, e1c, e2c = _echo_windows(xCust, 0.72)
+check('DSP custom program echoes', e1c > 0.3 * dc and qc < 0.05 * dc and e2c < e1c,
+      'direct %.1f quiet %.1f echo1 %.1f echo2 %.1f' % (dc, qc, e1c, e2c))
+
+# 30xx = 02 with no source in the song: falls back to bypass (dry only)
+xCustNone = render_case('dspcustomnone', _custom_rows(), sampleList=burstSine, volCmd=0xff,
+                        featVer=8, sendC=255, sendD=255)
+dn, qn, e1n, e2n = _echo_windows(xCustNone, 0.72)
+check('DSP custom type without source is bypass', e1n < 0.02 * dn and dn > 0.3 * d,
+      'direct %.1f echo-win %.1f' % (dn, e1n))
 
 print()
 if fails:

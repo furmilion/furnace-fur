@@ -228,6 +228,12 @@ leaves it at 63.
 
 1. ~~Amp-mod as a second modulator chain~~ (done, feature v7).
 2. ~~Wave gain steps in the instrument~~ (done, feature v7).
-3. ~~DSP echo + sends C/D~~ (done, feature v8 for the sends);
-   next: a small ERAM reverb/chorus + IRAM3 parameter ramps.
+3. ~~DSP echo + sends C/D~~ (done, feature v8 for the sends).
+   ~~In-Furnace XP DSP assembler + editor~~ (done: `xpdspasm`
+   text->PRAM/CRAM with latency scheduling and alignment NOPs,
+   Window -> XP DSP editor, source persisted in the song flags,
+   `30xx=02` selects it; the built-in echo ships as the example
+   source. Unit tests `xpdspasm_test`, core equivalence probe
+   `probe_xpdsp.cpp`, harness end-to-end in `chkxp.py`.)
+   next: ERAM reverb/chorus example programs + IRAM3 parameter ramps.
 4. ~~Paired-voice structures~~ (done, feature v6, incl. ring modulation).

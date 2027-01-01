@@ -110,6 +110,7 @@ else()
 endif()
 
 option(BUILD_GUI "Build the tracker (disable to build only a headless player)" ${BUILD_GUI_DEFAULT})
+option(BUILD_XPDSPASM_TEST "Build the standalone XP DSP assembler unit test" OFF)
 option(WITH_LOCALE "Use libintl for language support" ${WITH_LOCALE_DEFAULT})
 option(USE_RTMIDI "Build with MIDI support using RtMidi." ${USE_RTMIDI_DEFAULT})
 option(USE_SDL2 "Build with SDL2. Required to build with GUI." ${USE_SDL2_DEFAULT})
@@ -837,6 +838,7 @@ src/engine/config.cpp
 src/engine/configEngine.cpp
 src/engine/dispatchContainer.cpp
 src/engine/engine.cpp
+src/engine/xpdspasm.cpp
 src/engine/export.cpp
 src/engine/exportDef.cpp
 src/engine/fileOpsIns.cpp
@@ -1024,6 +1026,7 @@ src/gui/insEdit/gp.cpp
 src/gui/insEdit/la32.cpp
 src/gui/insEdit/lp.cpp
 src/gui/insEdit/xp.cpp
+src/gui/xpDspEdit.cpp
 src/gui/insEdit/k007232.cpp
 src/gui/insEdit/k053260.cpp
 src/gui/insEdit/klattsch.cpp
@@ -1489,6 +1492,18 @@ elseif(WIN32 AND NOT CONSOLE_SUBSYSTEM)
   add_executable(${FURNACE} WIN32 ${USED_SOURCES})
 else()
   add_executable(${FURNACE} ${USED_SOURCES})
+endif()
+
+# Standalone unit-test runner for the XP DSP assembler. Pure-function
+# port; no DivEngine dep, so it links against just the assembler TU.
+# Opt-in via -DBUILD_XPDSPASM_TEST=ON (BUILD_TESTS is force-cleared
+# by the vendored-FFTW path, so it cannot be used here).
+if (BUILD_XPDSPASM_TEST)
+  add_executable(xpdspasm_test
+    test/xp/xpdspasm_test.cpp
+    src/engine/xpdspasm.cpp
+  )
+  target_compile_features(xpdspasm_test PRIVATE cxx_std_17)
 endif()
 
 if (MAKE_BUNDLE AND NOT FORCE_APPLE_BIN)
