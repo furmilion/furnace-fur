@@ -37,6 +37,10 @@
 #include "platform/ym2610.h"
 #include "platform/ym2610b.h"
 #include "platform/ym2612.h"
+#include "platform/gp.h"
+#include "platform/la32.h"
+#include "platform/lp.h"
+#include "platform/xp.h"
 #include "platform/ay.h"
 #include "platform/ay8930.h"
 #include "platform/opl.h"
@@ -827,6 +831,18 @@ void DivDispatchContainer::init(DivSystem sys, DivEngine* eng, int chanCount, do
       break;
     case DIV_SYSTEM_PCM_DAC:
       dispatch=new DivPlatformPCMDAC;
+      break;
+    case DIV_SYSTEM_GP:
+      dispatch=new DivPlatformGP;
+      break;
+    case DIV_SYSTEM_LA32:
+      dispatch=new DivPlatformLA32;
+      break;
+    case DIV_SYSTEM_LP:
+      dispatch=new DivPlatformLP;
+      break;
+    case DIV_SYSTEM_XP:
+      dispatch=new DivPlatformXP;
       break;
     case DIV_SYSTEM_PWM:
       dispatch=new DivPlatformPWM;

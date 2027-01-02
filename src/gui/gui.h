@@ -393,6 +393,10 @@ enum FurnaceGUIColors {
   GUI_COLOR_INSTR_UPD1771C,
   GUI_COLOR_INSTR_SID3,
   GUI_COLOR_INSTR_KLATTSCH,
+  GUI_COLOR_INSTR_GP,
+  GUI_COLOR_INSTR_LA32,
+  GUI_COLOR_INSTR_LP,
+  GUI_COLOR_INSTR_XP,
   GUI_COLOR_INSTR_TIMER,
   GUI_COLOR_INSTR_UNKNOWN,
 
@@ -643,6 +647,7 @@ enum FurnaceGUIWindows {
   GUI_WINDOW_USER_PRESETS,
   GUI_WINDOW_REF_PLAYER,
   GUI_WINDOW_MULTI_INS_SETUP,
+  GUI_WINDOW_XP_DSP,
   GUI_WINDOW_BACKUPS_MANAGER,
   GUI_WINDOW_SPOILER
 };
@@ -1510,8 +1515,11 @@ struct FurnaceGUIMacroDesc {
   void* hoverFuncUser;
   bool isArp;
   bool isPitch;
+  // extra help shown when hovering the macro's name. NULL = show only the
+  // macro index, as before.
+  const char* tooltip;
 
-  FurnaceGUIMacroDesc(const char* name, DivInstrumentMacro* m, int macroMin, int macroMax, float macroHeight, ImVec4 col=ImVec4(1.0f,1.0f,1.0f,1.0f), bool block=false, const char* mName=NULL, void (*hf)(int,float,void*)=NULL, bool bitfield=false, const char** bfVal=NULL, bool bit30Special=false, void* hfu=NULL, bool isArp=false, bool isPitch=false):
+  FurnaceGUIMacroDesc(const char* name, DivInstrumentMacro* m, int macroMin, int macroMax, float macroHeight, ImVec4 col=ImVec4(1.0f,1.0f,1.0f,1.0f), bool block=false, const char* mName=NULL, void (*hf)(int,float,void*)=NULL, bool bitfield=false, const char** bfVal=NULL, bool bit30Special=false, void* hfu=NULL, bool isArp=false, bool isPitch=false, const char* tip=NULL):
     ins(NULL),
     macro(m),
     height(macroHeight),
@@ -1525,7 +1533,8 @@ struct FurnaceGUIMacroDesc {
     hoverFunc(hf),
     hoverFuncUser(hfu),
     isArp(isArp),
-    isPitch(isPitch) {
+    isPitch(isPitch),
+    tooltip(tip) {
     // MSVC -> hell
     this->min=macroMin;
     this->max=macroMax;
@@ -2551,6 +2560,8 @@ class FurnaceGUI {
   bool subSongsOpen, findOpen, spoilerOpen, patManagerOpen, sysManagerOpen, clockOpen, speedOpen;
   bool groovesOpen, xyOscOpen, memoryOpen, csPlayerOpen, cvOpen, userPresetsOpen, refPlayerOpen;
   bool multiInsSetupOpen, backupsManagerOpen;
+  bool xpDspOpen;
+  int xpDspProg; // selected XP DSP custom program slot (0..253)
 
   bool cvNotSerious;
 
@@ -3231,8 +3242,20 @@ class FurnaceGUI {
   void insEditSTD(DivInstrument* ins);
   void insEditOPN(DivInstrument* ins);
   void insEditGB(DivInstrument* ins);
+  void drawGPEnv(unsigned char init, const DivInstrumentGPEnvelope& env, const DivInstrumentGPEnvelope* rel, const ImVec2& size, bool freqAxis=false);
+  void drawXPEnv(unsigned char init, const DivInstrumentXPEnvelope& env, const DivInstrumentXPEnvelope* rel, const ImVec2& size, bool freqAxis=false, bool ampMod=false);
+  void drawLA32Env(unsigned char init, const DivInstrumentLA32Envelope& env, const DivInstrumentLA32Envelope* rel, const ImVec2& size);
+  void drawLPEnv(unsigned char init, const DivInstrumentLPEnvelope& env, const DivInstrumentLPEnvelope* rel, const ImVec2& size);
+  void insEditGP(DivInstrument* ins);
+  void insEditLA32(DivInstrument* ins);
+  void insEditLP(DivInstrument* ins);
+  void insEditXP(DivInstrument* ins);
   void insEditC64(DivInstrument* ins);
-  void insEditGenericSample(DivInstrument* ins);
+  void insEditGenericSample(DivInstrument* ins, int volMacroMax=64, int panMacroMax=127);
+  // the wavetable (if used) + Macros part of insEditGenericSample, split
+  // out so editors with their own tab (GP) can interleave it between the
+  // Sample and Macros tabs
+  void insEditGenericSampleMacros(DivInstrument* ins, int volMacroMax=64, int panMacroMax=127);
   void insEditPCE(DivInstrument* ins);
   void insEditAY(DivInstrument* ins);
   void insEditAY8930(DivInstrument* ins);
@@ -3360,6 +3383,7 @@ class FurnaceGUI {
   void drawSettings();
   void drawDebug();
   void drawCSPlayer();
+  void drawXPDSP();
   void drawNewSong();
   void drawPalette();
   void drawExport();

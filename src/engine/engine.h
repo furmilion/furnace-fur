@@ -2022,6 +2022,10 @@ class DivEngine {
 
     // set remaining loops. -1 means loop forever.
     void setLoops(int loops);
+    // (re)assemble the Roland XP effects DSP program from the song
+    // source into every XP dispatch. Returns false if assembly failed
+    // (see DivPlatformXP::getDSPErrors / getDSPWarnings).
+    bool reloadXPDSP(int slot);
 
     // get channel state
     DivChannelState* getChanState(int chan);

@@ -213,6 +213,10 @@ const char* insTypes[DIV_INS_MAX+1][3]={
   {"SID3",ICON_FA_KEYBOARD_O,ICON_FUR_INS_SID3},
   {"klattsch",ICON_FA_MICROPHONE,ICON_FUR_INS_KLATTSCH},
   {"Envelope/CSM Timer",ICON_FA_CLOCK_O,ICON_FA_QUESTION},
+  {"Roland GP",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
+  {"Roland LA32",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
+  {"Roland LP",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
+  {"Roland XP",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
   {NULL,ICON_FA_QUESTION,ICON_FA_QUESTION}
 };
 
@@ -239,7 +243,10 @@ const char* sampleDepths[DIV_SAMPLE_DEPTH_MAX]={
   "IMA ADPCM",
   "12-bit PCM",
   "4-bit PCM",
-  "16-bit PCM"
+  "16-bit PCM",
+  "FCE-DPCM (GP)",
+  "LA32",
+  "LDPCM"
 };
 
 const char* resampleStrats[]={
@@ -1125,6 +1132,10 @@ const FurnaceGUIColorDef guiColors[GUI_COLOR_MAX]={
   D(GUI_COLOR_INSTR_UPD1771C,_N("μPD1771C"),ImVec4(0.94f,0.52f,0.6f,1.0f)),
   D(GUI_COLOR_INSTR_SID3,_N("SID3"),ImVec4(0.6f,0.75f,0.6f,1.0f)),
   D(GUI_COLOR_INSTR_KLATTSCH,_N("klattsch"),ImVec4(1.0f,0.415f,0.0f,1.0f)),
+  D(GUI_COLOR_INSTR_GP,_N("Roland GP"),ImVec4(0.16f,0.75f,0.65f,1.0f)),
+  D(GUI_COLOR_INSTR_LA32,_N("Roland LA32"),ImVec4(0.9f,0.55f,0.2f,1.0f)),
+  D(GUI_COLOR_INSTR_LP,_N("Roland LP"),ImVec4(0.55f,0.45f,0.95f,1.0f)),
+  D(GUI_COLOR_INSTR_XP,_N("Roland XP"),ImVec4(0.55f,0.90f,0.45f,1.0f)),
   D(GUI_COLOR_INSTR_TIMER,_N("Envelope/CSM Timer"),ImVec4(0.6f,0.4f,1.0f,1.0f)),
   D(GUI_COLOR_INSTR_UNKNOWN,_N("Other/Unknown"),ImVec4(0.3f,0.3f,0.3f,1.0f)),
 
@@ -1388,6 +1399,10 @@ const int availableSystems[]={
   DIV_SYSTEM_SID3,
   DIV_SYSTEM_MULTIPCM,
   DIV_SYSTEM_KLATTSCH,
+  DIV_SYSTEM_GP,
+  DIV_SYSTEM_LA32,
+  DIV_SYSTEM_LP,
+  DIV_SYSTEM_XP,
   DIV_SYSTEM_PWM,
   0 // don't remove this last one!
 };
@@ -1437,6 +1452,7 @@ const int chipsSquare[]={
   DIV_SYSTEM_T6W28,
   DIV_SYSTEM_PV1000,
   DIV_SYSTEM_TED,
+  DIV_SYSTEM_LA32,
   0 // don't remove this last one!
 };
 
@@ -1488,6 +1504,7 @@ const int chipsSpecial[]={
   DIV_SYSTEM_UPD1771C,
   DIV_SYSTEM_SID3,
   DIV_SYSTEM_KLATTSCH,
+  DIV_SYSTEM_LA32,
   0 // don't remove this last one!
 };
 
@@ -1515,6 +1532,10 @@ const int chipsSample[]={
   DIV_SYSTEM_OPL4,
   DIV_SYSTEM_OPL4_DRUMS,
   DIV_SYSTEM_MULTIPCM,
+  DIV_SYSTEM_GP,
+  DIV_SYSTEM_LA32,
+  DIV_SYSTEM_LP,
+  DIV_SYSTEM_XP,
   DIV_SYSTEM_PWM,
   0 // don't remove this last one!
 };

@@ -92,6 +92,9 @@ int DivDispatch::dispatch(DivCommand c) {
   return 1;
 }
 
+void DivDispatch::onSongLoop() {
+}
+
 void DivDispatch::softReset() {
 }
 

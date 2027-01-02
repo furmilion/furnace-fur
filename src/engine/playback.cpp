@@ -342,7 +342,38 @@ const char* cmdName[]={
   "KLATTSCH_FORMANT_SHIFT",
 
   "TEST_REG",
-
+  "GP_REVERB_SEND",
+  "GP_CHORUS_SEND",
+  "GP_CUTOFF",
+  "GP_DAMPING",
+  "GP_CUTOFF_RAMP_SPEED",
+  "GP_CUTOFF_RAMP_TARGET",
+  "GP_VOLUME_RAMP_SPEED",
+  "GP_VOLUME_RAMP_TARGET",
+  "GP_DSP_REG_SEL",
+  "GP_DSP_REG_VAL",
+  "GP_CUTOFF_SLIDE",
+  "LA32_MODE",
+  "LA32_PULSE_WIDTH",
+  "LA32_RAMP_B_RATE",
+  "LA32_RAMP_B_TARGET",
+  "LA32_RAMP_A_RATE",
+  "LA32_RAMP_A_TARGET",
+  "LA32_CUTOFF",
+  "LA32_RESONANCE",
+  "LA32_OUTPUT_PAIR",
+  "LA32_RING",
+  "LA32_PW_SLIDE",
+  "LA32_CUTOFF_SLIDE",
+  "LP_ENV_RATE",
+  "LP_ENV_TARGET",
+  "XP_SEND_C",
+  "XP_SEND_D",
+  "XP_DSP_TYPE",
+  "XP_DSP_TIME",
+  "XP_DSP_FEEDBACK",
+  "XP_DSP_MIX",
+  "XP_CUTOFF_SLIDE",
   "RAM_LOAD_ADDR",
   "RAM_LOAD"
 };
@@ -3251,6 +3282,11 @@ void DivEngine::nextBuf(float** in, float** out, int inChans, int outChans, unsi
           }
           // increase total loop count
           totalLoops++;
+          // let the dispatches know the song went around (nextTick() reports
+          // the loop, but DivEngine::reset() is not called on this path)
+          for (int i=0; i<song.systemLen; i++) {
+            disCont[i].dispatch->onSongLoop();
+          }
           // stop playing once we hit a specific number of loops (set during audio export)
           if (remainingLoops>0) {
             remainingLoops--;

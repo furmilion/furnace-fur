@@ -85,7 +85,7 @@ enum DivInstrumentType: unsigned short {
   DIV_INS_SM8521=48,
   DIV_INS_PV1000=49,
   DIV_INS_K053260=50,
-  // DIV_INS_YMF292=51,
+  DIV_INS_YMF292=51,
   DIV_INS_TED=52,
   DIV_INS_C140=53,
   DIV_INS_C219=54,
@@ -103,6 +103,16 @@ enum DivInstrumentType: unsigned short {
   DIV_INS_SID3=66,
   DIV_INS_KLATTSCH=67,
   DIV_INS_TIMER=68,
+  // Roland instrument types stay in the dense range, right after the
+  // Timer: guiConst's insTypes table is indexed by the enum value
+  // directly, and the instrument-type picker iterates it contiguously,
+  // so a gap here would flood the picker with Unknown entries
+  // (unlike chip IDs, which have their own 16-bit fileID space -
+  // those are at 0x200+).
+  DIV_INS_GP=69,
+  DIV_INS_LA32=70,
+  DIV_INS_LP=71,
+  DIV_INS_XP=72,
   DIV_INS_MAX,
   DIV_INS_NULL
 };
@@ -483,6 +493,346 @@ struct DivInstrumentGB {
     memset(hwSeq,0,256*sizeof(HWSeqCommandGB));
   }
 };
+
+struct DivInstrumentGPPoint {
+  // one TV stage: the level ramps to (level<<7) at the given rate/shape byte.
+  unsigned char level, rate;
+
+  DivInstrumentGPPoint():
+    level(0),
+    rate(0xba) {}
+  DivInstrumentGPPoint(unsigned char l, unsigned char r):
+    level(l),
+    rate(r) {}
+};
+
+struct DivInstrumentGPEnvelope {
+  std::vector<DivInstrumentGPPoint> point;
+  // loop region (inclusive); 255 = no loop (hold at the last stage).
+  unsigned char loopStart, loopEnd;
+
+  DivInstrumentGPEnvelope():
+    loopStart(255),
+    loopEnd(255) {}
+};
+
+struct DivInstrumentGP {
+  // volume level at key-on; the volume envelope then walks its stages.
+  unsigned char volInit;
+  // whether the volume envelope is in use. when false the vol chain is never
+  // started and Vol1 just holds volInit, so the Volume Ramp Speed / Volume
+  // Ramp Target macros drive the ramp instead. defaults to true so modules
+  // written before this flag existed keep their envelopes.
+  bool volEnvEnable;
+  DivInstrumentGPEnvelope vol;
+  // release: run this stage chain on note-off instead of a hard cut.
+  bool relEnable;
+  DivInstrumentGPEnvelope rel;
+  // filter level at key-on (doubles as the SVF coefficient).
+  unsigned char cutInit;
+  // whether the cutoff envelope is in use. when false the cut chain is never
+  // started and the cutoff just holds cutInit, so the Cutoff / Resonance
+  // macros drive the filter instead. defaults to true, like volEnvEnable.
+  bool cutEnvEnable;
+  DivInstrumentGPEnvelope cut;
+  // TVF damping (Control bits 14:8): feedback 1/Q - 0 = none (the filter
+  // self-oscillates at the cutoff frequency), 77 = light, 127 = Q 0.5
+  // (heavy damping); measured in test/gp/filter_freq.cpp.
+  unsigned char cutDamp;
+  // TVF output tap: false = lowpass, true = highpass (v3).
+  bool cutHighpass;
+  // effects sends (v4): 0..255 per ear of the DSP send sums
+  // (bus 0 = reverb, bus 1 = chorus), unity 128.
+  unsigned char sendA, sendB;
+  // Cutoff macro scale (v6) - LOAD-TIME MARKER ONLY.
+  // The Cutoff macro ALWAYS carries the TVF coefficient index 0..8192 now
+  // (8193 distinct cutoffs, measured in test/gp/probe_cutoffres.cpp); there
+  // is no user-facing scale switch anymore. This flag only records, while a
+  // file is being read, whether the values on disk were written in that
+  // form: false = the old 0..255 level scale (written as level<<7, 129
+  // distinct cutoff frequencies), true = already coefficient indices.
+  // readInsDataNew() converts a false instrument's Cutoff macro to the
+  // coefficient index - level L becomes ((L+1)>>1)*64, the identical
+  // filter coefficient - and sets this true, so every instrument ends up
+  // wide and saving writes wide values. The constructor defaults it true
+  // because a NEW instrument starts out wide.
+  bool cutMacroWide;
+
+  bool operator==(const DivInstrumentGP& other);
+  bool operator!=(const DivInstrumentGP& other) {
+    return !(*this==other);
+  }
+
+  DivInstrumentGP():
+    volInit(0),
+    volEnvEnable(true),
+    relEnable(false),
+    cutInit(0),
+    cutEnvEnable(true),
+    cutDamp(77),
+    cutHighpass(true),
+    sendA(0),
+    sendB(0),
+    cutMacroWide(true) {
+    // defaults reproduce the fixed v0 mix: snap to 127, filter wide open.
+    // The cutoff default is 0 (not 1): the filter's default tap is HIGHPASS,
+    // and for a highpass the cutoff direction is inverted - 0 Hz passes
+    // everything including DC, while the previous default of 1 is ~45 Hz and
+    // removed the DC component (measured on a looped DC sample, gain 0.2495,
+    // audioHiPass=0: cutoff 1 -> mean 7.0, cutoff 0 -> mean 2996.0). Keeping
+    // the DC intact matters when inspecting the loop-DC behaviour of the
+    // FCE-DPCM encoder, so a fresh instrument must not filter it away.
+    vol.point.push_back(DivInstrumentGPPoint(127,0xba));
+    rel.point.push_back(DivInstrumentGPPoint(0,0x40));
+    cut.point.push_back(DivInstrumentGPPoint(0,0xba));
+  }
+};
+
+
+struct DivInstrumentLA32Point {
+  // one ramp stage: the chip ramp runs to (level) at (rate).
+  // level is the 8-bit target the ramp counter compares against its top
+  // 8 bits; rate is the chip's 7-bit exponent/mantissa rate (0 = hold,
+  // every +8 doubles the step - measured in test/la32/probe_la32.cpp).
+  unsigned char level, rate;
+
+  DivInstrumentLA32Point():
+    level(0),
+    rate(0x40) {}
+  DivInstrumentLA32Point(unsigned char l, unsigned char r):
+    level(l),
+    rate(r) {}
+};
+
+struct DivInstrumentLA32Envelope {
+  std::vector<DivInstrumentLA32Point> point;
+  // loop region (inclusive); 255 = no loop (hold at the last stage).
+  unsigned char loopStart, loopEnd;
+
+  DivInstrumentLA32Envelope():
+    loopStart(255),
+    loopEnd(255) {}
+};
+
+// Roland LA32 partial (MT-32 family): synth partials (square/sawtooth)
+// plus PCM partials played from the song's samples through the chip's
+// wave ROM (the sample selection itself lives in the shared Amiga sample
+// fields - useSample/initSample/noteMap - as on the GP platform).
+struct DivInstrumentLA32 {
+  // waveform (synth slider): 0 = square, 1 = sawtooth. (wave == 2 was a
+  // reserved PCM value in early dev builds; PCM is now selected by the
+  // shared "use sample" fields, and the Type macro only picks between
+  // square/sawtooth - see the platform.) the sawtooth
+  // partial rings an octave above the square fundamental for the same
+  // pitch word (measured), the platform compensates when programming pitch.
+  unsigned char wave;
+  // synth register bytes (r1/r4): cutoff 0..255 (also scales the amplitude
+  // - a cutoff of 0 is silent), pulse width 0..255, resonance 0..31,
+  // resonance decay 0..7, output bus pair 0..3, ring modulation pair bit.
+  unsigned char cutoff;
+  unsigned char pulseWidth;
+  unsigned char resonance;
+  unsigned char resonanceDecay;
+  unsigned char outputPair;
+  bool ring;
+  // wavetable mode: the partial plays a Furnace wavetable stretched
+  // over its reserved ROM page (see the LA32 platform) instead of the
+  // synth waveforms or a sample; takes precedence over useSample
+  bool useWavetable;
+  // ramp A offsets the cutoff (synth partial); ramp B is the amplitude.
+  // both counters start at 0 on key-on (the partial is held inactive for
+  // one frame first, which is also how the hardware retriggers).
+  DivInstrumentLA32Envelope rampA;
+  DivInstrumentLA32Envelope rampB;
+  // release chain for ramp B, run only on === (note release); OFF cuts.
+  bool relEnable;
+  DivInstrumentLA32Envelope rel;
+
+  bool operator==(const DivInstrumentLA32& other);
+  bool operator!=(const DivInstrumentLA32& other) {
+    return !(*this==other);
+  }
+
+  DivInstrumentLA32():
+    wave(0),
+    cutoff(0xff),
+    pulseWidth(0),
+    resonance(0),
+    resonanceDecay(0),
+    outputPair(0),
+    ring(false),
+    useWavetable(false),
+    relEnable(false) {
+    // defaults: plain square, full volume attack, no cutoff motion
+    rampA.point.push_back(DivInstrumentLA32Point(0,0));
+    rampB.point.push_back(DivInstrumentLA32Point(255,0x7f));
+    rel.point.push_back(DivInstrumentLA32Point(0,0x40));
+  }
+};
+
+struct DivInstrumentLPPoint {
+  // one envelope stage: the chip volume ramps to (level) at (rate).
+  // level is the raw LP envelope target byte (the chip's exponential
+  // level curve: values below 0x30 are silence, 0xff is full volume);
+  // rate is the raw LP envelope rate byte (0 = hold the current volume,
+  // 0xff = snap to the target, anything else ramps at the chip's
+  // measured increment - see test/lp/probe_lp.cpp).
+  unsigned char level, rate;
+
+  DivInstrumentLPPoint():
+    level(0),
+    rate(0x60) {}
+  DivInstrumentLPPoint(unsigned char l, unsigned char r):
+    level(l),
+    rate(r) {}
+};
+
+struct DivInstrumentLPEnvelope {
+  std::vector<DivInstrumentLPPoint> point;
+  // loop region (inclusive); 255 = no loop (hold at the last stage).
+  unsigned char loopStart, loopEnd;
+
+  DivInstrumentLPEnvelope():
+    loopStart(255),
+    loopEnd(255) {}
+};
+
+// Roland LP (Fujitsu MB87419 + MB87420 PCM engine of the U-110/U-220,
+// CM-32P/CM-64, R-8M and D-70): pure DPCM sample playback, 32 voices,
+// one volume envelope per voice. The sample selection itself lives in
+// the shared Amiga sample fields (useSample/initSample/noteMap), as on
+// the GP/LA32 platforms.
+struct DivInstrumentLP {
+  // amplitude envelope chain, run from key-on
+  DivInstrumentLPEnvelope vol;
+  // release chain, run only on === (note release); OFF cuts the voice
+  bool relEnable;
+  DivInstrumentLPEnvelope rel;
+
+  bool operator==(const DivInstrumentLP& other);
+  bool operator!=(const DivInstrumentLP& other) {
+    return !(*this==other);
+  }
+
+  DivInstrumentLP():
+    relEnable(false) {
+    // defaults: fast attack to full volume, silence on release
+    vol.point.push_back(DivInstrumentLPPoint(255,0x7f));
+    rel.point.push_back(DivInstrumentLPPoint(0,0x40));
+  }
+};
+
+struct DivInstrumentXPPoint {
+  // one envelope stage: the chip ramp moves to (level) at (rate)
+  // along (curve). level is a linear 0..255 level byte (0 = silence,
+  // 255 = full volume on the amp chain; per-chain meanings for the
+  // others); rate is the XP ramp rate byte (0 = hold the current
+  // value, 0xff = snap to the target, anything else ramps - see
+  // DivPlatformXP in platform/xp.cpp). curve: 0 = exponential (the
+  // chip log ramp), 1 = linear (constant speed), 2 = trunk
+  // (amp chains only: accelerating decay to silence, level ignored).
+  unsigned char level, rate, curve;
+
+  DivInstrumentXPPoint():
+    level(0),
+    rate(0x60),
+    curve(0) {}
+  DivInstrumentXPPoint(unsigned char l, unsigned char r, unsigned char c=0):
+    level(l),
+    rate(r),
+    curve(c) {}
+};
+
+struct DivInstrumentXPEnvelope {
+  std::vector<DivInstrumentXPPoint> point;
+  // loop region (inclusive); 255 = no loop (hold at the last stage).
+  unsigned char loopStart, loopEnd;
+
+  DivInstrumentXPEnvelope():
+    loopStart(255),
+    loopEnd(255) {}
+};
+
+// Roland XP (the XP voice engine of the SC-88/XV/JV-x080 family, with
+// the gearmulator core): pure DPCM sample playback, 64 voices, one
+// hardware amp envelope per voice. The sample selection itself lives
+// in the shared Amiga sample fields (useSample/initSample/noteMap),
+// as on the GP/LA32/LP platforms.
+struct DivInstrumentXP {
+  // amplitude envelope chain, run from key-on
+  DivInstrumentXPEnvelope vol;
+  // release chain, run only on === (note release); OFF cuts the voice
+  bool relEnable;
+  DivInstrumentXPEnvelope rel;
+  // pitch offset chain, run from key-on (empty = static pitch per
+  // note). level 128 = no offset; each level step is 1/64 octave
+  // (255 = +2 octaves, 0 = -2 octaves). rate byte as for vol.
+  DivInstrumentXPEnvelope pitch;
+  // TVF filter cutoff chain, run from key-on (empty = parked open).
+  // level is an exponential 0..255 cutoff byte, 255 = fully open.
+  DivInstrumentXPEnvelope tvfF;
+  // TVF filter damping chain, run from key-on (empty = parked
+  // default). level is a linear damping byte (72 = the parked
+  // default position, 0 = ringing resonance).
+  DivInstrumentXPEnvelope tvfQ;
+  // amp modulator chain, run from key-on (empty = held at unity,
+  // no modulation). the second amplitude envelope: in Product
+  // mode (curve 0) it multiplies the volume envelope (level 255 =
+  // unity, 0 = silence - tremolo shapes and loops); in Sum mode
+  // (curve 1) it is added to the volume envelope instead. the
+  // ramp itself is exponential-only in hardware.
+  DivInstrumentXPEnvelope ampMod;
+  // TVF initial levels: the cutoff/damping the voice starts from
+  // at key-on. with the envelope chain enabled they are the sweep
+  // start position; with it off they are the constant filter
+  // setting. the defaults are the old parked positions (cutoff
+  // 255 = fully open, damping 72).
+  unsigned char tvfFInit, tvfQInit;
+  // TVF filter mode (the filterConfig mode bits): 0 = low-pass,
+  // 1 = band-pass, 2 = high-pass, 3 = high-pass minus low-pass
+  // (both skirts pass, emphasized at the cutoff). applied from
+  // key-on.
+  unsigned char filterMode;
+  // paired-voice filter structure (the filterConfig structure
+  // field): 0 = single voice; 1..9 pair this voice with the next
+  // one (even channels only, in the core): cascaded filters and
+  // the ring modulator variants between the two voices. the
+  // partner voice keeps its own instrument (including its filter
+  // mode, which the wrapper embeds into this voice's config
+  // word); filterBooster is the between-filter gain (0..3 =
+  // x1/x2/x4/x8) of the two cascade-with-boost structures.
+  unsigned char filterStructure, filterBooster;
+  // coarse per-voice wave gain step (the playbackStateConfig gain
+  // field): 0..3 = x1/x2/x4/x8 of the raw sample, applied before
+  // the TVA/filter. 0 is the plain level.
+  unsigned char waveGain;
+  // per-voice send levels into the effects DSP (0..255; the mixer
+  // sends C/D deposit into IRAM cells 2/3). 0 = nothing reaches the
+  // DSP program's wet inputs.
+  unsigned char sendC, sendD;
+
+  bool operator==(const DivInstrumentXP& other);
+  bool operator!=(const DivInstrumentXP& other) {
+    return !(*this==other);
+  }
+
+  DivInstrumentXP():
+    relEnable(false),
+    tvfFInit(255),
+    tvfQInit(72),
+    filterMode(0),
+    filterStructure(0),
+    filterBooster(0),
+    waveGain(0),
+    sendC(0),
+    sendD(0) {
+    // defaults: fast attack to full volume, silence on release
+    vol.point.push_back(DivInstrumentXPPoint(255,0x7f));
+    rel.point.push_back(DivInstrumentXPPoint(0,0x40));
+  }
+};
+
+
 
 struct DivInstrumentC64 {
   bool triOn, sawOn, pulseOn, noiseOn;
@@ -1074,6 +1424,10 @@ struct DivInstrumentPOD {
   DivInstrumentFM fm;
   DivInstrumentSTD std;
   DivInstrumentGB gb;
+  DivInstrumentGP gp;
+  DivInstrumentLA32 la32;
+  DivInstrumentLP lp;
+  DivInstrumentXP xp;
   DivInstrumentC64 c64;
   DivInstrumentAmiga amiga;
   DivInstrumentX1_010 x1_010;
@@ -1186,6 +1540,10 @@ struct DivInstrument: DivInstrumentPOD {
   void writeFeatureMA(SafeWriter* w);
   void writeFeature64(SafeWriter* w);
   void writeFeatureGB(SafeWriter* w);
+  void writeFeatureGP(SafeWriter* w);
+  void writeFeatureLA(SafeWriter* w);
+  void writeFeatureLP(SafeWriter* w);
+  void writeFeatureXP(SafeWriter* w);
   void writeFeatureSM(SafeWriter* w);
   void writeFeatureOx(SafeWriter* w, int op);
   void writeFeatureLD(SafeWriter* w);
@@ -1211,6 +1569,10 @@ struct DivInstrument: DivInstrumentPOD {
   void readFeatureMA(SafeReader& reader, short version);
   void readFeature64(SafeReader& reader, bool& volIsCutoff, short version);
   void readFeatureGB(SafeReader& reader, short version);
+  void readFeatureGP(SafeReader& reader, short version);
+  void readFeatureLA(SafeReader& reader, short version);
+  void readFeatureLP(SafeReader& reader, short version);
+  void readFeatureXP(SafeReader& reader, short version);
   void readFeatureSM(SafeReader& reader, short version);
   void readFeatureOx(SafeReader& reader, int op, short version);
   void readFeatureLD(SafeReader& reader, short version);

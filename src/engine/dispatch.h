@@ -351,6 +351,38 @@ enum DivDispatchCmds {
   DIV_CMD_KLATTSCH_FORMANT_SHIFT,
 
   DIV_CMD_TEST_REG, // (register, value)
+  DIV_CMD_GP_REVERB_SEND, // (value) Roland GP: set reverb (Send A) level
+  DIV_CMD_GP_CHORUS_SEND, // (value) Roland GP: set chorus (Send B) level
+  DIV_CMD_GP_CUTOFF, // (value) Roland GP: set filter cutoff level
+  DIV_CMD_GP_DAMPING, // (value) Roland GP: set filter damping and type
+  DIV_CMD_GP_CUTOFF_RAMP_SPEED, // (value) Roland GP: set filter ramp speed
+  DIV_CMD_GP_CUTOFF_RAMP_TARGET, // (value) Roland GP: set filter ramp target
+  DIV_CMD_GP_VOLUME_RAMP_SPEED, // (value) Roland GP: set volume ramp speed
+  DIV_CMD_GP_VOLUME_RAMP_TARGET, // (value) Roland GP: set volume ramp target
+  DIV_CMD_GP_DSP_REG_SEL, // (value) Roland GP: select a byte of the DSP effect program's registers
+  DIV_CMD_GP_DSP_REG_VAL, // (value) Roland GP: write a byte to the selected DSP effect register
+  DIV_CMD_GP_CUTOFF_SLIDE, // (value, direction) Roland GP: filter cutoff slide per tick (1Bxx up / 1Cxx down)
+  DIV_CMD_LA32_MODE, // (0 square, 1 saw, 3 wavetable) Roland LA32: partial mode (20xx; 2/sample not reachable)
+  DIV_CMD_LA32_PULSE_WIDTH, // (0-255) Roland LA32: square/saw pulse width (21xx)
+  DIV_CMD_LA32_RAMP_B_RATE, // (rate 0-127 | direction<<7) Roland LA32: arm amplitude ramp rate (22xx)
+  DIV_CMD_LA32_RAMP_B_TARGET, // (level 0-255) Roland LA32: amplitude ramp target (23xx)
+  DIV_CMD_LA32_RAMP_A_RATE, // (rate 0-127 | direction<<7) Roland LA32: arm filter ramp rate (24xx)
+  DIV_CMD_LA32_RAMP_A_TARGET, // (level 0-255) Roland LA32: filter ramp target (25xx)
+  DIV_CMD_LA32_CUTOFF, // (0-255) Roland LA32: cutoff (26xx)
+  DIV_CMD_LA32_RESONANCE, // (resonance 0-31 | decay<<5) Roland LA32: resonance + decay (27xx)
+  DIV_CMD_LA32_OUTPUT_PAIR, // (0-3) Roland LA32: output pair (28xx)
+  DIV_CMD_LA32_RING, // (0/1) Roland LA32: ring modulation (29xx)
+  DIV_CMD_LA32_PW_SLIDE, // (value, direction) Roland LA32: pulse width slide per tick (2Axx up / 2Bxx down)
+  DIV_CMD_LA32_CUTOFF_SLIDE, // (value, direction) Roland LA32: filter cutoff slide per tick (2Cxx up / 2Dxx down)
+  DIV_CMD_LP_ENV_RATE, // (rate 0-255) Roland LP: arm envelope rate (2Exx)
+  DIV_CMD_LP_ENV_TARGET, // (level 0-255) Roland LP: manual envelope target (2Fxx)
+  DIV_CMD_XP_SEND_C, // (0-255) Roland XP: DSP send C level (11xx)
+  DIV_CMD_XP_SEND_D, // (0-255) Roland XP: DSP send D level (12xx)
+  DIV_CMD_XP_DSP_TYPE, // (0 bypass, 1 echo) Roland XP: effects DSP program (30xx)
+  DIV_CMD_XP_DSP_TIME, // (0-255) Roland XP: DSP echo delay time (31xx)
+  DIV_CMD_XP_DSP_FEEDBACK, // (0-255) Roland XP: DSP echo feedback (32xx)
+  DIV_CMD_XP_DSP_MIX, // (0-255) Roland XP: DSP echo wet mix (33xx)
+  DIV_CMD_XP_CUTOFF_SLIDE, // (value, direction) Roland XP: TVF cutoff slide per tick (1Bxx up / 1Cxx down)
 
   DIV_CMD_RAM_LOAD_ADDR, // (offset, byte)
   DIV_CMD_RAM_LOAD, // (sample, byte)
@@ -1332,6 +1364,13 @@ class DivDispatch {
      * used in register dump exports.
      */
     virtual void softReset();
+
+    /**
+     * the song looped back to the first order. DivEngine::reset() is not
+     * called on this path, so a platform that lets the pattern change chip
+     * state has to undo it here.
+     */
+    virtual void onSongLoop();
 
     /**
      * send a command to this dispatch.

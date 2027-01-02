@@ -14,6 +14,7 @@ endif()
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+
 set(CMAKE_PROJECT_VERSION_MAJOR 0)
 set(CMAKE_PROJECT_VERSION_MINOR 6)
 set(CMAKE_PROJECT_VERSION_PATCH 8)
@@ -111,6 +112,7 @@ else()
 endif()
 
 option(BUILD_GUI "Build the tracker (disable to build only a headless player)" ${BUILD_GUI_DEFAULT})
+option(BUILD_XPDSPASM_TEST "Build the standalone XP DSP assembler unit test" OFF)
 option(WITH_LOCALE "Use libintl for language support" ${WITH_LOCALE_DEFAULT})
 option(USE_RTMIDI "Build with MIDI support using RtMidi." ${USE_RTMIDI_DEFAULT})
 option(USE_SDL2 "Build with SDL2. Required to build with GUI." ${USE_SDL2_DEFAULT})
@@ -764,6 +766,17 @@ src/engine/platform/sound/snes/SPC_DSP.cpp
 
 src/engine/platform/sound/ga20/iremga20.cpp
 
+src/engine/platform/sound/gp/gp.cpp
+src/engine/platform/sound/gp/gp_effects.cpp
+
+src/engine/platform/sound/la32/la32.cpp
+src/engine/platform/sound/lp/lp.cpp
+src/engine/platform/sound/xp/xp.cpp
+src/engine/platform/sound/xp/xp_host.cpp
+src/engine/platform/sound/xp/xp_voice.cpp
+src/engine/platform/sound/xp/xp_dsp.cpp
+src/engine/platform/sound/xp/xp_dsp_naive.cpp
+src/engine/platform/sound/xp/xp_dsp_program.cpp
 src/engine/platform/sound/sm8521.c
 
 src/engine/platform/sound/supervision.c
@@ -828,6 +841,7 @@ src/engine/config.cpp
 src/engine/configEngine.cpp
 src/engine/dispatchContainer.cpp
 src/engine/engine.cpp
+src/engine/xpdspasm.cpp
 src/engine/export.cpp
 src/engine/exportDef.cpp
 src/engine/fileOpsIns.cpp
@@ -852,7 +866,6 @@ src/engine/vgmOps.cpp
 src/engine/s98Ops.cpp
 
 src/engine/platform/abstract.cpp
-src/engine/platform/opn.cpp
 src/engine/platform/sms.cpp
 src/engine/platform/opll.cpp
 src/engine/platform/gb.cpp
@@ -862,6 +875,7 @@ src/engine/platform/nes.cpp
 src/engine/platform/c64.cpp
 src/engine/platform/arcade.cpp
 src/engine/platform/tx81z.cpp
+src/engine/platform/opn.cpp
 src/engine/platform/ym2203.cpp
 src/engine/platform/ym2608.cpp
 src/engine/platform/ym2610.cpp
@@ -905,6 +919,10 @@ src/engine/platform/rf5c68.cpp
 src/engine/platform/snes.cpp
 src/engine/platform/k007232.cpp
 src/engine/platform/ga20.cpp
+src/engine/platform/gp.cpp
+src/engine/platform/la32.cpp
+src/engine/platform/lp.cpp
+src/engine/platform/xp.cpp
 src/engine/platform/sm8521.cpp
 src/engine/platform/supervision.cpp
 src/engine/platform/scvtone.cpp
@@ -1006,6 +1024,11 @@ src/gui/insEdit/ga20.cpp
 src/gui/insEdit/gbadma.cpp
 src/gui/insEdit/gbaminmod.cpp
 src/gui/insEdit/gb.cpp
+src/gui/insEdit/gp.cpp
+src/gui/insEdit/la32.cpp
+src/gui/insEdit/lp.cpp
+src/gui/insEdit/xp.cpp
+src/gui/xpDspEdit.cpp
 src/gui/insEdit/k007232.cpp
 src/gui/insEdit/k053260.cpp
 src/gui/insEdit/klattsch.cpp
@@ -1440,6 +1463,26 @@ if (WIN32 AND CONSOLE_SUBSYSTEM)
   list(APPEND DEPENDENCIES_DEFINES "TA_SUBSYSTEM_CONSOLE")
 endif()
 
+# the gearmulator XP core needs C++17 (std::clamp etc.); spell the
+# flag for the compiler in use (per-source CXX_STANDARD is not
+# honored by every generator, and MSVC ignores -std=... outright).
+# The files also skip the project PCH: MSVC rejects a per-file
+# /std level that differs from the precompiled header's (C2855).
+if (MSVC)
+  set(XP_STD_OPTION /std:c++17)
+else()
+  set(XP_STD_OPTION -std=c++17)
+endif()
+set_source_files_properties(
+src/engine/platform/sound/xp/xp.cpp
+src/engine/platform/sound/xp/xp_host.cpp
+src/engine/platform/sound/xp/xp_voice.cpp
+src/engine/platform/sound/xp/xp_dsp.cpp
+src/engine/platform/sound/xp/xp_dsp_naive.cpp
+src/engine/platform/sound/xp/xp_dsp_program.cpp
+src/engine/platform/xp.cpp
+PROPERTIES COMPILE_OPTIONS "${XP_STD_OPTION}" SKIP_PRECOMPILE_HEADERS ON)
+
 if (MAKE_BUNDLE)
   set(FURNACE Furnace)
 else()
@@ -1452,6 +1495,18 @@ elseif(WIN32 AND NOT CONSOLE_SUBSYSTEM)
   add_executable(${FURNACE} WIN32 ${USED_SOURCES})
 else()
   add_executable(${FURNACE} ${USED_SOURCES})
+endif()
+
+# Standalone unit-test runner for the XP DSP assembler. Pure-function
+# port; no DivEngine dep, so it links against just the assembler TU.
+# Opt-in via -DBUILD_XPDSPASM_TEST=ON (BUILD_TESTS is force-cleared
+# by the vendored-FFTW path, so it cannot be used here).
+if (BUILD_XPDSPASM_TEST)
+  add_executable(xpdspasm_test
+    test/xp/xpdspasm_test.cpp
+    src/engine/xpdspasm.cpp
+  )
+  target_compile_features(xpdspasm_test PRIVATE cxx_std_17)
 endif()
 
 if (MAKE_BUNDLE AND NOT FORCE_APPLE_BIN)

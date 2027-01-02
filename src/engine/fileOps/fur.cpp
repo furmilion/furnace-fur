@@ -1765,6 +1765,30 @@ bool DivEngine::loadFur(unsigned char* file, size_t len, int variantID) {
       }
     }
 
+    // Roland XP effects DSP program sources (per-system flags).
+    // DivConfig is line-based (key=value), so the sources are stored
+    // with newlines/backslashes escaped and restored here. Slot 0
+    // keeps the legacy xpDspSource key; slots 1..253 are xpDspSrcN.
+    auto xpDspUnescape=[](const String& raw) {
+      String unescaped;
+      for (size_t k=0; k<raw.size(); k++) {
+        if (raw[k]=='\\' && k+1<raw.size()) {
+          if (raw[k+1]=='n') { unescaped+='\n'; k++; continue; }
+          if (raw[k+1]=='\\') { unescaped+='\\'; k++; continue; }
+        }
+        unescaped+=raw[k];
+      }
+      return unescaped;
+    };
+    for (int i=0; i<ds.systemLen; i++) {
+      if (ds.system[i]!=DIV_SYSTEM_XP) continue;
+      for (int slot=0; slot<254; slot++) {
+        String key=(slot==0)?"xpDspSource":("xpDspSrc"+fmt::sprintf("%d",slot));
+        String raw=ds.systemFlags[i].getString(key,"");
+        if (!raw.empty()) ds.xpDspSources[slot]=xpDspUnescape(raw);
+      }
+    }
+
     // read asset directories
     if (ds.version>=156) {
       logD("reading asset directories...");
@@ -2746,6 +2770,29 @@ SafeWriter* DivEngine::saveFur(bool notPrimary) {
   for (size_t i=0; i<song.subsong.size(); i++) {
     subSongPtr.push_back(w->tell());
     song.subsong[i]->putData(w,song.chans);
+  }
+
+  // Roland XP effects DSP program sources, serialized as part of
+  // the existing per-chip flags block - no song format change
+  // needed. Slot 0 keeps the legacy xpDspSource key so older builds
+  // still see program 1.
+  for (int i=0; i<song.systemLen; i++) {
+    if (song.system[i]!=DIV_SYSTEM_XP) continue;
+    for (int slot=0; slot<254; slot++) {
+      String key=(slot==0)?"xpDspSource":("xpDspSrc"+fmt::sprintf("%d",slot));
+      if (song.xpDspSources[slot].empty()) {
+        song.systemFlags[i].remove(key);
+      } else {
+        // escape for the line-based DivConfig (see the load side)
+        String escaped;
+        for (char c : song.xpDspSources[slot]) {
+          if (c=='\\') escaped+="\\\\";
+          else if (c=='\n') escaped+="\\n";
+          else escaped+=c;
+        }
+        song.systemFlags[i].set(key,escaped);
+      }
+    }
   }
 
   /// CHIP FLAGS

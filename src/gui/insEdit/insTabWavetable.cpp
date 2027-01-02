@@ -92,6 +92,10 @@ void FurnaceGUI::insTabWavetable(DivInstrument* ins)
         wavePreviewLen=ins->amiga.waveLen+1;
         wavePreviewHeight=255;
         break;
+      case DIV_INS_LA32:
+        wavePreviewLen=256;
+        wavePreviewHeight=255;
+        break;
       case DIV_INS_SID3:
         wavePreviewLen=256;
         wavePreviewHeight=255;

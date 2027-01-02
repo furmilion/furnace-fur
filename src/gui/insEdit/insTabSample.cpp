@@ -145,7 +145,11 @@ void FurnaceGUI::insTabSample(DivInstrument* ins) {
         ins->type==DIV_INS_SU ||
         ins->type==DIV_INS_NDS ||
         ins->type==DIV_INS_SUPERVISION ||
-        ins->type==DIV_INS_SID3) {
+        ins->type==DIV_INS_SID3 ||
+        ins->type==DIV_INS_LA32) {
+      // note: DIV_INS_GP, DIV_INS_LP and DIV_INS_XP are pure sample players - the
+      // checkbox is hidden for them and their platforms always play
+      // the sample (the useSample flag is not consulted)
       P(ImGui::Checkbox(_("Use sample"),&ins->amiga.useSample));
       if (ins->type==DIV_INS_X1_010) {
         if (ImGui::InputInt(_("Sample bank slot##BANKSLOT"),&ins->x1_010.bankSlot,1,4)) { PARAMETER

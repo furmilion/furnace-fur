@@ -473,16 +473,48 @@ void FurnaceGUI::drawSampleWarning(DivSample* sample, int index, String &warnLoo
         SAMPLE_WARN(warnLength,_("MultiPCM: maximum sample length is 65535"));
       }
       break;
+    case DIV_SYSTEM_GP:
+      if (sample->samples>1015792) {
+        SAMPLE_WARN(warnLength,_("GP: maximum sample length is 1015792"));
+      }
+      break;
+    case DIV_SYSTEM_XP: {
+      // mirror the XP packer's per-bank fit test (1 MiB bank minus
+      // the 32 KiB delta-scalar table): depth-17 samples pack as
+      // FCE unless oversize, in which case they fall back to LDPCM
+      bool xpLoop = sample->loop && sample->loopStart>=0 && sample->loopEnd>sample->loopStart && (unsigned int)sample->loopEnd<=sample->samples;
+      unsigned int xpLe = xpLoop ? (unsigned int)sample->loopEnd : sample->samples;
+      unsigned int xpLdpcmTotal = !xpLoop ? xpLe+4 : (sample->loopMode==DIV_SAMPLE_LOOP_PINGPONG ? xpLe : xpLe+12);
+      const unsigned int xpBankData = 0x100000-0x8000;
+      if (sample->depth==DIV_SAMPLE_DEPTH_FCE_DPCM) {
+        unsigned int xpFceTotal = !xpLoop ? xpLe+80 : (sample->loopMode==DIV_SAMPLE_LOOP_BACKWARD ? xpLe+48 : (sample->loopMode==DIV_SAMPLE_LOOP_PINGPONG ? xpLe : xpLe+56));
+        if (xpFceTotal>xpBankData && xpLdpcmTotal<=xpBankData) {
+          SAMPLE_WARN(warnLength,_("XP: FCE sample too long, packing as LDPCM"));
+        } else if (xpLdpcmTotal>xpBankData) {
+          SAMPLE_WARN(warnLength,_("XP: maximum FCE sample length is 1015792"));
+        }
+      } else if (xpLdpcmTotal>xpBankData) {
+        SAMPLE_WARN(warnLength,_("XP: sample too long"));
+      }
+      break;
+    }
+    case DIV_SYSTEM_LA32:
+	  if (sample->loop) {
+        if (sample->loopStart!=0 || sample->loopEnd!=(int)(sample->samples)) {
+          SAMPLE_WARN(warnLoopPos,_("LA32: loop point ignored (may only loop entire sample)"));
+        }
+	  }
+      break;
     default:
       break;
   }
-  if (system!=DIV_SYSTEM_PCM_DAC) {
+  if (system!=DIV_SYSTEM_PCM_DAC && system!=DIV_SYSTEM_GP && system!=DIV_SYSTEM_LP && system!=DIV_SYSTEM_XP) {
     if (system==DIV_SYSTEM_ES5506) {
       if (sample->loopMode==DIV_SAMPLE_LOOP_BACKWARD) {
         SAMPLE_WARN(warnLoopMode,_("ES5506: backward loop mode isn't supported"));
       }
     } else if (sample->loopMode!=DIV_SAMPLE_LOOP_FORWARD) {
-      SAMPLE_WARN(warnLoopMode,_("backward/ping-pong only supported in Generic PCM DAC\nping-pong also on ES5506"));
+      SAMPLE_WARN(warnLoopMode,_("backward/ping-pong only supported in Generic PCM DAC\nping-pong also on ES5506\nbackward/ping-pong also on GP\nbackward/ping-pong also on LP\nbackward/ping-pong also on XP"));
     }
   }
 
@@ -690,9 +722,12 @@ void FurnaceGUI::drawSampleEdit() {
           REFRESH_SAMPLE
         }
         popWarningColor();
-        if (ImGui::IsItemHovered() && (!warnLoop.empty() || sample->depth==DIV_SAMPLE_DEPTH_BRR)) {
+        if (ImGui::IsItemHovered() && (!warnLoop.empty() || sample->depth==DIV_SAMPLE_DEPTH_BRR || sample->depth==DIV_SAMPLE_DEPTH_FCE_DPCM)) {
           if (sample->depth==DIV_SAMPLE_DEPTH_BRR) {
             SAMPLE_WARN(warnLoop,_("changing the loop in a BRR sample may result in glitches!"));
+          }
+          if (sample->depth==DIV_SAMPLE_DEPTH_FCE_DPCM) {
+            SAMPLE_WARN(warnLoop,_("changing the loop in an FCE-DPCM sample may result in glitches!"));
           }
           ImGui::SetTooltip("%s",warnLoop.c_str());
         }

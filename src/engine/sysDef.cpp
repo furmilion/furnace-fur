@@ -2853,6 +2853,100 @@ void DivEngine::registerSystems() {
     }
   );
 
+  // Roland GP effect handlers. IDs 11xx/12xx follow the QSound convention
+  // (11xx sets the per-channel send into the chip's effect section) and the
+  // SC-55's adjacent CC91 (reverb send) / CC93 (chorus send).
+  // 13xx-18xx are the per-voice TVF controls (the C64 in this tracker uses
+  // 13xx for resonance and 14xx for the filter mode; here 13xx is the cutoff
+  // level and 14xx carries the damping and the lowpass/highpass tap bit).
+  EffectHandlerMap gpEffectHandlerMap={
+      {0x11, {DIV_CMD_GP_REVERB_SEND, _("11xx: Set reverb send level (00 to FF)")}},
+      {0x12, {DIV_CMD_GP_CHORUS_SEND, _("12xx: Set chorus send level (00 to FF)")}},
+      {0x13, {DIV_CMD_GP_CUTOFF, _("13xx: Set filter cutoff level (00 to FF)")}},
+      {0x14, {DIV_CMD_GP_DAMPING, _("14xx: Set filter damping (0 to 7F, 0 = self-oscillation) and type (bit 7: 0 = lowpass; 1 = highpass)")}},
+      {0x15, {DIV_CMD_GP_CUTOFF_RAMP_SPEED, _("15xx: Set filter ramp speed (00 to FF)")}},
+      {0x16, {DIV_CMD_GP_CUTOFF_RAMP_TARGET, _("16xx: Set filter ramp target (00 to FF; sweeps while a ramp is running, sets directly when idle)")}},
+      {0x17, {DIV_CMD_GP_VOLUME_RAMP_SPEED, _("17xx: Set volume ramp speed (00 to FF)")}},
+      {0x18, {DIV_CMD_GP_VOLUME_RAMP_TARGET, _("18xx: Set volume ramp target (00 to FF; sweeps while a ramp is running, sets directly when idle)")}},
+      {0x1B, {DIV_CMD_GP_CUTOFF_SLIDE, _("1Bxx: Filter cutoff slide up"), effectVal, constVal<1>}},
+      {0x1C, {DIV_CMD_GP_CUTOFF_SLIDE, _("1Cxx: Filter cutoff slide down"), effectVal, constVal<-1>}},
+      {0x19, {DIV_CMD_GP_DSP_REG_SEL, _("19xx: Select DSP effect register byte (00-17 fxa, 18-2F fxb, 30-47 dac, 48-5F lfo, 60-68 chorus line)")}},
+      {0x1A, {DIV_CMD_GP_DSP_REG_VAL, _("1Axx: Write value to the selected DSP effect register byte (even index = low byte, odd = high byte)")}},
+  };
+
+  sysDefs[DIV_SYSTEM_GP]=new DivSysDef(
+    _("Roland GP"), NULL, 0x200, 0, 28, 1, 28,
+    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_FCE_DPCM), 0, 0, DIV_SYSTEM_NULL,
+    _("the Toshiba TC24SC201AF tone generator at the heart of the Roland SC-55 family, also debuted in JV-880.\n28 channels of DPCM sample playback with a filter and a reverb/chorus section."),
+    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_GP,DIV_INS_AMIGA>),
+    gpEffectHandlerMap
+  );
+
+  // Roland LA32 effect handlers (20xx-29xx): per-partial mode, pulse
+  // width, manual ramp rate/target for both ramps, cutoff, resonance,
+  // output pair and ring modulation.
+  EffectHandlerMap la32EffectHandlerMap={
+      {0x20, {DIV_CMD_LA32_MODE, _("20xx: Set mode (00: square; 01: sawtooth; 03: wavetable)")}},
+      {0x21, {DIV_CMD_LA32_PULSE_WIDTH, _("21xx: Set pulse width (00 to FF)")}},
+      {0x22, {DIV_CMD_LA32_RAMP_B_RATE, _("22xx: Set amplitude ramp: bits 0..6 speed, bit 7 direction")}},
+      {0x23, {DIV_CMD_LA32_RAMP_B_TARGET, _("23xx: Set amplitude ramp target level (00 to FF)")}},
+      {0x24, {DIV_CMD_LA32_RAMP_A_RATE, _("24xx: Set filter ramp: bits 0..6 speed, bit 7 direction")}},
+      {0x25, {DIV_CMD_LA32_RAMP_A_TARGET, _("25xx: Set filter ramp target level (00 to FF)")}},
+      {0x26, {DIV_CMD_LA32_CUTOFF, _("26xx: Set cutoff (00 to FF)")}},
+      {0x27, {DIV_CMD_LA32_RESONANCE, _("27xx: Set resonance (bits 0-4: 00 to 1F) and resonance decay (bits 5-7)")}},
+      {0x28, {DIV_CMD_LA32_OUTPUT_PAIR, _("28xx: Set output pair (00 to 03)")}},
+      {0x29, {DIV_CMD_LA32_RING, _("29xx: Ring modulation (00: off; 01: on)")}},
+      {0x2a, {DIV_CMD_LA32_PW_SLIDE, _("2Axx: Pulse width slide up"), effectVal, constVal<1>}},
+      {0x2b, {DIV_CMD_LA32_PW_SLIDE, _("2Bxx: Pulse width slide down"), effectVal, constVal<-1>}},
+      {0x2c, {DIV_CMD_LA32_CUTOFF_SLIDE, _("2Cxx: Filter cutoff slide up"), effectVal, constVal<1>}},
+      {0x2d, {DIV_CMD_LA32_CUTOFF_SLIDE, _("2Dxx: Filter cutoff slide down"), effectVal, constVal<-1>}},
+  };
+
+  sysDefs[DIV_SYSTEM_LA32]=new DivSysDef(
+    _("Roland LA32"), NULL, 0x201, 0, 32, 1, 32,
+    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_LA32), 0, 0, DIV_SYSTEM_NULL,
+    _("the Roland LA32 (Fujitsu MB87136A) partial synthesizer of the MT-32 family.\n32 synth partials (square/sawtooth/sample) with two envelope ramps each."),
+    DivChanDefFunc(stockChanDef<DIV_CH_PULSE,DIV_INS_LA32>),
+    la32EffectHandlerMap
+  );
+
+  // Roland LP effect handlers (2Exx/2Fxx): manual volume envelope
+  // rate/target (single envelope per voice - the LA32 ramp recipe).
+  EffectHandlerMap lpEffectHandlerMap={
+      {0x2e, {DIV_CMD_LP_ENV_RATE, _("2Exx: Set envelope rate (00 to FF; 00 = hold, FF = snap)")}},
+      {0x2f, {DIV_CMD_LP_ENV_TARGET, _("2Fxx: Set envelope target level (00 to FF)")}},
+  };
+
+  sysDefs[DIV_SYSTEM_LP]=new DivSysDef(
+    _("Roland LP"), NULL, 0x202, 0, 32, 1, 32,
+    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT), 0, 0, DIV_SYSTEM_NULL,
+    _("the Roland LP PCM sound engine (Fujitsu MB87419 + MB87420) of the U-110/U-220, CM-32P/CM-64, R-8M and D-70.\n32 voices of DPCM sample playback, each with its own volume envelope."),
+    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_LP>),
+    lpEffectHandlerMap
+  );
+
+  // Roland XP effect handlers: DSP sends (11xx/12xx), TVF cutoff
+  // slides (1Bxx/1Cxx) and the effects DSP program selectors
+  // (30xx-33xx).
+  EffectHandlerMap xpEffectHandlerMap={
+      {0x11, {DIV_CMD_XP_SEND_C, _("11xx: Set DSP send C level (00 to FF)")}},
+      {0x12, {DIV_CMD_XP_SEND_D, _("12xx: Set DSP send D level (00 to FF)")}},
+      {0x30, {DIV_CMD_XP_DSP_TYPE, _("30xx: Set DSP effect (00: bypass/nothing; 01: built-in echo; 02-FF: custom program 1-254)")}},
+      {0x31, {DIV_CMD_XP_DSP_TIME, _("31xx: Set DSP echo time (00 to FF)")}},
+      {0x32, {DIV_CMD_XP_DSP_FEEDBACK, _("32xx: Set DSP echo feedback (00 to FF)")}},
+      {0x33, {DIV_CMD_XP_DSP_MIX, _("33xx: Set DSP echo wet mix (00 to FF)")}},
+      {0x1B, {DIV_CMD_XP_CUTOFF_SLIDE, _("1Bxx: TVF cutoff slide up"), effectVal, constVal<1>}},
+      {0x1C, {DIV_CMD_XP_CUTOFF_SLIDE, _("1Cxx: TVF cutoff slide down"), effectVal, constVal<-1>}},
+  };
+
+  sysDefs[DIV_SYSTEM_XP]=new DivSysDef(
+    _("Roland XP"), NULL, 0x203, 0, 64, 1, 64,
+    false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_FCE_DPCM)|(1U<<DIV_SAMPLE_DEPTH_LDPCM), 0, 0, DIV_SYSTEM_NULL,
+    _("the Roland XP PCM sound engine of the SC-88, JV-x080 and XV-3080: 64 voices of DPCM sample playback with per-voice pitch, filter and amplitude envelopes and a programmable effects DSP."),
+    DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_XP>),
+    xpEffectHandlerMap
+  );
+
   sysDefs[DIV_SYSTEM_PWM]=new DivSysDef(
     _("32X PWM"), NULL, 0xdd, 0, 1, 1, 2,
     false, true, 0x151, false, 1U<<DIV_SAMPLE_DEPTH_16BIT, 0, 256, DIV_SYSTEM_NULL,
@@ -2860,6 +2954,94 @@ void DivEngine::registerSystems() {
     DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_AMIGA,DIV_INS_NULL,DIV_CHFLAG_NO_VOLUME>),
     {}
   );
+
+/*
+  EffectHandlerMap scspEffectHandlerMap={
+    {0x11, {DIV_CMD_SCSP_LFO_FREQ,    _("11xx: Set LFO frequency (00 to 1F)"),    effectValAnd<0x1f>}},
+    {0x12, {DIV_CMD_SCSP_PLFO_DEPTH,  _("12xx: Set pitch LFO depth (00 to 07)"),  effectValAnd<0x07>}},
+    {0x13, {DIV_CMD_SCSP_ALFO_DEPTH,  _("13xx: Set amp LFO depth (00 to 07)"),    effectValAnd<0x07>}},
+    {0x14, {DIV_CMD_SCSP_KRS,         _("14xx: Set key-rate scaling (00 to 0F)"), effectValAnd<0x0f>}},
+    {0x16, {DIV_CMD_SCSP_DSP_SEND,    _("16xx: Set DSP send level (00 to 07)"),   effectValAnd<0x07>}},
+    {0x17, {DIV_CMD_SCSP_DSP_PAN,     _("17xx: Set DSP pan (00 to 1F)"),          effectValAnd<0x1f>}},
+    {0x18, {DIV_CMD_SCSP_DIRECT_SEND, _("18xx: Set direct send level (00 to 07)"),effectValAnd<0x07>}},
+    //{0x19, {DIV_CMD_SCSP_DIRECT_PAN,  _("19xx: Set direct pan (00 to 1F)"),       effectValAnd<0x1f>}},
+    // FM-mode performance tweaks (Furnace-only — not preserved by SEQ export).
+    // Per-op TL fills 0x20..0x3F (one code per op, full 8-bit value), and
+    // per-op MDL uses two xy-packed codes 0x40 (ops 1..16) / 0x41 (ops
+    // 17..32) — both are inserted below since the op-index in the
+    // constVal<> binding has to be patched in via a lambda capture.
+    //{0x43, {DIV_CMD_SCSP_FEEDBACK,    _("43xx: Set self-feedback amount (00 to 0F)"), effectValAnd<0x0f>}},
+    {0x42, {DIV_CMD_SCSP_SLOT_MOD_IN_X, _("42xx: Set slot modulation input X (00 to 1F for current sample, 20 to 3F for latest sample)"),effectValAnd<0x3F>}},
+	{0x43, {DIV_CMD_SCSP_SLOT_MOD_IN_X, _("43xx: Set slot modulation input Y (00 to 1F for current sample, 20 to 3F for latest sample)"),effectValAnd<0x3F>}},
+
+  };
+  // Per-op TL: 0x20..0x3F → ops 1..32. EffectHandler stores plain function
+  // pointers, so we materialize 32 distinct constVal<> instantiations into
+  // a table and reuse them. Descriptions are static-storage strings since
+  // EffectHandler::description is `const char*`.
+  static EffectValConversion* const scspOpIdxTable[32]={
+    constVal<0>,  constVal<1>,  constVal<2>,  constVal<3>,
+    constVal<4>,  constVal<5>,  constVal<6>,  constVal<7>,
+    constVal<8>,  constVal<9>,  constVal<10>, constVal<11>,
+    constVal<12>, constVal<13>, constVal<14>, constVal<15>,
+    constVal<16>, constVal<17>, constVal<18>, constVal<19>,
+    constVal<20>, constVal<21>, constVal<22>, constVal<23>,
+    constVal<24>, constVal<25>, constVal<26>, constVal<27>,
+    constVal<28>, constVal<29>, constVal<30>, constVal<31>,
+  };
+  static const char* const scspOpTLDesc[32]={
+    _("20xx: Set op 1 TL (00=loudest, FF=silent)"),
+    _("21xx: Set op 2 TL"),  _("22xx: Set op 3 TL"),  _("23xx: Set op 4 TL"),
+    _("24xx: Set op 5 TL"),  _("25xx: Set op 6 TL"),  _("26xx: Set op 7 TL"),
+    _("27xx: Set op 8 TL"),  _("28xx: Set op 9 TL"),  _("29xx: Set op 10 TL"),
+    _("2Axx: Set op 11 TL"), _("2Bxx: Set op 12 TL"), _("2Cxx: Set op 13 TL"),
+    _("2Dxx: Set op 14 TL"), _("2Exx: Set op 15 TL"), _("2Fxx: Set op 16 TL"),
+    _("30xx: Set op 17 TL"), _("31xx: Set op 18 TL"), _("32xx: Set op 19 TL"),
+    _("33xx: Set op 20 TL"), _("34xx: Set op 21 TL"), _("35xx: Set op 22 TL"),
+    _("36xx: Set op 23 TL"), _("37xx: Set op 24 TL"), _("38xx: Set op 25 TL"),
+    _("39xx: Set op 26 TL"), _("3Axx: Set op 27 TL"), _("3Bxx: Set op 28 TL"),
+    _("3Cxx: Set op 29 TL"), _("3Dxx: Set op 30 TL"), _("3Exx: Set op 31 TL"),
+    _("3Fxx: Set op 32 TL"),
+  };
+  for (int i=0; i<32; i++) {
+    scspEffectHandlerMap.emplace(0x20+i, EffectHandler(
+      DIV_CMD_SCSP_OP_TL, scspOpTLDesc[i], scspOpIdxTable[i], effectVal));
+  }
+  // Per-op MDL: 0x40 covers ops 1..16, 0x41 covers ops 17..32. Format xy:
+  // x = op within the half (1..16), y = mdl 0..F. So 4017 = op 1 MDL 7;
+  // 4117 = op 17 (op 1 of high half) MDL 7. x=0 is rejected (no all-ops
+  // support yet — reuse a future code if/when needed).
+  scspEffectHandlerMap.emplace(0x40, EffectHandler(
+    DIV_CMD_SCSP_OP_MDL,
+    _("40xy: Set MDL of op x (1-16) to y (0-F)"),
+    effectOpValNoZero<16>, effectValAnd<0x0f>));
+	
+  scspEffectHandlerMap.emplace(0x41, EffectHandler(
+    DIV_CMD_SCSP_OP_MDL,
+    _("41xy: Set MDL of op x+16 to y (0-F)"),
+    [](unsigned char,unsigned char val) -> int {
+      int x=(val>>4)&0xF;
+      if (x<1 || x>16) throw DivDoNotHandleEffect();
+      return x-1+16;
+    },
+	
+    effectValAnd<0x0f>));
+
+  sysDefs[DIV_SYSTEM_SCSP]=new DivSysDef(
+    _("Yamaha YMF292 (SCSP)"), NULL, 0xda, 0, 32, 32, 32,
+    true, false, 0, false, (1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_8BIT), 0, 0,
+    _("yes. that one. Saturn Custom Sound Processor. 32 slots, sample-based with FM synthesis via wavetable RAM, and armed with an on-chip programmable DSP. used in the Sega Saturn."),
+    DivChanDefFunc([](unsigned short ch) -> DivChanDef {
+      return DivChanDef(
+        fmt::sprintf(_("Slot %d"),ch+1),
+        fmt::sprintf("S%d",ch+1),
+        DIV_CH_FM,
+        DIV_INS_YMF292
+      );
+    }),
+    scspEffectHandlerMap
+  );
+*/
 
   sysDefs[DIV_SYSTEM_DUMMY]=new DivSysDef(
     _("Dummy System"), NULL, 0xfd, 0, 8, 1, 128,
@@ -2912,6 +3094,14 @@ void DivEngine::registerSystems() {
       sysFileMapDMF[sysDefs[i]->id_DMF]=(DivSystem)i;
     }
   }
+
+  // legacy Roland system IDs (0xea..0xed, used before the systems moved
+  // to the 0x200+ range): keep old modules loading. Only fills free
+  // slots, so an upstream system that one day claims these IDs wins.
+  if (sysFileMapFur.find(0xea)==sysFileMapFur.end()) sysFileMapFur[0xea]=DIV_SYSTEM_GP;
+  if (sysFileMapFur.find(0xeb)==sysFileMapFur.end()) sysFileMapFur[0xeb]=DIV_SYSTEM_LA32;
+  if (sysFileMapFur.find(0xec)==sysFileMapFur.end()) sysFileMapFur[0xec]=DIV_SYSTEM_LP;
+  if (sysFileMapFur.find(0xed)==sysFileMapFur.end()) sysFileMapFur[0xed]=DIV_SYSTEM_XP;
 
   systemsRegistered=true;
 }

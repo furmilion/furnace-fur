@@ -534,6 +534,7 @@ DivSample* DivEngine::sampleFromFileRaw(const char* path, DivSampleDepth depth, 
     case DIV_SAMPLE_DEPTH_8BIT:
     case DIV_SAMPLE_DEPTH_MULAW:
     case DIV_SAMPLE_DEPTH_C219:
+    case DIV_SAMPLE_DEPTH_LDPCM: // 1 stored byte per sample
       samples=lenDivided;
       break;
     case DIV_SAMPLE_DEPTH_BRR:
@@ -543,6 +544,7 @@ DivSample* DivEngine::sampleFromFileRaw(const char* path, DivSampleDepth depth, 
       samples=(2+(lenDivided*2))/3;
       break;
     case DIV_SAMPLE_DEPTH_16BIT:
+    case DIV_SAMPLE_DEPTH_LA32: // 2 stored bytes per sample
       samples=(lenDivided+1)/2;
       break;
     default:

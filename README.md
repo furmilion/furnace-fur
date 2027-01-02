@@ -1,184 +1,63 @@
-# Furnace (chiptune tracker)
+# What
 
-![screenshot](papers/screenshot3.png)
+This branch adds following stuff:
+- Roland GP, 28-voice sample player with built-in DSP, used in SC-55, its variations and JV-880
+- Roland XP, 64-voice sample player used in SC-88 series and JV-1080 and JV-2080
+- Roland EP (not yet started), 32-voice sample player used in JD-990
+- Roland LP, 32-voice sample player used in U-110/U-220, CM-32P, CM-64, R-8M and D-70
+- Roland LA32, a 32-voice sample player and subtractive synth used in MT-32, CM-32L, and CM-64
 
-the biggest multi-system chiptune tracker ever made!
+For more detailed info, check [chips.md](chips.md).
 
-[mini-site](https://tildearrow.org/furnace/) | [downloads](#downloads) | [installation](#installation) | [Unix/Linux packages](#packages)
+## Some basic info on the mentioned sound boxes
 
-[documentation/discussion/help](#quick-references) | [developer info](#developer-info)
+### Roland MT-32
+Is a pre-GM MIDI sound module, and thus has a pretty differing patch set from GM, although some have made its way there.
+Additionally, its patch set is completely reprogrammable, of which games took advantage and put custom designed sounds there.
 
----
-## downloads
+At the core uses the LA32 chip that provides that rich programmability.
 
-check out the [Releases](https://github.com/tildearrow/furnace/releases) page. available for Windows, macOS and Linux.
+CM-32L is essentially a variant of that box.
 
-for other operating systems, you may [build the source](#developer-info).
+### Roland CM-64
+Non-GM sound module that basically combines CM-32L and CM-32P in one shell.
+Combines LA32 with LP.
 
-[see here](https://nightly.link/tildearrow/furnace/workflows/build/master) for the latest unstable build.
+### Roland Sound Canvas
 
-## installation
+The first module in the line of the Sound Canvases was the SC-55.
+Nothing much can be said about it, aside of it being a GM/GS synth
+with filters, DSP effects and a 3-megabyte sound set. It was armed with GP chip for that.
+JV-880 and JD-800 also use it as its sound source.
 
-- **Windows:** extract the .zip into a new directory for Furnace (or one you've created before). make a shortcut for `furnace.exe` if you wish.
-- **macOS:**  drag `Furnace` into the Applications directory (or the folder of your choice). drag everything else into a separate directory.
-  - when opening Furnace for the first time, make sure to right-click the Furnace app icon and then select Open.
-- **Linux/other:** instructions should be similar to Windows, unless you decide to install using your package manager (see [Unix/Linux packages](#packages)).
+Later revision, SC-55mkII, used GP4, an enhanced version of GP at a slightly higher clock rate.
 
-## features
+SC-88, coming right after SC-55mkII was a moderate upgrade in sound quality
+and a giant jump in its sound source's complexity. SC-88 and onwards
+at its core use the enhanced XP chip, which provides larger address space, more sounds at once
+and a better DSP. This chip was so good it even was used in JV-x080 series, and XV-3080.
 
-- a large selection of sound chips:
-  - Yamaha FM chips:
-    - YM2151 (OPM)
-    - YM2203 (OPN)
-    - YM2413 (OPLL)
-    - YM2414 (OPZ) used in Yamaha TX81Z
-    - YM2608 (OPNA) used in PC-98
-    - YM2610 (OPNB) used in Neo Geo
-    - YM2610B (OPNB2)
-    - YM2612 (OPN2) used in Sega Genesis and FM Towns
-    - YM3526 (OPL) used in C64 Sound Expander
-    - YM3812 (OPL2)
-    - YMF262 (OPL3) with full 4-op support!
-    - YMF278 (OPL4) including sample channels
-    - Y8950 (OPL with ADPCM)
-  - ESS ESFM (like OPL3 but with more features)
-  - square wave chips:
-    - AY-3-8910/YM2149(F) used in several computers and game consoles
-    - Commodore VIC used in the VIC-20
-    - Microchip AY8930
-    - TI SN76489 used in Sega Master System, BBC Micro, and many others
-    - PC Speaker
-    - Philips SAA1099 used in SAM Coupé
-    - OKI MSM5232 used in some arcade boards
-  - sample chips:
-    - SNES
-    - Amiga
-    - SegaPCM - all 16 channels
-    - Capcom QSound
-    - Yamaha YMZ280B (PCMD8)
-    - Ricoh RF5C68 used in Sega CD and FM Towns
-    - OKI MSM6258 and MSM6295
-    - Konami K007232
-    - Konami K053260
-    - Irem GA20
-    - Ensoniq ES5506
-    - Namco C140
-    - Namco C219
-  - wavetable chips:
-    - HuC6280 used in PC Engine
-    - Konami Bubble System WSG
-    - Konami SCC/SCC+
-    - Namco arcade chips (WSG/C15/C30)
-    - WonderSwan
-    - Seta/Allumer X1-010
-    - Sharp SM8521 used in Tiger Game.com
-  - NES (Ricoh 2A03/2A07), with additional expansion sound support:
-    - Konami VRC6
-    - Konami VRC7
-    - MMC5
-    - Famicom Disk System
-    - Sunsoft 5B
-    - Namco 163
-    - Family Noraebang (OPLL)
-  - SID (6581/8580) used in Commodore 64
-  - Mikey used in Atari Lynx
-  - ZX Spectrum beeper
-    - SFX-like engine
-    - QuadTone engine
-  - Pokémon Mini
-  - Commodore PET
-  - TED used in Commodore Plus/4
-  - Casio PV-1000
-  - TIA used in Atari 2600
-    - including software tuning engine (TIunA)
-  - POKEY used in Atari 8-bit computers
-  - **Game Boy**
-    - including software envelopes (zombie mode)
-  - Virtual Boy
-  - Game Boy Advance
-    - DMA (direct memory access) two channel mode
-    - MinMod software driver by Natt Akuma
-  - Nintendo DS
-  - Watara Supervision
-  - modern/fantasy:
-    - Commander X16 VERA
-    - tildearrow Sound Unit
-    - PowerNoise
-    - Bifurcator
-    - SID2
-    - SID3
-    - Generic PCM DAC
-- mix and match sound chips!
-  - over 200 ready to use presets from computers, game consoles and arcade boards...
-  - ...or create your own presets - up to 32 chips or a total of 128 channels!
-- modular layout that you may adapt to your needs
-- DefleMask compatibility
-  - loads .dmf modules from all versions (beta 1 to 1.2.0)
-  - saves .dmf modules - both modern and legacy
-    - Furnace doubles as a module downgrader
-  - loads/saves .dmp instruments and .dmw wavetables as well
-  - clean-room design (guesswork and ABX tests only, no decompilation involved)
-  - some bug/quirk implementation for increased playback accuracy through compatibility flags
-- many export types:
-  - VGM export
-  - ZSM export for Commander X16
-  - TIunA export for Atari 2600
-  - SAP type R export for POKEY (playable by Altirra and [lzss-sap](https://github.com/dmsc/lzss-sap))
-  - audio file export - entire song, per chip or per channel
-- quality emulation cores (Nuked, MAME, SameBoy, Mednafen PCE, NSFplay, puNES, reSID, Stella, SAASound, vgsound_emu and ymfm)
-- wavetable synthesizer
-  - available on wavetable chips
-  - create complex sounds with ease - provide up to two wavetables, select an effect and let go!
-- MIDI input support
-- additional features:
-  - FM macros!
-  - negative octaves
-  - advanced arp macros
-  - arbitrary pitch samples
-  - sample loop points
-  - SSG envelopes and ADPCM-B in Neo Geo
-  - pitchable OPLL drums
-  - full duty/cutoff range in C64
-  - optional PCM channel in C64
-  - full 16-channel SegaPCM
-  - ability to change tempo mid-song
-  - decimal tempo/tick rate
-  - multiple sub-songs in a module
-  - per-channel oscilloscope with waveform centering
-  - built-in sample editor
-  - chip mixing settings
-  - built-in visualizer in pattern view
-- open-source under GPLv2 or later/GPLv3. see [LICENSE](LICENSE).
+### Roland JD-990
 
----
+JD-990 was a huge upgrade from JD-800, doubling its default wave ROM size
+and separating the effects unit into a separate chip, freeing those 4
+channels that were stolen for iDSP effects outputs on GP.
 
-# quick references
+## How
 
-- **help**:
-  - new to Furnace? check out the [quick start guide](doc/1-intro/quickstart.md).
-  - [documentation](doc/README.md).
-  - [frequently asked questions (FAQ)](doc/1-intro/faq.md).
-- **discussion**: see the [Discussions](https://github.com/tildearrow/furnace/discussions) section, or the [Discord](https://discord.gg/QhA26dXD23).
-  - these are the only **official** discussion channels for Furnace. **any other places are not official and not managed by me (tildearrow).**
-  - no, there isn't an official Furnace Facebook group. the one that seemingly exists isn't mine.
+Emulation was provided via cores from The Usual Suspects, and NukeYKT.
 
-## packages
+# Le footero
 
-[![Packaging status](https://repology.org/badge/vertical-allrepos/furnace.svg)](https://repology.org/project/furnace/versions)
+Here's jumpers to other branches:
 
-some people have provided packages for Unix/Unix-like distributions. here's a list.
+[SCSP](https://github.com/furmilion/furnace-fur/tree/scsp-integration) (work stalled)
 
-- **Flatpak**: yes! Furnace is now available on [Flathub](https://flathub.org/apps/org.tildearrow.furnace) thanks to ColinKinloch.
-- **Arch Linux**: [furnace](https://archlinux.org/packages/extra/x86_64/furnace/) is in the official repositories.
-- **Chimera Linux**: [furnace](https://pkgs.chimera-linux.org/package/current/contrib/x86_64/furnace) is in the contrib repository.
-- **FreeBSD**: [a package in ports](https://www.freshports.org/audio/furnace/) is available courtesy of ehaupt.
-- **Nix**: [package](https://search.nixos.org/packages?channel=unstable&show=furnace&from=0&size=50&sort=relevance&type=packages&query=furnace) thanks to OPNA2608.
-- **openSUSE**: [a package](https://software.opensuse.org/package/furnace) is available, courtesy of fpesari.
-- **Void Linux**: [furnace](https://github.com/void-linux/void-packages/tree/master/srcpkgs/furnace) is available in the official repository.
+[YM2609](https://github.com/furmilion/furnace-fur/tree/ym2609) (from [Furnace-B, YM2609 branch](https://github.com/LTVA1/furnace/tree/YM2609), LTVA)
 
----
-# unstable builds
+[SGU-1](https://github.com/furmilion/furnace-fur/tree/sgu4furnace) (from [Furnace](https://github.com/X65/furnace/tree/sgu4furnace), smokku, X65) (commits up to 5b07826)
 
+[SGU-1](https://github.com/furmilion/furnace-fur/tree/sgu_new) (from [Furnace](https://github.com/X65/furnace/tree/sgu4furnace), smokku, X65) (post 5b07826)
 [![Build furnace](https://github.com/tildearrow/furnace/actions/workflows/build.yml/badge.svg)](https://github.com/tildearrow/furnace/actions/workflows/build.yml)
 
 if you can't download these artifacts (because GitHub requires you to be logged in), [go here](https://nightly.link/tildearrow/furnace/workflows/build/master) instead.
