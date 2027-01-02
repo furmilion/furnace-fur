@@ -1185,9 +1185,9 @@ void DivPlatformLA32::notifyPitchTable(int sample) {
   // divider/clock = 32 calcFreq() is frequency * 1024 (fixed point Hz)
   pitchTable.init(parent->song.tuning, (double)LA32_RATE, (double)(LA32_RATE * 32),
                   0x7fffffff, false, parent->song.compatFlags.linearPitch);
-  for (int i = 0; i < LA32_CHANS; i++) {
-    if (!chan[i].rawFreq) chan[i].freqChanged = true;
-  }
+  // sounding notes are NOT retuned here: freqChanged is left alone
+  // so a tuning change applies from the next note-on (calcFreq at
+  // key-on rebuilds from the new table), like the other platforms
 }
 
 void DivPlatformLA32::poke(unsigned int addr, unsigned short val) {

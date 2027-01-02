@@ -1757,9 +1757,9 @@ void DivPlatformXP::notifyPitchTable(int sample) {
   // divider/clock = 32 calcFreq() is frequency * 1024 (fixed point Hz)
   pitchTable.init(parent->song.tuning, (double)XP_RATE, (double)(XP_RATE * 32),
                   0x7fffffff, false, parent->song.compatFlags.linearPitch);
-  for (int i = 0; i < XP_CHANS; i++) {
-    if (!chan[i].rawFreq) chan[i].freqChanged = true;
-  }
+  // sounding notes are NOT retuned here: freqChanged is left alone
+  // so a tuning change applies from the next note-on (calcFreq at
+  // key-on rebuilds from the new table), like the other platforms
 }
 
 void DivPlatformXP::regWrite(uint32_t addr, uint8_t val) {
