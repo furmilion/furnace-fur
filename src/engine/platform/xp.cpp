@@ -258,7 +258,7 @@ static uint16_t xpDspCoeff(double f) {
 void DivPlatformXP::loadDspProgram() {
   uint32_t pram[288] = {};
   uint16_t cram[288] = {};
-  if (dspType == 2 && dspCustomOk) {
+  if (dspType >= 2 && dspCustomOk && dspCustomSlot == dspType - 2) {
     // the assembled custom program (see reloadDSP): load it as-is;
     // the delay memory restarts silent, as with the generated ones
     for (int i = 0; i < 288; i++) {
@@ -319,19 +319,23 @@ void DivPlatformXP::loadDspProgram() {
   memset(eram.data(), 0, eram.size() * sizeof(uint32_t));
 }
 
-bool DivPlatformXP::reloadDSP() {
+bool DivPlatformXP::reloadDSP(int slot) {
+  if (slot < 0) slot = 0;
+  if (slot > 253) slot = 253;
   dspLastErrors.clear();
   dspLastWarnings.clear();
   dspCustomOk = false;
   dspCustomSteps = 0;
+  dspCustomSlot = slot;
   memset(dspCustomPram, 0, sizeof(dspCustomPram));
   memset(dspCustomCram, 0, sizeof(dspCustomCram));
-  if (parent->song.xpDspSource.empty()) {
-    if (dspType == 2) loadDspProgram();
+  const String& source = parent->song.xpDspSources[slot];
+  if (source.empty()) {
+    if (dspType >= 2 && dspType - 2 == slot) loadDspProgram();
     return true;
   }
   XPDSPAssembly asmOut;
-  bool ok = xpdspAssemble(parent->song.xpDspSource, asmOut);
+  bool ok = xpdspAssemble(source, asmOut);
   dspLastErrors = asmOut.errors;
   dspLastWarnings = asmOut.warnings;
   if (ok) {
@@ -340,7 +344,7 @@ bool DivPlatformXP::reloadDSP() {
     dspCustomSteps = asmOut.steps;
     dspCustomOk = true;
   }
-  if (dspType == 2) loadDspProgram();
+  if (dspType >= 2 && dspType - 2 == slot) loadDspProgram();
   return ok;
 }
 
@@ -1613,7 +1617,13 @@ int DivPlatformXP::dispatch(DivCommand c) {
       break;
     case DIV_CMD_XP_DSP_TYPE:
       dspType = c.value & 255;
-      loadDspProgram();
+      if (dspType >= 2 && dspType - 2 != dspCustomSlot) {
+        // first selection of this custom slot: assemble it now
+        // (reloadDSP also loads it into the chip)
+        reloadDSP(dspType - 2);
+      } else {
+        loadDspProgram();
+      }
       break;
     case DIV_CMD_XP_DSP_TIME:
       dspTimeByte = c.value & 255;
@@ -2378,9 +2388,10 @@ void DivPlatformXP::reset() {
     chan[i].std.setEngine(parent);
   }
 
-  // assemble (for the editor's diagnostics; the running program
-  // stays bypass until 30xx selects the custom one)
-  reloadDSP();
+  // assemble slot 0 (for the editor's diagnostics; the running
+  // program stays bypass until 30xx selects a custom one - other
+  // slots assemble on demand in tick())
+  reloadDSP(0);
   forceIns();
 }
 
@@ -2396,6 +2407,7 @@ void DivPlatformXP::quit() {
 DivPlatformXP::DivPlatformXP():
   romUsed(0),
   dspType(0),
+  dspCustomSlot(-1),
   dspTimeByte(128),
   dspFeedbackByte(128),
   dspMixByte(160) {

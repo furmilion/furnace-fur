@@ -2025,7 +2025,7 @@ class DivEngine {
     // (re)assemble the Roland XP effects DSP program from the song
     // source into every XP dispatch. Returns false if assembly failed
     // (see DivPlatformXP::getDSPErrors / getDSPWarnings).
-    bool reloadXPDSP();
+    bool reloadXPDSP(int slot);
 
     // get channel state
     DivChannelState* getChanState(int chan);

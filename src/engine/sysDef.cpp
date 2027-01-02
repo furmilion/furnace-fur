@@ -2931,7 +2931,7 @@ void DivEngine::registerSystems() {
   EffectHandlerMap xpEffectHandlerMap={
       {0x11, {DIV_CMD_XP_SEND_C, _("11xx: Set DSP send C level (00 to FF)")}},
       {0x12, {DIV_CMD_XP_SEND_D, _("12xx: Set DSP send D level (00 to FF)")}},
-      {0x30, {DIV_CMD_XP_DSP_TYPE, _("30xx: Set DSP effect (00: bypass; 01: echo; 02: custom program)")}},
+      {0x30, {DIV_CMD_XP_DSP_TYPE, _("30xx: Set DSP effect (00: bypass/nothing; 01: built-in echo; 02-FF: custom program 1-254)")}},
       {0x31, {DIV_CMD_XP_DSP_TIME, _("31xx: Set DSP echo time (00 to FF)")}},
       {0x32, {DIV_CMD_XP_DSP_FEEDBACK, _("32xx: Set DSP echo feedback (00 to FF)")}},
       {0x33, {DIV_CMD_XP_DSP_MIX, _("33xx: Set DSP echo wet mix (00 to FF)")}},

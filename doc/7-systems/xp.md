@@ -48,7 +48,7 @@ how a program sees the sound: every voice mixes through four sends into IRAM cel
 
 controls (all pattern effects; the program reloads on change and the delay memory restarts silent, so expect a click on the switch row):
 
-- `30xx`: effect type. `00` = bypass (the dry passthrough the platform shipped with), `01` = stereo echo, `02` = the custom program from the XP DSP editor (below; falls back to bypass when the song carries no source).
+- `30xx`: effect type. `00` = bypass (the dry passthrough the platform shipped with), `01` = stereo echo, `02`..`FF` = custom programs 1-254 from the XP DSP editor (below; an empty or failing slot falls back to bypass).
 - `31xx`: echo time, `00`-`FF` mapping to roughly 1.5 ms to 741 ms (64 + xx*128 frames at 44.1 kHz).
 - `32xx`: echo feedback, `00`-`FF` mapping to 0..0.98 of the delayed signal fed back into the ring.
 - `33xx`: echo wet mix, `00`-`FF` (the delayed signal's level in the output; the dry path is always present).
@@ -58,7 +58,7 @@ the echo itself is one ERAM ring per side: each frame reads the sample written `
 
 ### custom programs: the XP DSP editor
 
-Window menu -> XP DSP opens an editor for your own program (the source is stored in the song; **Load echo example** fills in the stereo echo above as a starting point). **Apply** assembles it and shows errors, warnings and the loaded slot count; the program runs when the song selects it with `30xx = 02`. Assembling happens on song load too, so a saved program is ready before the first note.
+Window menu -> XP DSP opens an editor for your own programs, numbered 1-254 (the sources are stored in the song; **Load echo example** fills in the stereo echo above as a starting point). **Apply** assembles it and shows errors, warnings and the loaded slot count; a program runs when the song selects it with `30xx` = program number + 1. Programs assemble on first use, so a saved program is ready before the first note that selects it.
 
 the syntax (see `src/engine/xpdspasm.cpp`; the assembler is a pure text-to-arrays component with unit tests in `test/xp/xpdspasm_test.cpp`):
 
@@ -81,6 +81,6 @@ notes: coefficients use the encoding `value = mantissa * 2^shift / 8192` (shift 
 
 the emulated core is a faithful model of the chip, and much of it is not wired up in this platform yet (the volume/pitch/filter envelope chains above drive all three hardware ramp curves - exponential, linear and the amp trunk velocity mode):
 
-- the chip's **effects DSP** beyond bypass/echo/custom programs: ready-made reverb/chorus examples, the serial buses B/C/D taps, and the IRAM3 parameter ramps (`30xx`-`33xx` cover bypass/echo/custom for now)
+- the chip's **effects DSP** beyond bypass/echo/custom programs: ready-made reverb/chorus examples, the serial buses B/C/D taps, and the IRAM3 parameter ramps (`30xx`-`33xx` cover bypass/echo/the 254 custom programs)
 
 those exist in the core and are planned as later steps for this platform; the tracked survey of the core's registers and programming model lives in `test/xp/README.md` in the source tree.

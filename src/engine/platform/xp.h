@@ -174,11 +174,13 @@ class DivPlatformXP: public DivDispatch {
     size_t romUsed;
 
     // effects DSP program state (pattern-driven, defaults in reset())
-    int dspType;          // 0 = bypass, 1 = echo
+    int dspType;          // 0 = bypass/nothing, 1 = built-in echo, 2..255 = custom program (value - 2)
     int dspTimeByte;      // echo delay time byte (law in loadDspProgram)
     int dspFeedbackByte;  // echo feedback byte
     int dspMixByte;       // echo wet mix byte
-    // assembled custom program (dspType 2) + last assembly diagnostics
+    // assembled custom program + last assembly diagnostics. the buffer
+    // holds the assembly of dspCustomSlot (-1 = none assembled yet).
+    int dspCustomSlot;
     uint32_t dspCustomPram[288];
     uint16_t dspCustomCram[288];
     int dspCustomSteps;
@@ -247,10 +249,11 @@ class DivPlatformXP: public DivDispatch {
     bool sampleUsable(int s);
 
   public:
-    // (re)assemble the song's XP DSP source; loads it when the
-    // running program is the custom one (30xx = 02). Populates the
-    // diagnostics the GUI editor shows. Returns false on errors.
-    bool reloadDSP();
+    // (re)assemble one XP DSP custom program slot (slot 0..253, the
+    // song's xpDspSources[slot]); loads it into the chip when the
+    // running program is that slot. Populates the diagnostics the
+    // GUI editor shows. Returns false on assembly errors.
+    bool reloadDSP(int slot);
     const std::vector<std::string>& getDSPErrors() { return dspLastErrors; }
     const std::vector<std::string>& getDSPWarnings() { return dspLastWarnings; }
     int getDSPStepsLoaded() { return dspCustomSteps; }

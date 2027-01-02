@@ -2561,6 +2561,7 @@ class FurnaceGUI {
   bool groovesOpen, xyOscOpen, memoryOpen, csPlayerOpen, cvOpen, userPresetsOpen, refPlayerOpen;
   bool multiInsSetupOpen, backupsManagerOpen;
   bool xpDspOpen;
+  int xpDspProg; // selected XP DSP custom program slot (0..253)
 
   bool cvNotSerious;
 

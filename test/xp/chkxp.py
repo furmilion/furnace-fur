@@ -106,8 +106,13 @@ def build_fur(path, rows,
         # DivConfig is line-based: the engine stores the source with
         # backslashes/newlines escaped (see fileOps/fur.cpp). One
         # NUL-terminated blob: loadFromMemory stops at the first NUL.
-        esc = xpDsp.replace('\\', '\\\\').replace('\n', '\\n')
-        flagText += 'xpDspSource=' + esc + '\n'
+        # xpDsp may be a single source (slot 0, the legacy
+        # xpDspSource key) or a {slot: source} dict (30xx = slot + 2).
+        items = xpDsp.items() if isinstance(xpDsp, dict) else [(0, xpDsp)]
+        for slot, src in items:
+            esc = src.replace('\\', '\\\\').replace('\n', '\\n')
+            key = 'xpDspSource' if slot == 0 else 'xpDspSrc%d' % slot
+            flagText += key + '=' + esc + '\n'
     flag = cstr(flagText)
 
     def feat(tag, payload):
@@ -972,6 +977,49 @@ xCustNone = render_case('dspcustomnone', _custom_rows(), sampleList=burstSine, v
 dn, qn, e1n, e2n = _echo_windows(xCustNone, 0.72)
 check('DSP custom type without source is bypass', e1n < 0.02 * dn and dn > 0.3 * d,
       'direct %.1f echo-win %.1f' % (dn, e1n))
+
+# multiple custom programs: slot 1 (30xx = 03) is the same echo with
+# zero feedback (one repeat only) while slot 0 (30xx = 02) decays
+_prog2 = XPDSP_EXAMPLE.replace('fb = 0.49', 'fb = 0.0')
+_rowsP2 = [{'note': 108, 'fx': (0x30, 3)}] + [{}] * 5 + [{'note': 108}]
+_rowsP2 += [{}] * (PATLEN - len(_rowsP2))
+xP2 = render_case('dspprog2', _rowsP2, sampleList=burstSine, volCmd=0xff,
+                  featVer=8, sendC=255, sendD=255,
+                  xpDsp={0: XPDSP_EXAMPLE, 1: _prog2})
+d2, q2, e12, e22 = _echo_windows(xP2, 0.72)
+check('DSP custom program 2 (30xx=03) echoes once', e12 > 0.3 * d2 and e22 < 0.02 * d2,
+      'direct %.1f echo1 %.1f echo2 %.1f' % (d2, e12, e22))
+
+# switching programs mid-song: slot 0 echo, then 3000 (nothing =
+# bypass), then slot 1. bursts on rows 0, 6, 12, 18, 24, 30
+_rowsSw = [{}] * PATLEN
+_rowsSw[0] = {'note': 108, 'fx': (0x30, 2)}
+_rowsSw[6] = {'note': 108}
+_rowsSw[12] = {'note': 108, 'fx': (0x30, 0)}
+_rowsSw[18] = {'note': 108}
+_rowsSw[24] = {'note': 108, 'fx': (0x30, 3)}
+_rowsSw[30] = {'note': 108}
+xSw = render_case('dspprogswitch', _rowsSw, sampleList=burstSine, volCmd=0xff,
+                  featVer=8, sendC=255, sendD=255,
+                  xpDsp={0: XPDSP_EXAMPLE, 1: _prog2})
+dSw, qSw, e1Sw, e2Sw = _echo_windows(xSw, 0.72)
+dSw0, qSw0, e1Sw0, e2Sw0 = _echo_windows(xSw, 2.16)
+dSw1, qSw1, e1Sw1, e2Sw1 = _echo_windows(xSw, 3.60)
+check('DSP program switch: slot0 echoes, 3000 bypasses, slot1 echoes once',
+      e1Sw > 0.3 * dSw and e2Sw > 0.05 * dSw and
+      e1Sw0 < 0.02 * dSw0 and dSw0 > 0.3 * d and
+      e1Sw1 > 0.3 * dSw1 and e2Sw1 < 0.02 * dSw1,
+      'slot0 e1 %.1f e2 %.1f | 3000 d %.1f e1 %.1f | slot1 e1 %.1f e2 %.1f' %
+      (e1Sw, e2Sw, dSw0, e1Sw0, e1Sw1, e2Sw1))
+
+# selecting an empty slot (30xx = 09, nothing stored there): bypass
+_rowsP9 = [{'note': 108, 'fx': (0x30, 9)}] + [{}] * 5 + [{'note': 108}]
+_rowsP9 += [{}] * (PATLEN - len(_rowsP9))
+xP9 = render_case('dspprogempty', _rowsP9, sampleList=burstSine, volCmd=0xff,
+                  featVer=8, sendC=255, sendD=255, xpDsp=XPDSP_EXAMPLE)
+d9, q9, e19, e29 = _echo_windows(xP9, 0.72)
+check('DSP empty program slot (30xx=09) is bypass', e19 < 0.02 * d9 and d9 > 0.3 * d,
+      'direct %.1f echo1 %.1f' % (d9, e19))
 
 # --- A-4 tuning ---------------------------------------------------------
 # the same song at A4=880 must sound exactly one octave up: the

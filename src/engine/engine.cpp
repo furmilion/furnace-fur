@@ -1686,7 +1686,7 @@ DivDispatch* DivEngine::getDispatch(int index) {
   return disCont[index].dispatch;
 }
 
-bool DivEngine::reloadXPDSP() {
+bool DivEngine::reloadXPDSP(int slot) {
   bool allOk=true;
   bool any=false;
   for (int i=0; i<song.systemLen; i++) {
@@ -1694,7 +1694,7 @@ bool DivEngine::reloadXPDSP() {
     DivPlatformXP* p=(DivPlatformXP*)disCont[i].dispatch;
     if (p==NULL) continue;
     any=true;
-    if (!p->reloadDSP()) allOk=false;
+    if (!p->reloadDSP(slot)) allOk=false;
   }
   return any && allOk;
 }

@@ -47,33 +47,48 @@ void FurnaceGUI::drawXPDSP() {
     if (p==NULL) {
       ImGui::TextWrapped("%s",_("Add a Roland XP chip to edit the effects DSP program."));
     } else {
+      // Program selector: pattern effect 30xx = program + 1
+      // (00 = bypass/nothing, 01 = built-in echo).
+      if (xpDspProg<0) xpDspProg=0;
+      if (xpDspProg>253) xpDspProg=253;
+      int progDisplay=xpDspProg+1;
+      ImGui::SetNextItemWidth(120.0f*dpiScale);
+      if (ImGui::InputInt(_("Program (1-254)"),&progDisplay)) {
+        if (progDisplay<1) progDisplay=1;
+        if (progDisplay>254) progDisplay=254;
+        xpDspProg=progDisplay-1;
+        e->reloadXPDSP(xpDspProg);
+      }
+      ImGui::SameLine();
+      ImGui::TextDisabled("%s 30%02X",_("pattern effect:"),xpDspProg+1);
+
       // Source editor - large multi-line input. Direct binding to song state.
       ImVec2 avail=ImGui::GetContentRegionAvail();
-      avail.y-=ImGui::GetFrameHeightWithSpacing()*5.0f;  // reserve space for controls
+      avail.y-=ImGui::GetFrameHeightWithSpacing()*6.0f;  // reserve space for controls
       if (avail.y<100.0f*dpiScale) avail.y=100.0f*dpiScale;
 
       ImGui::InputTextMultiline(
         "##XPDSPDSPSource",
-        &e->song.xpDspSource,
+        &e->song.xpDspSources[xpDspProg],
         avail,
         ImGuiInputTextFlags_AllowTabInput
       );
 
       if (ImGui::Button(_("Apply"))) {
-        e->reloadXPDSP();
+        e->reloadXPDSP(xpDspProg);
       }
       ImGui::SameLine();
       if (ImGui::Button(_("Clear"))) {
-        e->song.xpDspSource="";
-        e->reloadXPDSP();
+        e->song.xpDspSources[xpDspProg]="";
+        e->reloadXPDSP(xpDspProg);
       }
       ImGui::SameLine();
       if (ImGui::Button(_("Load echo example"))) {
-        e->song.xpDspSource=xpDspExampleEcho;
-        e->reloadXPDSP();
+        e->song.xpDspSources[xpDspProg]=xpDspExampleEcho;
+        e->reloadXPDSP(xpDspProg);
       }
 
-      ImGui::TextWrapped("%s",_("Select this program with pattern effect 30xx = 02 (00 = bypass, 01 = echo). Feed it with the instruments' Send C/D or pattern effects 11xx/12xx."));
+      ImGui::TextWrapped("%s",_("Select this program with pattern effect 30xx = program + 1 (00 = bypass/nothing, 01 = built-in echo, 02-FF = programs 1-254). Feed it with the instruments' Send C/D or pattern effects 11xx/12xx."));
 
       // Status line + diagnostics. These come from the last reset() or
       // reloadDSP() call on the platform; empty if nothing compiled yet.

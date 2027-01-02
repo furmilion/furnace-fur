@@ -10002,6 +10002,7 @@ FurnaceGUI::FurnaceGUI():
   refPlayerOpen(false),
   multiInsSetupOpen(false),
   xpDspOpen(false),
+  xpDspProg(0),
   backupsManagerOpen(false),
   cvNotSerious(false),
   shortIntro(false),
