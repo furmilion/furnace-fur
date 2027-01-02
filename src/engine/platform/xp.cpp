@@ -1016,6 +1016,15 @@ void DivPlatformXP::writePitch(int ch) {
   double baseHz = 261.6255653;
   double cellsPerSec = (baseHz > 0.0 && hz > 0.0) ? center * hz / baseHz : 0.0;
   double cpf = cellsPerSec / (double)XP_RATE;
+  // a looped sample's wrap-chain cells are fetched and played on
+  // every iteration, so the sounding loop is longer than the
+  // source loop region: scale the cell rate by played/source to
+  // keep the pitch exact (one-shots and ping-pong loops have
+  // ratio 1: their played period already matches the source)
+  if (chan[ch].sample >= 0 && chan[ch].sample < (int)samplePitchRatio.size() &&
+      chan[ch].sample < (int)sampleLooped.size() && sampleLooped[chan[ch].sample]) {
+    cpf *= (double)samplePitchRatio[chan[ch].sample];
+  }
   long inc = lround(cpf * 65536.0);
   if (inc < 1) inc = 1;
   if (inc > 262144) inc = 262144;
@@ -1931,6 +1940,7 @@ void DivPlatformXP::renderSamples(int chipID) {
   sampleLooped.assign(n, 0);
   sampleFormat.assign(n, 0);
   samplePlayMode.assign(n, 0);
+  samplePitchRatio.assign(n, 1.0f);
   int cursor = XP_PACK_START;
   // Place the next stream: 16-aligned, past the exponent table,
   // hopping to the next bank when the remainder is too small.
@@ -2030,11 +2040,25 @@ void DivPlatformXP::renderSamples(int chipID) {
         auto fetchAddr = [&](unsigned int fi) -> int {
           return playMode == 1 ? basePos + (int)fceTotal - 1 - (int)fi : basePos + (int)fi;
         };
+        // forward loops: zero-delta pads before the loop segment
+        // align the loop end to a fresh exponent group, so the
+        // wrap chain starts a new exponent-6 group without pads
+        // inside the played loop (INT_MIN marks a pad cell)
+        unsigned int pads = 0;
+        std::vector<int> fetchTgt2 = fetchTgt;
+        if (loop && playMode == 0) {
+          pads = (16 - (le & 15)) & 15;
+          if (pads) fetchTgt2.insert(fetchTgt2.begin() + ls, pads, INT_MIN);
+        }
+        unsigned int fetchLen = (unsigned int)fetchTgt2.size();
         // per-group exponents from ideal fetch deltas
         {
           std::vector<int> gmax(groups, 0);
-          for (unsigned int fi = 0; fi < le; fi++) {
-            int d = (fetchTgt[fi] - (fi ? fetchTgt[fi - 1] : 0)) << 6;
+          int prevTgt = 0;
+          for (unsigned int fi = 0; fi < fetchLen; fi++) {
+            if (fetchTgt2[fi] == INT_MIN) continue;
+            int d = (fetchTgt2[fi] - prevTgt) << 6;
+            prevTgt = fetchTgt2[fi];
             if (d < 0) d = -d;
             unsigned int g = ((unsigned int)(fetchAddr(fi) - basePos)) >> 4;
             if (d > gmax[g]) gmax[g] = d;
@@ -2052,12 +2076,17 @@ void DivPlatformXP::renderSamples(int chipID) {
         int predCore = 0; // accumulator in core units (pred12 << 6)
         int anchorCore = 0;
         unsigned int used = 0;
-        for (unsigned int fi = 0; fi < le; fi++) {
+        for (unsigned int fi = 0; fi < fetchLen; fi++) {
+          if (fetchTgt2[fi] == INT_MIN) {
+            mant[fi] = 0; // alignment pad: zero delta at any exponent
+            used = fi + 1;
+            continue;
+          }
           int addr = fetchAddr(fi);
           unsigned int g = ((unsigned int)(addr - basePos)) >> 4;
           int step = 1 << gexp[g];
-          if (loop && fi == ls) anchorCore = predCore;
-          int goal = fetchTgt[fi] << 6;
+          if (loop && fi == ls + pads) anchorCore = predCore;
+          int goal = fetchTgt2[fi] << 6;
           if (playMode == 2 && loop) {
             if (loopLen == 1) {
               goal = anchorCore; // delta 0: stable park
@@ -2097,11 +2126,10 @@ void DivPlatformXP::renderSamples(int chipID) {
           }
         }
         if (loop && playMode == 0) {
-          // zero pads to a fresh 16-group (the partial group keeps
-          // its data exponent; a zero delta plays at any exponent),
-          // then an exact wrap chain at exponent 6 back to the
-          // loop-entry accumulator value
-          while (used & 15) used++;
+          // exact wrap chain at exponent 6 back to the loop-entry
+          // accumulator value, in the fresh group the pre-loop pads
+          // aligned the loop end to (the pads sit in the intro,
+          // played once, so only the chain extends the loop)
           int residual = (anchorCore - predCore) >> 6;
           do {
             int d = residual;
@@ -2112,13 +2140,14 @@ void DivPlatformXP::renderSamples(int chipID) {
             residual -= d;
           } while (residual != 0);
           sampleStart[i] = basePos;
-          sampleLoopCell[i] = basePos + (int)ls;
+          sampleLoopCell[i] = basePos + (int)ls + (int)pads;
           sampleEndCell[i] = basePos + (int)used - 1;
+          samplePitchRatio[i] = (float)(used - ls - pads) / (float)loopLen;
         } else if (loop && playMode == 1) {
           // wrap fetches continue descending into the reserved
           // bottom groups (exponent 6 there by construction)
           int residual = (anchorCore - predCore) >> 6;
-          while (used < fceTotal) {
+          while (used < fceTotal && residual != 0) {
             int d = residual;
             if (d > 127) d = 127;
             if (d < -127) d = -127;
@@ -2128,7 +2157,10 @@ void DivPlatformXP::renderSamples(int chipID) {
           }
           sampleStart[i] = basePos + (int)fceTotal - 1;
           sampleLoopCell[i] = basePos + 48 + (int)loopLen - 1;
-          sampleEndCell[i] = basePos;
+          // the end register stops at the last wrap-chain cell:
+          // the reserved filler cells below it never play
+          sampleEndCell[i] = fetchAddr(used - 1);
+          samplePitchRatio[i] = (float)(used - ls) / (float)loopLen;
         } else if (loop) { // ping-pong: no tail cells, the bounce closes the cycle
           sampleStart[i] = basePos;
           sampleLoopCell[i] = basePos + (int)ls;
@@ -2210,19 +2242,20 @@ void DivPlatformXP::renderSamples(int chipID) {
         pcmRom[o--] = enc.emit(target12((unsigned int)p));
       }
       int residual = anchorPred - enc.pred;
-      for (int guard = 0; guard < 12; guard++) {
-        if (residual == 0) {
-          pcmRom[o--] = 0;
-          continue;
-        }
+      int chainLen = 0;
+      for (int guard = 0; guard < 12 && residual != 0; guard++) {
         int before = enc.pred;
         pcmRom[o--] = enc.emitDelta(residual);
+        chainLen++;
         residual -= enc.pred - before;
         if (enc.pred == before) break; // predictor at the rail: accept the residue
       }
       sampleStart[i] = basePos + (int)total - 1;
       sampleLoopCell[i] = basePos + 12 + (int)loopLen - 1;
-      sampleEndCell[i] = basePos;
+      // the end register stops at the last wrap-chain cell: the
+      // reserved filler cells below it never play
+      sampleEndCell[i] = basePos + 12 - chainLen;
+      samplePitchRatio[i] = (float)(loopLen + (unsigned int)chainLen) / (float)loopLen;
     } else if (playMode == 2) {
       // ping-pong loop, hardware alternate leg: forward layout, the
       // chip bounces between the loop cells (boundary cells fetch
@@ -2303,6 +2336,7 @@ void DivPlatformXP::renderSamples(int chipID) {
         }
         sampleEndCell[i] = basePos + (int)written - 1;
         sampleLoopCell[i] = basePos + (int)ls;
+        samplePitchRatio[i] = (float)(written - ls) / (float)loopLen;
       } else {
         // decay tail: walk the predictor to zero (plain zero padding
         // would hold the last DC level); the end cell then stalls

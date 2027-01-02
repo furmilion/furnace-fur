@@ -171,6 +171,7 @@ class DivPlatformXP: public DivDispatch {
     std::vector<char> sampleLooped;
     std::vector<char> sampleFormat;  // 0 = LDPCM, 1 = native FCE-DPCM
     std::vector<char> samplePlayMode; // 0 = forward, 1 = reverse bit, 2 = alternate-loop bit
+    std::vector<float> samplePitchRatio; // played loop cells / source loop cells (wrap-chain cells play every iteration, so writePitch scales the cell rate by this to keep looped samples in tune)
     size_t romUsed;
 
     // effects DSP program state (pattern-driven, defaults in reset())

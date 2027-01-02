@@ -1034,6 +1034,27 @@ f880 = peak_freq(xT880, 0.3, 1.3)
 check('A-4 tuning shifts pitch', f440 > 0 and 1.9 < f880 / f440 < 2.1,
       '440: %.1f Hz 880: %.1f Hz ratio %.3f' % (f440, f880, f880 / f440))
 
+# --- looped-sample pitch exactness --------------------------------------
+# wrap-chain (and, for FCE, alignment) cells are fetched and played
+# on every loop iteration, so without compensation a looped sample
+# sounds flat by playedLen/loopLen (LDPCM backward +12 cells, FCE
+# backward +48, FCE forward pads+chain). writePitch scales the cell
+# rate by the played/source ratio; these checks pin it (0.4% tol is
+# ~7 cents, well under the old 10-40 cent errors; the 5 s window
+# keeps the FFT bin at 0.2 Hz).
+backSine = [{'data': sine(2048, 8), 'rate': 44100, 'loop': (0, 2048, 1)}]
+xBack = render_case('loopbackpitch', note_rows(108), sampleList=backSine, volCmd=0xff)
+fBack = peak_freq(xBack, 0.5, 5.5)
+check('LDPCM backward loop pitch exact', abs(fBack / 172.27 - 1) < 0.004,
+      'measured %.2f Hz expected 172.27' % fBack)
+
+fceOdd = [{'data': fce_encode_stream(sine(1000, 8)), 'rate': 44100,
+           'loop': (0, 1000, 0), 'depth': 17, 'count': 1000}]
+xFceOdd = render_case('loopfceodd', note_rows(108), sampleList=fceOdd, volCmd=0xff)
+fFceOdd = peak_freq(xFceOdd, 0.5, 5.5)
+check('FCE forward odd loop pitch exact', abs(fFceOdd / 352.8 - 1) < 0.004,
+      'measured %.2f Hz expected 352.80' % fFceOdd)
+
 # --- sample position (91xx) ----------------------------------------------
 longSine = [{'data': sine(8192, 32, amp=20000), 'rate': 44100, 'loop': None}]
 
