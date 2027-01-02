@@ -99,7 +99,7 @@ def build_fur(path, rows, sample='saw', secs=3.0,
           bytes([1 if cutMacroWide else 0]))
   machunk = (b'MA'+struct.pack('<H',len(maRaw))+maRaw) if maRaw else b'' 
   smfeat=struct.pack('<HBB',0,2,0)
-  ins2=struct.pack('<HH',260,68)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+machunk+b'EN'
+  ins2=struct.pack('<HH',260,69)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+machunk+b'EN'
   N=int(SR*secs)
   if pcmData is not None:
     data=np.asarray(pcmData,dtype=np.int16); N=len(data)

@@ -102,7 +102,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
               chain_bytes(rampA, rampALoop[0], rampALoop[1]) +
               chain_bytes(rampB, rampBLoop[0], rampBLoop[1]) +
               chain_bytes(rel, relLoop[0], relLoop[1]))
-    ins2 = struct.pack('<HH', 260, 69) + feat(b'NA', cstr('tone')) + feat(b'LA', lafeat)
+    ins2 = struct.pack('<HH', 260, 70) + feat(b'NA', cstr('tone')) + feat(b'LA', lafeat)
     if useSample:
         # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
         sm = struct.pack('<hBB', initSample, 2 | (1 if noteMap is not None else 0), 0)
@@ -141,7 +141,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
                chain_bytes(rampA, rampALoop[0], rampALoop[1]) +
                chain_bytes(rampB, rampBLoop[0], rampBLoop[1]) +
                chain_bytes(rel, relLoop[0], relLoop[1]))
-        ins2b_bytes = struct.pack('<HH', 260, 69) + feat(b'NA', cstr(ins2b.get('name', 'tone2'))) + feat(b'LA', bla) + b'EN'
+        ins2b_bytes = struct.pack('<HH', 260, 70) + feat(b'NA', cstr(ins2b.get('name', 'tone2'))) + feat(b'LA', bla) + b'EN'
     def smp_chunk(sm):
         data8 = sm.get('data8')
         la32 = sm.get('dataLA32')

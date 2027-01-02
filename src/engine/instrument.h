@@ -102,16 +102,17 @@ enum DivInstrumentType: unsigned short {
   DIV_INS_UPD1771C=65,
   DIV_INS_SID3=66,
   DIV_INS_KLATTSCH=67,
-  // Roland instrument types stay in the dense range: guiConst's
-  // insTypes table is indexed by the enum value directly, and the
-  // instrument-type picker iterates it contiguously, so a gap here
-  // would flood the picker with Unknown entries (unlike chip IDs,
-  // which have their own 16-bit fileID space - those are at 0x200+).
-  DIV_INS_GP=68,
-  DIV_INS_LA32=69,
-  DIV_INS_LP=70,
-  DIV_INS_XP=71,
-  DIV_INS_TIMER=72,
+  DIV_INS_TIMER=68,
+  // Roland instrument types stay in the dense range, right after the
+  // Timer: guiConst's insTypes table is indexed by the enum value
+  // directly, and the instrument-type picker iterates it contiguously,
+  // so a gap here would flood the picker with Unknown entries
+  // (unlike chip IDs, which have their own 16-bit fileID space -
+  // those are at 0x200+).
+  DIV_INS_GP=69,
+  DIV_INS_LA32=70,
+  DIV_INS_LP=71,
+  DIV_INS_XP=72,
   DIV_INS_MAX,
   DIV_INS_NULL
 };

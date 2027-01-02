@@ -123,7 +123,7 @@ def build_fur(path,rows,sample='noise',secs=2.0,
       mabody+=macro_bytes(mtype,d['vals'],d.get('speed',1),d.get('delay',0),
                           d.get('loop',255),d.get('rel',255),d.get('mode',0),d.get('open',1))
   mabody+=bytes([255])
-  ins2=struct.pack('<HH',260,68)+feat(b'NA',cstr('tone'))+ \
+  ins2=struct.pack('<HH',260,69)+feat(b'NA',cstr('tone'))+ \
        feat(b'SM',struct.pack('<HBB',0,2,0))+feat(b'GP',gpfeat)+feat(b'MA',mabody)+b'EN'
   N=int(SR*secs)
   data=np.zeros(N,dtype=np.int16)

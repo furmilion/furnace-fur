@@ -111,7 +111,7 @@ def build_fur(path):
   gpfeat=bytes([4,255])+chain(255,0xba)+bytes([0])+chain(0,0x40)+ \
          bytes([255])+chain(255,0xfb)+bytes([127,0,0,0])
   smfeat=struct.pack('<HBB',0,2,0)  # initSample 0, useSample, waveLen
-  ins2=struct.pack('<HH',260,68)  # engine ver, DIV_INS_GP, 0
+  ins2=struct.pack('<HH',260,69)  # engine ver, DIV_INS_GP, 0
   ins2+=feat(b'NA',cstr('big'))
   ins2+=feat(b'SM',smfeat)
   ins2+=feat(b'GP',gpfeat)
