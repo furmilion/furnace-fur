@@ -137,7 +137,7 @@ def build_fur(path, rows,
     if featVer >= 8:
         # v8: the per-voice DSP send levels
         xpfeat += bytes([sendC & 255, sendD & 255])
-    ins2 = struct.pack('<HH', 260, 0x203) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
+    ins2 = struct.pack('<HH', 260, 71) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
     if noteMap is not None:
@@ -184,7 +184,7 @@ def build_fur(path, rows,
             bfeat += bytes([ins1b.get('waveGain', 0) & 3])
         if featVer >= 8:
             bfeat += bytes([ins1b.get('sendC', 0) & 255, ins1b.get('sendD', 0) & 255])
-        ins1b_bytes = (struct.pack('<HH', 260, 0x203) +
+        ins1b_bytes = (struct.pack('<HH', 260, 71) +
                        feat(b'NA', cstr(ins1b.get('name', 'tone1b'))) +
                        feat(b'XP', bfeat) + feat(b'SM', sm) + b'EN')
     def smp_chunk(sm):

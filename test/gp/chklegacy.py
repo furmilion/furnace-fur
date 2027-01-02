@@ -78,7 +78,7 @@ def build_fur(path, gpfeat, maRaw=b'', secs=2.4, note=108, note2=None,
     flag=cstr('clockSel=0\n')
     def feat(tag,payload): return tag+struct.pack('<H',len(payload))+payload
     smfeat=struct.pack('<HBB',0,2,0)
-    ins2=(struct.pack('<HH',260,0x200)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)
+    ins2=(struct.pack('<HH',260,68)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)
           +feat(b'GP',gpfeat)+(feat(b'MA',maRaw) if maRaw else b'')+b'EN')
     N=int(SR*0.02)
     data=np.zeros(N,dtype=np.int16); data[0]=28000; data[1]=20000; data[2]=-9000

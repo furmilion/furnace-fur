@@ -96,7 +96,7 @@ def build_fur(path, rows, sample='noise', secs=2.0,
          bytes([cutDamp&255,cutHighpass&1,sendA&255,sendB&255])
   if gpRaw is not None: gpfeat=bytes(gpRaw)
   smfeat=struct.pack('<HBB',0,2,0) if smRaw is None else bytes(smRaw)
-  ins2=struct.pack('<HH',260,0x200)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+b'EN'
+  ins2=struct.pack('<HH',260,68)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+b'EN'
   N=int(SR*secs)
   if pcmData is not None:
     data=np.asarray(pcmData,dtype=np.int16); N=len(data)
