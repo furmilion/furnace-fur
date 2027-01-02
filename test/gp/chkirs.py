@@ -43,7 +43,7 @@ def build_fur(path, revType, chType, sendA=255, sendB=0, revLevel=180, rawFlags=
   for s in ('chkirs','test','Roland GP','','','','',''):
     inf2+=cstr(s)
   inf2+=struct.pack('<f',440.0)+b'\x01'+struct.pack('<f',1.0)
-  inf2+=struct.pack('<HH',28,1)+struct.pack('<HH',0xea,28)+struct.pack('<fff',1.0,0.5,0.0)
+  inf2+=struct.pack('<HH',28,1)+struct.pack('<HH',0x200,28)+struct.pack('<fff',1.0,0.5,0.0)
   inf2+=struct.pack('<I',0)+b'\x01'
   inf2+=b'\x01'+struct.pack('<I',1)+struct.pack('<I',0)
   inf2+=b'\x02'+struct.pack('<I',1)+struct.pack('<I',0)
@@ -64,7 +64,7 @@ def build_fur(path, revType, chType, sendA=255, sendB=0, revLevel=180, rawFlags=
   gpfeat=bytes([4,255])+chain(255,0xba)+bytes([0])+chain(0,0x40)+ \
          bytes([255])+chain(255,0xfb)+bytes([127,0,sendA,sendB])
   smfeat=struct.pack('<HBB',0,2,0)
-  ins2=struct.pack('<HBB',260,68,0)+feat(b'NA',cstr('click'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+b'EN'
+  ins2=struct.pack('<HH',260,0x200)+feat(b'NA',cstr('click'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+b'EN'
   smp2=cstr('click')+struct.pack('<III',N,RATE,RATE)+bytes([16,0,0,0])
   smp2+=struct.pack('<ii',-1,-1)
   for i in range(4): smp2+=struct.pack('<I',0xffffffff)

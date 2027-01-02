@@ -71,7 +71,7 @@ def build_fur(path, rows, sample='saw', secs=3.0,
   for s in ('chkrelease','test','Roland GP','','','','',''):
     inf2+=cstr(s)
   inf2+=struct.pack('<f',440.0)+b'\x01'+struct.pack('<f',1.0)
-  inf2+=struct.pack('<HH',28,1)+struct.pack('<HH',0xea,28)+struct.pack('<fff',1.0,0.5,0.0)
+  inf2+=struct.pack('<HH',28,1)+struct.pack('<HH',0x200,28)+struct.pack('<fff',1.0,0.5,0.0)
   inf2+=struct.pack('<I',0)+b'\x01'
   inf2+=b'\x01'+struct.pack('<I',1)+struct.pack('<I',0)
   inf2+=b'\x02'+struct.pack('<I',1)+struct.pack('<I',0)
@@ -99,7 +99,7 @@ def build_fur(path, rows, sample='saw', secs=3.0,
           bytes([1 if cutMacroWide else 0]))
   machunk = (b'MA'+struct.pack('<H',len(maRaw))+maRaw) if maRaw else b'' 
   smfeat=struct.pack('<HBB',0,2,0)
-  ins2=struct.pack('<HBB',260,68,0)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+machunk+b'EN'
+  ins2=struct.pack('<HH',260,0x200)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+machunk+b'EN'
   N=int(SR*secs)
   if pcmData is not None:
     data=np.asarray(pcmData,dtype=np.int16); N=len(data)

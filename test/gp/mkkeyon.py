@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Builds GP test songs from demos/amiga/The Amigamen.fur (zlib-compressed).
 #
-#   python3 mkkeyon.py smoke    -> smoke.fur   (system 0x81 -> 0xEA only)
+#   python3 mkkeyon.py smoke    -> smoke.fur   (system 0x81 -> 0x200 only)
 #   python3 mkkeyon.py 255      -> keyon255.fur (GP envelope feature injected:
 #                                  volInit 255 / vol(255,instant),
 #                                  cutInit 255 / cut(255,0xF5 slow), no release)
@@ -79,12 +79,12 @@ def main():
 
   # INF2 system table after the strings/numbers: u16 chans, u16 systemLen,
   # u16 sysID, u16 systemChans. The only in-place edit is the sysID byte
-  # 0x81 -> 0xEA (Roland GP).
+  # 0x81 -> 0x200 (Roland GP).
   pat=struct.pack('<HHH',4,1,0x81)
   idx=data.find(pat)
   if idx<0 or data.find(pat,idx+1)>=0:
     raise ValueError('system id marker not found (or ambiguous)')
-  data[idx+4]=0xea
+  data[idx+4]=0x00; data[idx+5]=0x02  # sysID 0x200 as LE u16
 
   # chunk walk
   chunks=[]

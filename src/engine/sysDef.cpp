@@ -2875,7 +2875,7 @@ void DivEngine::registerSystems() {
   };
 
   sysDefs[DIV_SYSTEM_GP]=new DivSysDef(
-    _("Roland GP"), NULL, 0xea, 0, 28, 1, 28,
+    _("Roland GP"), NULL, 0x200, 0, 28, 1, 28,
     false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_FCE_DPCM), 0, 0, DIV_SYSTEM_NULL,
     _("the Toshiba TC24SC201AF tone generator at the heart of the Roland SC-55 family, also debuted in JV-880.\n28 channels of DPCM sample playback with a filter and a reverb/chorus section."),
     DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_GP,DIV_INS_AMIGA>),
@@ -2903,7 +2903,7 @@ void DivEngine::registerSystems() {
   };
 
   sysDefs[DIV_SYSTEM_LA32]=new DivSysDef(
-    _("Roland LA32"), NULL, 0xeb, 0, 32, 1, 32,
+    _("Roland LA32"), NULL, 0x201, 0, 32, 1, 32,
     false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_LA32), 0, 0, DIV_SYSTEM_NULL,
     _("the Roland LA32 (Fujitsu MB87136A) partial synthesizer of the MT-32 family.\n32 synth partials (square/sawtooth/sample) with two envelope ramps each."),
     DivChanDefFunc(stockChanDef<DIV_CH_PULSE,DIV_INS_LA32>),
@@ -2918,7 +2918,7 @@ void DivEngine::registerSystems() {
   };
 
   sysDefs[DIV_SYSTEM_LP]=new DivSysDef(
-    _("Roland LP"), NULL, 0xec, 0, 32, 1, 32,
+    _("Roland LP"), NULL, 0x202, 0, 32, 1, 32,
     false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT), 0, 0, DIV_SYSTEM_NULL,
     _("the Roland LP PCM sound engine (Fujitsu MB87419 + MB87420) of the U-110/U-220, CM-32P/CM-64, R-8M and D-70.\n32 voices of DPCM sample playback, each with its own volume envelope."),
     DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_LP>),
@@ -2940,7 +2940,7 @@ void DivEngine::registerSystems() {
   };
 
   sysDefs[DIV_SYSTEM_XP]=new DivSysDef(
-    _("Roland XP"), NULL, 0xed, 0, 64, 1, 64,
+    _("Roland XP"), NULL, 0x203, 0, 64, 1, 64,
     false, true, 0, false, (1U<<DIV_SAMPLE_DEPTH_8BIT)|(1U<<DIV_SAMPLE_DEPTH_16BIT)|(1U<<DIV_SAMPLE_DEPTH_FCE_DPCM)|(1U<<DIV_SAMPLE_DEPTH_LDPCM), 0, 0, DIV_SYSTEM_NULL,
     _("the Roland XP PCM sound engine of the SC-88, JV-x080 and XV-3080: 64 voices of DPCM sample playback with per-voice pitch, filter and amplitude envelopes and a programmable effects DSP."),
     DivChanDefFunc(stockChanDef<DIV_CH_PCM,DIV_INS_XP>),
@@ -3006,6 +3006,14 @@ void DivEngine::registerSystems() {
       sysFileMapDMF[sysDefs[i]->id_DMF]=(DivSystem)i;
     }
   }
+
+  // legacy Roland system IDs (0xea..0xed, used before the systems moved
+  // to the 0x200+ range): keep old modules loading. Only fills free
+  // slots, so an upstream system that one day claims these IDs wins.
+  if (sysFileMapFur.find(0xea)==sysFileMapFur.end()) sysFileMapFur[0xea]=DIV_SYSTEM_GP;
+  if (sysFileMapFur.find(0xeb)==sysFileMapFur.end()) sysFileMapFur[0xeb]=DIV_SYSTEM_LA32;
+  if (sysFileMapFur.find(0xec)==sysFileMapFur.end()) sysFileMapFur[0xec]=DIV_SYSTEM_LP;
+  if (sysFileMapFur.find(0xed)==sysFileMapFur.end()) sysFileMapFur[0xed]=DIV_SYSTEM_XP;
 
   systemsRegistered=true;
 }

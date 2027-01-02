@@ -72,7 +72,7 @@ def build_fur(path, rows, sample='noise', secs=2.0,
   for s in ('chkfilter','test','Roland GP','','','','',''):
     inf2+=cstr(s)
   inf2+=struct.pack('<f',440.0)+b'\x01'+struct.pack('<f',1.0)
-  inf2+=struct.pack('<HH',28,1)+struct.pack('<HH',0xea,28)+struct.pack('<fff',1.0,0.5,0.0)
+  inf2+=struct.pack('<HH',28,1)+struct.pack('<HH',0x200,28)+struct.pack('<fff',1.0,0.5,0.0)
   inf2+=struct.pack('<I',0)+b'\x01'
   inf2+=b'\x01'+struct.pack('<I',1)+struct.pack('<I',0)
   inf2+=b'\x02'+struct.pack('<I',1)+struct.pack('<I',0)
@@ -96,7 +96,7 @@ def build_fur(path, rows, sample='noise', secs=2.0,
          bytes([cutDamp&255,cutHighpass&1,sendA&255,sendB&255])
   if gpRaw is not None: gpfeat=bytes(gpRaw)
   smfeat=struct.pack('<HBB',0,2,0) if smRaw is None else bytes(smRaw)
-  ins2=struct.pack('<HBB',260,68,0)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+b'EN'
+  ins2=struct.pack('<HH',260,0x200)+feat(b'NA',cstr('tone'))+feat(b'SM',smfeat)+feat(b'GP',gpfeat)+b'EN'
   N=int(SR*secs)
   if pcmData is not None:
     data=np.asarray(pcmData,dtype=np.int16); N=len(data)

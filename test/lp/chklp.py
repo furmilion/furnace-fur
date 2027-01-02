@@ -2,7 +2,7 @@
 # Headless render checks for the Furnace Roland LP platform.
 #
 # Builds minimal .fur modules with one Roland LP system (32 channels,
-# defID 0xec) and a DIV_INS_LP instrument (feature "LP" v1), renders
+# defID 0x202) and a DIV_INS_LP instrument (feature "LP" v1), renders
 # them with build/furnace and measures the output WAV:
 #   * sample pitch law (note -> playback rate from the center rate)
 #   * DPCM loop playback (seamless loop anchor/wrap encoding)
@@ -58,7 +58,7 @@ def build_fur(path, rows,
     for s in ('chklp', 'test', 'Roland LP', '', '', '', '', ''):
         inf2 += cstr(s)
     inf2 += struct.pack('<f', tuning) + b'\x01' + struct.pack('<f', 1.0)
-    inf2 += struct.pack('<HH', 32, 1) + struct.pack('<HH', 0xec, 32) + struct.pack('<fff', 1.0, 0.5, 0.0)
+    inf2 += struct.pack('<HH', 32, 1) + struct.pack('<HH', 0x202, 32) + struct.pack('<fff', 1.0, 0.5, 0.0)
     inf2 += struct.pack('<I', 0) + b'\x01'
     inf2 += b'\x01' + struct.pack('<I', 1) + struct.pack('<I', 0)
     inf2 += b'\x02' + struct.pack('<I', 1) + struct.pack('<I', 0)
@@ -88,7 +88,7 @@ def build_fur(path, rows,
     lpfeat = (bytes([1, 1 if relEnable else 0]) +
               chain_bytes(vol, volLoop[0], volLoop[1]) +
               chain_bytes(rel, relLoop[0], relLoop[1]))
-    ins2 = struct.pack('<HBB', 260, 70, 0) + feat(b'NA', cstr('tone')) + feat(b'LP', lpfeat)
+    ins2 = struct.pack('<HH', 260, 0x202) + feat(b'NA', cstr('tone')) + feat(b'LP', lpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
     if noteMap is not None:

@@ -212,13 +212,39 @@ const char* insTypes[DIV_INS_MAX+1][3]={
   {"NEC μPD1771C",ICON_FA_BAR_CHART,ICON_FUR_INS_UPD1771C},
   {"SID3",ICON_FA_KEYBOARD_O,ICON_FUR_INS_SID3},
   {"klattsch",ICON_FA_MICROPHONE,ICON_FUR_INS_KLATTSCH},
-  {"Roland GP",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
-  {"Roland LA32",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
-  {"Roland LP",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
-  {"Roland XP",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
   {"Envelope/CSM Timer",ICON_FA_CLOCK_O,ICON_FA_QUESTION},
-  {NULL,ICON_FA_QUESTION,ICON_FA_QUESTION}
+  // DIV_INS_MAX sentinel lives at the end (after the 0x200 Roland block);
+  // it is filled in by insTypesRolandInit below.
 };
+
+// Roland instrument types (DIV_INS_GP and up) live at 0x200+ so their
+// 16-bit .fur IDs stay clear of upstream's dense range; fill their
+// insTypes rows (and the DIV_INS_MAX sentinel) at startup.
+static struct InsTypesRolandInit {
+  InsTypesRolandInit() {
+    insTypes[DIV_INS_GP][0]="Roland GP";
+    insTypes[DIV_INS_GP][1]=ICON_FA_MUSIC;
+    insTypes[DIV_INS_GP][2]=ICON_FUR_INS_MULTIPCM;
+    insTypes[DIV_INS_LA32][0]="Roland LA32";
+    insTypes[DIV_INS_LA32][1]=ICON_FA_MUSIC;
+    insTypes[DIV_INS_LA32][2]=ICON_FUR_INS_MULTIPCM;
+    insTypes[DIV_INS_LP][0]="Roland LP";
+    insTypes[DIV_INS_LP][1]=ICON_FA_MUSIC;
+    insTypes[DIV_INS_LP][2]=ICON_FUR_INS_MULTIPCM;
+    insTypes[DIV_INS_XP][0]="Roland XP";
+    insTypes[DIV_INS_XP][1]=ICON_FA_MUSIC;
+    insTypes[DIV_INS_XP][2]=ICON_FUR_INS_MULTIPCM;
+    insTypes[DIV_INS_MAX][0]=NULL;
+    insTypes[DIV_INS_MAX][1]=ICON_FA_QUESTION;
+    insTypes[DIV_INS_MAX][2]=ICON_FA_QUESTION;
+    // corrupt/hypothetical types in the gap read as Unknown
+    for (int i=DIV_INS_TIMER+1; i<DIV_INS_GP; i++) {
+      insTypes[i][0]="Unknown";
+      insTypes[i][1]=ICON_FA_QUESTION;
+      insTypes[i][2]=ICON_FA_QUESTION;
+    }
+  }
+} insTypesRolandInit;
 
 const char* sampleLoopModes[DIV_SAMPLE_LOOP_MAX]={
   _N("Forward"),

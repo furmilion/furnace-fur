@@ -2,7 +2,7 @@
 # Headless render checks for the Furnace Roland XP platform.
 #
 # Builds minimal .fur modules with one Roland XP system (64 channels,
-# defID 0xed) and a DIV_INS_XP instrument (feature "XP" v1), renders
+# defID 0x203) and a DIV_INS_XP instrument (feature "XP" v1), renders
 # them with build/furnace and measures the output WAV:
 #   * sample pitch law (note -> playback rate from the center rate)
 #   * DPCM loop playback (seamless loop anchor/wrap encoding)
@@ -77,7 +77,7 @@ def build_fur(path, rows,
     for s in ('chkxp', 'test', 'Roland XP', '', '', '', '', ''):
         inf2 += cstr(s)
     inf2 += struct.pack('<f', tuning) + b'\x01' + struct.pack('<f', 1.0)
-    inf2 += struct.pack('<HH', 64, 1) + struct.pack('<HH', 0xed, 64) + struct.pack('<fff', 1.0, 0.5, 0.0)
+    inf2 += struct.pack('<HH', 64, 1) + struct.pack('<HH', 0x203, 64) + struct.pack('<fff', 1.0, 0.5, 0.0)
     inf2 += struct.pack('<I', 0) + b'\x01'
     inf2 += b'\x01' + struct.pack('<I', 1) + struct.pack('<I', 0)
     inf2 += b'\x02' + struct.pack('<I', 1) + struct.pack('<I', 0)
@@ -137,7 +137,7 @@ def build_fur(path, rows,
     if featVer >= 8:
         # v8: the per-voice DSP send levels
         xpfeat += bytes([sendC & 255, sendD & 255])
-    ins2 = struct.pack('<HBB', 260, 71, 0) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
+    ins2 = struct.pack('<HH', 260, 0x203) + feat(b'NA', cstr('tone')) + feat(b'XP', xpfeat)
     # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
     sm = struct.pack('<hBB', initSample, (2 if useSampleFlag else 0) | (1 if noteMap is not None else 0), 0)
     if noteMap is not None:
@@ -184,7 +184,7 @@ def build_fur(path, rows,
             bfeat += bytes([ins1b.get('waveGain', 0) & 3])
         if featVer >= 8:
             bfeat += bytes([ins1b.get('sendC', 0) & 255, ins1b.get('sendD', 0) & 255])
-        ins1b_bytes = (struct.pack('<HBB', 260, 71, 0) +
+        ins1b_bytes = (struct.pack('<HH', 260, 0x203) +
                        feat(b'NA', cstr(ins1b.get('name', 'tone1b'))) +
                        feat(b'XP', bfeat) + feat(b'SM', sm) + b'EN')
     def smp_chunk(sm):

@@ -88,7 +88,7 @@ def build_fur(path,rows,sample='noise',secs=2.0,
   for s in ('chkmacros','test','Roland GP','','','','',''):
     inf2+=cstr(s)
   inf2+=struct.pack('<f',440.0)+b'\x01'+struct.pack('<f',1.0)
-  inf2+=struct.pack('<HH',28,1)+struct.pack('<HH',0xea,28)+struct.pack('<fff',1.0,0.5,0.0)
+  inf2+=struct.pack('<HH',28,1)+struct.pack('<HH',0x200,28)+struct.pack('<fff',1.0,0.5,0.0)
   inf2+=struct.pack('<I',0)+b'\x01'
   inf2+=b'\x01'+struct.pack('<I',1)+struct.pack('<I',0)
   inf2+=b'\x02'+struct.pack('<I',1)+struct.pack('<I',0)
@@ -123,7 +123,7 @@ def build_fur(path,rows,sample='noise',secs=2.0,
       mabody+=macro_bytes(mtype,d['vals'],d.get('speed',1),d.get('delay',0),
                           d.get('loop',255),d.get('rel',255),d.get('mode',0),d.get('open',1))
   mabody+=bytes([255])
-  ins2=struct.pack('<HBB',260,68,0)+feat(b'NA',cstr('tone'))+ \
+  ins2=struct.pack('<HH',260,0x200)+feat(b'NA',cstr('tone'))+ \
        feat(b'SM',struct.pack('<HBB',0,2,0))+feat(b'GP',gpfeat)+feat(b'MA',mabody)+b'EN'
   N=int(SR*secs)
   data=np.zeros(N,dtype=np.int16)

@@ -67,7 +67,7 @@ def build_fur(path):
   inf2+=b'\x01'                   # autoSystem
   inf2+=struct.pack('<f',1.0)     # masterVol
   inf2+=struct.pack('<HH',28,1)   # chans, systemLen
-  inf2+=struct.pack('<HH',0xea,28) # Roland GP (file id 0xEA), 28 channels
+  inf2+=struct.pack('<HH',0x200,28) # Roland GP (file id 0x200), 28 channels
   inf2+=struct.pack('<fff',1.0,0.5,0.0)  # systemVol, systemPan, systemPanFR
   inf2+=struct.pack('<I',0)+b'\x01'      # patchbay count, patchbayAuto
   # elements: subsongs, chip flags, instruments, samples, patterns
@@ -111,7 +111,7 @@ def build_fur(path):
   gpfeat=bytes([4,255])+chain(255,0xba)+bytes([0])+chain(0,0x40)+ \
          bytes([255])+chain(255,0xfb)+bytes([127,0,0,0])
   smfeat=struct.pack('<HBB',0,2,0)  # initSample 0, useSample, waveLen
-  ins2=struct.pack('<HBB',260,68,0)  # engine ver, DIV_INS_GP, 0
+  ins2=struct.pack('<HH',260,0x200)  # engine ver, DIV_INS_GP, 0
   ins2+=feat(b'NA',cstr('big'))
   ins2+=feat(b'SM',smfeat)
   ins2+=feat(b'GP',gpfeat)

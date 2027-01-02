@@ -11,7 +11,7 @@
   ```
 
 - `chklp.py` — headless render checks for the Furnace LP platform
-  (builds minimal `.fur` modules with system `0xec` / instrument type
+  (builds minimal `.fur` modules with system `0x202` / instrument type
   70, renders with `build/furnace`, measures the WAV): sample pitch
   law, envelope attack timing, OFF hard cut, `===` release chain,
   one-shot decay to silence, sample-map freq column, linear pattern

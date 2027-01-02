@@ -102,11 +102,16 @@ enum DivInstrumentType: unsigned short {
   DIV_INS_UPD1771C=65,
   DIV_INS_SID3=66,
   DIV_INS_KLATTSCH=67,
-  DIV_INS_GP=68,
-  DIV_INS_LA32=69,
-  DIV_INS_LP=70,
-  DIV_INS_XP=71,
-  DIV_INS_TIMER=72,
+  DIV_INS_TIMER=68,
+
+  // Roland instruments live at 0x200+; instrument types are stored as
+  // 16-bit values in the .fur format (the writer moved off the high
+  // reserved byte), so this range will not collide with upstream's
+  // dense 8-bit-era assignments for a long time.
+  DIV_INS_GP=0x200,
+  DIV_INS_LA32=0x201,
+  DIV_INS_LP=0x202,
+  DIV_INS_XP=0x203,
   DIV_INS_MAX,
   DIV_INS_NULL
 };

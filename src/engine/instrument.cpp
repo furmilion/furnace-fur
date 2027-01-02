@@ -2007,8 +2007,7 @@ void DivInstrument::putInsData2(SafeWriter* w, bool fui, const DivSong* song, bo
   }
 
   w->writeS(DIV_ENGINE_VERSION);
-  w->writeC(type);
-  w->writeC(0);
+  w->writeS(type);
 
   // write features
   bool featureNA=false;

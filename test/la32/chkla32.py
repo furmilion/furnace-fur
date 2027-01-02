@@ -2,7 +2,7 @@
 # Headless render checks for the Furnace LA32 platform (synth partials, v1).
 #
 # Builds minimal .fur modules with one Roland LA32 system (32 channels,
-# defID 0xeb) and a DIV_INS_LA32 instrument (feature "LA" v1), renders them
+# defID 0x201) and a DIV_INS_LA32 instrument (feature "LA" v1), renders them
 # with build/furnace and measures the output WAV:
 #   * pitch law (note -> Hz, square and saw with the -1 octave compensation)
 #   * ramp B attack timing (rate step doubles every +8)
@@ -60,7 +60,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
     for s in ('chla32', 'test', 'Roland LA32', '', '', '', '', ''):
         inf2 += cstr(s)
     inf2 += struct.pack('<f', tuning) + b'\x01' + struct.pack('<f', 1.0)
-    inf2 += struct.pack('<HH', 32, 1) + struct.pack('<HH', 0xeb, 32) + struct.pack('<fff', 1.0, 0.5, 0.0)
+    inf2 += struct.pack('<HH', 32, 1) + struct.pack('<HH', 0x201, 32) + struct.pack('<fff', 1.0, 0.5, 0.0)
     if patchbay is None:
       inf2 += struct.pack('<I', 0) + b'\x01'
     else:
@@ -102,7 +102,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
               chain_bytes(rampA, rampALoop[0], rampALoop[1]) +
               chain_bytes(rampB, rampBLoop[0], rampBLoop[1]) +
               chain_bytes(rel, relLoop[0], relLoop[1]))
-    ins2 = struct.pack('<HBB', 260, 69, 0) + feat(b'NA', cstr('tone')) + feat(b'LA', lafeat)
+    ins2 = struct.pack('<HH', 260, 0x201) + feat(b'NA', cstr('tone')) + feat(b'LA', lafeat)
     if useSample:
         # SM feature: initSample, flags (useSample=2, useNoteMap=1), waveLen, note map
         sm = struct.pack('<hBB', initSample, 2 | (1 if noteMap is not None else 0), 0)
@@ -141,7 +141,7 @@ def build_fur(path, rows, cutoff=0xff, pulseWidth=0, resonance=0, resDecay=0,
                chain_bytes(rampA, rampALoop[0], rampALoop[1]) +
                chain_bytes(rampB, rampBLoop[0], rampBLoop[1]) +
                chain_bytes(rel, relLoop[0], relLoop[1]))
-        ins2b_bytes = struct.pack('<HBB', 260, 69, 0) + feat(b'NA', cstr(ins2b.get('name', 'tone2'))) + feat(b'LA', bla) + b'EN'
+        ins2b_bytes = struct.pack('<HH', 260, 0x201) + feat(b'NA', cstr(ins2b.get('name', 'tone2'))) + feat(b'LA', bla) + b'EN'
     def smp_chunk(sm):
         data8 = sm.get('data8')
         la32 = sm.get('dataLA32')
