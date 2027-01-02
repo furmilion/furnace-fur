@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -177,9 +177,9 @@ void DivPlatformC64::acquire(short** buf, size_t len) {
       sid_fp->clock(4,&buf[0][i]);
       if (++writeOscBuf>=4) {
         writeOscBuf=0;
-        oscBuf[0]->putSample(i,runFakeFilter(0,(sid_fp->lastChanOut[0]-dcOff)>>5));
-        oscBuf[1]->putSample(i,runFakeFilter(1,(sid_fp->lastChanOut[1]-dcOff)>>5));
-        oscBuf[2]->putSample(i,runFakeFilter(2,(sid_fp->lastChanOut[2]-dcOff)>>5));
+        oscBuf[0]->putSample(i,runFakeFilter(0,(int)(sid_fp->lastChanOut[0]*32767.0f)));
+        oscBuf[1]->putSample(i,runFakeFilter(1,(int)(sid_fp->lastChanOut[1]*32767.0f)));
+        oscBuf[2]->putSample(i,runFakeFilter(2,(int)(sid_fp->lastChanOut[2]*32767.0f)));
         oscBuf[3]->putSample(i,isMuted[3]?0:(chan[3].pcmOut<<11));
       }
     } else {
@@ -877,17 +877,8 @@ void DivPlatformC64::reset() {
   } else if (sidCore==1) {
     sid_fp->reset();
     for (int i=0; i<3; i++) {
-      sid_fp->write(i*7+5,testAD);
-      sid_fp->write(i*7+6,testSR);
-      sid_fp->write(i*7+4,8);
+      sid_fp->mute(i,isMuted[i]);
     }
-    sid_fp->clockSilent(30000);
-    for (int i=0; i<3; i++) {
-      sid_fp->write(i*7+5,testAD);
-      sid_fp->write(i*7+6,testSR);
-      sid_fp->write(i*7+4,0);
-    }
-    sid_fp->clockSilent(30000);
   } else {
     sid->reset();
   }
@@ -942,7 +933,7 @@ void DivPlatformC64::setFlags(const DivConfig& flags) {
   rate=chipClock;
   if (sidCore>0) {
     rate/=(sidCore==2)?coreQuality:4;
-    if (sidCore==1) sid_fp->setSamplingParameters(chipClock,reSIDfp::DECIMATE,rate,0);
+    if (sidCore==1) sid_fp->setSamplingParameters(chipClock,reSIDfp::DECIMATE,rate);
   }
   for (int i=0; i<4; i++) {
     oscBuf[i]->setRate(rate);
@@ -1039,7 +1030,7 @@ int DivPlatformC64::init(DivEngine* p, int channels, int sugRate, const DivConfi
     if (sidCore==2) {
       // do nothing
     } else if (sidCore==1) {
-      sid_fp->setChipModel(reSIDfp::MOS6581);
+      sid_fp->setChipModel(reSIDfp::ChipModel::MOS6581);
     } else {
       sid->set_chip_model(MOS6581);
     }
@@ -1047,7 +1038,7 @@ int DivPlatformC64::init(DivEngine* p, int channels, int sugRate, const DivConfi
     if (sidCore==2) {
       // do nothing
     } else if (sidCore==1) {
-      sid_fp->setChipModel(reSIDfp::MOS8580);
+      sid_fp->setChipModel(reSIDfp::ChipModel::CSG8580);
     } else {
       sid->set_chip_model(MOS8580);
     }

@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -27,16 +27,16 @@ enum FurnaceGUIChanTypes {
   CHANNEL_TYPE_NOISE,
   CHANNEL_TYPE_WAVETABLE,
   CHANNEL_TYPE_SAMPLE, 
+  CHANNEL_TYPE_OPERATOR,
+  CHANNEL_TYPE_TIMER,
 
   CHANNEL_TYPE_SQUARE,
   CHANNEL_TYPE_TRIANGLE,
   CHANNEL_TYPE_SAW,
-  CHANNEL_TYPE_OPERATOR,
   CHANNEL_TYPE_DRUMS,
   CHANNEL_TYPE_SLOPE,
   CHANNEL_TYPE_WAVE,
   CHANNEL_TYPE_PSG,
-  CHANNEL_TYPE_TIMER,
   CHANNEL_TYPE_OTHER,
   
   CHANNEL_TYPE_MAX

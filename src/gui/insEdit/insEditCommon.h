@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -111,5 +111,10 @@ extern const char* ssgEnvBits[5];
 #define ESFM_LONG_NAME(x) _(esfmParamLongNames[x])
 #define ESFM_NAME(x) _(esfmParamNames[x])
 #define ESFM_SHORT_NAME(x) (esfmParamShortNames[x])
+
+extern const char* saaEnvBits[9];
+extern const char* ayEnvBits[4];
+
+void macroHoverSAAEnv(int id, float val, void* u);
 
 #endif

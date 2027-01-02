@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -52,7 +52,6 @@ class DivPlatformFMBase: public DivDispatch {
     struct FMChannel: public SharedChannel {
       DivInstrumentFM state;
       unsigned char freqH, freqL;
-      int portaPauseFreq;
       unsigned char opMask;
       signed char konCycles;
       bool hardReset, opMaskChanged;
@@ -61,7 +60,6 @@ class DivPlatformFMBase: public DivDispatch {
         SharedChannel(0,linear),
         freqH(0),
         freqL(0),
-        portaPauseFreq(0),
         opMask(15),
         konCycles(0),
         hardReset(false),

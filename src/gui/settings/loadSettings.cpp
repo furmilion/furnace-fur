@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -95,7 +95,7 @@ void FurnaceGUI::readConfig(DivConfig& conf, FurnaceGUISettingGroups groups) {
     settings.initialSys.loadFromBase64(initialSys2.c_str());
     if (settings.initialSys.getInt("id0",0)==0) {
       settings.initialSys.clear();
-      settings.initialSys.set("id0",e->systemToFileFur(DIV_SYSTEM_YM2612));
+      settings.initialSys.set("id0",e->systemToFileFur(DIV_SYSTEM_YM2612_NEW));
       settings.initialSys.set("vol0",1.0f);
       settings.initialSys.set("pan0",0.0f);
       settings.initialSys.set("fr0",0.0f);

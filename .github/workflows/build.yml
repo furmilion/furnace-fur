@@ -1,10 +1,10 @@
 name: Build furnace
 
 on:
-  push: 
-    branches: ["*"]
+  push:
+    branches: '*'
   pull_request:
-    branches: ["*"]
+    branches: '*'
 
 defaults:
   run:

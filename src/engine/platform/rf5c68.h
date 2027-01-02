@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -46,9 +46,19 @@ class DivPlatformRF5C68: public DivDispatch {
   int chipType;
   unsigned char curChan;
   unsigned int* sampleOffRFC;
+  unsigned int* sampleOffRFCOrig;
   bool* sampleLoaded;
 
+  // we keep a copy of the sample load index in case the user pulls a silly and tries to change the upper byte while we're loading.
+  unsigned short sampleLoadAddr;
+  unsigned short sampleLoadIndex;
+  unsigned short sampleLoadIndexEffective;
+  unsigned short sampleLoadLen;
+  unsigned int sampleLoadPos;
+  unsigned short sampleLoadSpeed;
+
   unsigned char* sampleMem;
+  unsigned char* sampleMemOrig;
   size_t sampleMemLen;
   rf5c68_device rf5c68;
   DivMemoryComposition memCompo;

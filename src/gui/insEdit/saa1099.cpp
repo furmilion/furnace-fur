@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,7 +25,7 @@ static const char* saaShapeBits[3]={
   NULL
 };
 
-static const char* saaEnvBits[9]={
+const char* saaEnvBits[9]={
   _N("mirror"),
   _N("mode1"),
   _N("mode2"),

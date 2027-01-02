@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -216,6 +216,7 @@ const char* insTypes[DIV_INS_MAX+1][3]={
   {"Roland LA32",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
   {"Roland LP",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
   {"Roland XP",ICON_FA_MUSIC,ICON_FUR_INS_MULTIPCM},
+  {"Envelope/CSM Timer",ICON_FA_CLOCK_O,ICON_FA_QUESTION},
   {NULL,ICON_FA_QUESTION,ICON_FA_QUESTION}
 };
 
@@ -276,16 +277,17 @@ const char* chanNames[CHANNEL_TYPE_MAX+1]={
   _N("Noise"),
   _N("Wavetable"),
   _N("Sample"),
+  _N("Ext. Operator"), 
+  _N("Timer"), // CSM, SAA1099
+
   // the "freaks":
   _N("Square"),
   _N("Triangle"), // NES
   _N("Saw"), // VRC6
-  _N("Ext. Operator"), 
   _N("Drums"),
   _N("Slope"), // PowerNoise
   _N("Wave"), // not wavetable (VERA, 5E01)
   _N("PSG"),
-  _N("Timer"), // CSM, SAA1099
 
   _N("Channel"), // if neither
   _N("Channels") // in case this makes l10n easier
@@ -1134,6 +1136,7 @@ const FurnaceGUIColorDef guiColors[GUI_COLOR_MAX]={
   D(GUI_COLOR_INSTR_LA32,_N("Roland LA32"),ImVec4(0.9f,0.55f,0.2f,1.0f)),
   D(GUI_COLOR_INSTR_LP,_N("Roland LP"),ImVec4(0.55f,0.45f,0.95f,1.0f)),
   D(GUI_COLOR_INSTR_XP,_N("Roland XP"),ImVec4(0.55f,0.90f,0.45f,1.0f)),
+  D(GUI_COLOR_INSTR_TIMER,_N("Envelope/CSM Timer"),ImVec4(0.6f,0.4f,1.0f,1.0f)),
   D(GUI_COLOR_INSTR_UNKNOWN,_N("Other/Unknown"),ImVec4(0.3f,0.3f,0.3f,1.0f)),
 
   D(GUI_COLOR_CHANNEL_BG,_N("Single color (background)"),ImVec4(0.4f,0.6f,0.8f,1.0f)),
@@ -1298,11 +1301,16 @@ const FurnaceGUIColorDef guiColors[GUI_COLOR_MAX]={
 
 // all chips
 const int availableSystems[]={
-  DIV_SYSTEM_YM2612,
-  DIV_SYSTEM_YM2612_EXT,
-  DIV_SYSTEM_YM2612_CSM,
-  DIV_SYSTEM_YM2612_DUALPCM,
-  DIV_SYSTEM_YM2612_DUALPCM_EXT,
+  DIV_SYSTEM_YM2612_NEW,
+  DIV_SYSTEM_YM2612_EXT_NEW,
+  DIV_SYSTEM_YM2203_NEW,
+  DIV_SYSTEM_YM2203_EXT_NEW,
+  DIV_SYSTEM_YM2608_NEW,
+  DIV_SYSTEM_YM2608_EXT_NEW,
+  DIV_SYSTEM_YM2610_NEW,
+  DIV_SYSTEM_YM2610_EXT_NEW,
+  DIV_SYSTEM_YM2610B_NEW,
+  DIV_SYSTEM_YM2610B_EXT_NEW,
   DIV_SYSTEM_SMS,
   DIV_SYSTEM_GB,
   DIV_SYSTEM_PCE,
@@ -1312,12 +1320,6 @@ const int availableSystems[]={
   DIV_SYSTEM_C64_PCM,
   DIV_SYSTEM_YM2151,
   DIV_SYSTEM_SEGAPCM,
-  DIV_SYSTEM_YM2610_FULL,
-  DIV_SYSTEM_YM2610_FULL_EXT,
-  DIV_SYSTEM_YM2610_CSM,
-  DIV_SYSTEM_YM2610B,
-  DIV_SYSTEM_YM2610B_EXT,
-  DIV_SYSTEM_YM2610B_CSM,
   DIV_SYSTEM_T6W28,
   DIV_SYSTEM_AY8910,
   DIV_SYSTEM_AMIGA,
@@ -1328,12 +1330,6 @@ const int availableSystems[]={
   DIV_SYSTEM_YMU759,
   DIV_SYSTEM_DUMMY,
   DIV_SYSTEM_SOUND_UNIT,
-  DIV_SYSTEM_YM2203,
-  DIV_SYSTEM_YM2203_EXT,
-  DIV_SYSTEM_YM2203_CSM,
-  DIV_SYSTEM_YM2608,
-  DIV_SYSTEM_YM2608_EXT,
-  DIV_SYSTEM_YM2608_CSM,
   DIV_SYSTEM_OPLL,
   DIV_SYSTEM_OPLL_DRUMS,
   DIV_SYSTEM_VRC7,
@@ -1407,30 +1403,24 @@ const int availableSystems[]={
   DIV_SYSTEM_LA32,
   DIV_SYSTEM_LP,
   DIV_SYSTEM_XP,
+  DIV_SYSTEM_PWM,
   0 // don't remove this last one!
 };
 
 // FM
 const int chipsFM[]={
-  DIV_SYSTEM_YM2612,
-  DIV_SYSTEM_YM2612_EXT,
-  DIV_SYSTEM_YM2612_CSM,
-  DIV_SYSTEM_YM2612_DUALPCM,
-  DIV_SYSTEM_YM2612_DUALPCM_EXT,
+  DIV_SYSTEM_YM2612_NEW,
+  DIV_SYSTEM_YM2612_EXT_NEW,
+  DIV_SYSTEM_YM2203_NEW,
+  DIV_SYSTEM_YM2203_EXT_NEW,
+  DIV_SYSTEM_YM2608_NEW,
+  DIV_SYSTEM_YM2608_EXT_NEW,
+  DIV_SYSTEM_YM2610_NEW,
+  DIV_SYSTEM_YM2610_EXT_NEW,
+  DIV_SYSTEM_YM2610B_NEW,
+  DIV_SYSTEM_YM2610B_EXT_NEW,
   DIV_SYSTEM_YM2151,
-  DIV_SYSTEM_YM2610_FULL,
-  DIV_SYSTEM_YM2610_FULL_EXT,
-  DIV_SYSTEM_YM2610_CSM,
-  DIV_SYSTEM_YM2610B,
-  DIV_SYSTEM_YM2610B_EXT,
-  DIV_SYSTEM_YM2610B_CSM,
   DIV_SYSTEM_YMU759,
-  DIV_SYSTEM_YM2203,
-  DIV_SYSTEM_YM2203_EXT,
-  DIV_SYSTEM_YM2203_CSM,
-  DIV_SYSTEM_YM2608,
-  DIV_SYSTEM_YM2608_EXT,
-  DIV_SYSTEM_YM2608_CSM,
   DIV_SYSTEM_OPLL,
   DIV_SYSTEM_OPLL_DRUMS,
   DIV_SYSTEM_VRC7,
@@ -1546,6 +1536,7 @@ const int chipsSample[]={
   DIV_SYSTEM_LA32,
   DIV_SYSTEM_LP,
   DIV_SYSTEM_XP,
+  DIV_SYSTEM_PWM,
   0 // don't remove this last one!
 };
 

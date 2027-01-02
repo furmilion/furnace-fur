@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -441,7 +441,7 @@ struct DivSong {
       systemPanFR[i]=0.0;
     }
     subsong.push_back(new DivSubSong);
-    system[0]=DIV_SYSTEM_YM2612;
+    system[0]=DIV_SYSTEM_YM2612_NEW;
     system[1]=DIV_SYSTEM_SMS;
     systemChans[0]=6;
     systemChans[1]=4;

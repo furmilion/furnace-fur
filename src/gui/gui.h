@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -397,6 +397,7 @@ enum FurnaceGUIColors {
   GUI_COLOR_INSTR_LA32,
   GUI_COLOR_INSTR_LP,
   GUI_COLOR_INSTR_XP,
+  GUI_COLOR_INSTR_TIMER,
   GUI_COLOR_INSTR_UNKNOWN,
 
   GUI_COLOR_CHANNEL_BG,
@@ -1895,6 +1896,12 @@ class FurnaceGUI {
   String* editString;
   SDL_Event userEvent;
 
+  DivSystem pendingSysChange;
+  int pendingSysChangeIndex;
+
+  bool displaySoftPCMSel;
+  int pendingSoftPCMSelIndex;
+
   String pendingRawSample;
   int pendingRawSampleDepth, pendingRawSampleChannels, pendingRawSampleRate;
   bool pendingRawSampleUnsigned, pendingRawSampleBigEndian, pendingRawSampleSwapNibbles, pendingRawSampleReplace;
@@ -3311,6 +3318,7 @@ class FurnaceGUI {
   void insEditSCV(DivInstrument* ins);
   void insEditSID3(DivInstrument* ins);
   void insEditKlattsch(DivInstrument* ins);
+  void insEditTimer(DivInstrument* ins);
 
   // orders
   void drawOrderButtons();

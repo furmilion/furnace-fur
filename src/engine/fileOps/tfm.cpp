@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -552,7 +552,7 @@ bool DivEngine::loadTFMv1(unsigned char* file, size_t len) {
     ds.subsong[0]->hz=50;
     ds.systemLen=1;
 
-    ds.system[0]=DIV_SYSTEM_YM2612;
+    ds.system[0]=DIV_SYSTEM_YM2612_NEW;
     ds.compatFlags.loopModality=1;
 
     unsigned char speed=reader.readCNoRLE();
@@ -747,7 +747,7 @@ bool DivEngine::loadTFMv2(unsigned char* file, size_t len) {
     ds.subsong[0]->hz=50;
     ds.systemLen=1;
 
-    ds.system[0]=DIV_SYSTEM_YM2612;
+    ds.system[0]=DIV_SYSTEM_YM2612_NEW;
     ds.compatFlags.loopModality=1;
 
     unsigned char magic[8]={0};

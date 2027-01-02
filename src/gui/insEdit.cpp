@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -453,6 +453,9 @@ void FurnaceGUI::drawInsEdit() {
             break;
           case DIV_INS_KLATTSCH:
             insEditKlattsch(ins);
+            break;
+          case DIV_INS_TIMER:
+            insEditTimer(ins);
             break;
           default:
             if (ImGui::BeginTabItem(_("Error"))) {

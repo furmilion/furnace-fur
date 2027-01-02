@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -106,6 +106,7 @@ enum DivInstrumentType: unsigned short {
   DIV_INS_LA32=69,
   DIV_INS_LP=70,
   DIV_INS_XP=71,
+  DIV_INS_TIMER=72,
   DIV_INS_MAX,
   DIV_INS_NULL
 };

@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -383,6 +383,9 @@ enum DivDispatchCmds {
   DIV_CMD_XP_DSP_FEEDBACK, // (0-255) Roland XP: DSP echo feedback (32xx)
   DIV_CMD_XP_DSP_MIX, // (0-255) Roland XP: DSP echo wet mix (33xx)
   DIV_CMD_XP_CUTOFF_SLIDE, // (value, direction) Roland XP: TVF cutoff slide per tick (1Bxx up / 1Cxx down)
+
+  DIV_CMD_RAM_LOAD_ADDR, // (offset, byte)
+  DIV_CMD_RAM_LOAD, // (sample, byte)
 
   DIV_CMD_MAX
 };

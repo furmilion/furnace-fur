@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,13 +23,13 @@ void initSystemPresetsDefleCompat(std::vector<FurnaceGUISysCategory>& sysCategor
   CATEGORY_BEGIN(_("DefleMask-compatible"),_("these configurations are compatible with DefleMask.\nselect this if you need to save as .dmf or work with that program."));
   ENTRY(
     _("Sega Genesis"), {
-      CH(DIV_SYSTEM_YM2612, 1.0f, 0, ""),
+      CH(DIV_SYSTEM_YM2612_NEW, 1.0f, 0, ""),
       CH(DIV_SYSTEM_SMS, 0.5f, 0, "")
     }
   );
   ENTRY(
     _("Sega Genesis (extended channel 3)"), {
-      CH(DIV_SYSTEM_YM2612_EXT, 1.0f, 0, ""),
+      CH(DIV_SYSTEM_YM2612_EXT_NEW, 1.0f, 0, ""),
       CH(DIV_SYSTEM_SMS, 0.5f, 0, "")
     }
   );
@@ -91,12 +91,12 @@ void initSystemPresetsDefleCompat(std::vector<FurnaceGUISysCategory>& sysCategor
   );
   ENTRY(
     _("Neo Geo"), {
-      CH(DIV_SYSTEM_YM2610_FULL, 1.0f, 0, "")
+      CH(DIV_SYSTEM_YM2610_NEW, 1.0f, 0, "")
     }
   );
   ENTRY(
     _("Neo Geo (extended channel 2)"), {
-      CH(DIV_SYSTEM_YM2610_FULL_EXT, 1.0f, 0, "")
+      CH(DIV_SYSTEM_YM2610_EXT_NEW, 1.0f, 0, "")
     }
   );
   ENTRY(

@@ -1,6 +1,6 @@
 /**
  * Furnace Tracker - multi-system chiptune tracker
- * Copyright (C) 2021-2026 tildearrow and contributors
+ * Copyright (C) 2021-2027 tildearrow and contributors
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -275,7 +275,7 @@ void DivPlatformSwan::tick(bool sysTick) {
   rWrite(0x10,sndCtrl);
 
   while (!postDACWrites.empty()) {
-    const DivRegWrite& w=postDACWrites.back();
+    const DivRegWrite& w=postDACWrites.front();
     if (dumpWrites) addWrite(w.addr,w.val);
     postDACWrites.pop();
   }
